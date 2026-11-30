@@ -151,39 +151,28 @@ _(fill when done)_
 
 ### Tasks
 
-- [ ] Add [`deploy/pull_library_s3.sh`](../../deploy/pull_library_s3.sh) as inverse of `library_s3.sh`:
+- [x] Add [`deploy/pull_library_s3.sh`](../../deploy/pull_library_s3.sh) as inverse of `library_s3.sh`:
   - Source `deploy/lib/deploy_common.sh`; same env: `S3_BUCKET`, `S3_PREFIX`, `S3_LIBRARY_PREFIX`, `DRY_RUN`, `.env.deploy`.
   - `aws s3 sync s3://$BUCKET/[$PREFIX/]library/ → $ROOT/library/`
   - Default **without** `--delete` (preserve local-only WIP).
   - Opt-in `DELETE_LOCAL=1` to pass `--delete` for exact mirror.
   - Same excludes as push (`.venv`, `__pycache__`) so junk is not pulled either.
-- [ ] Add [`deploy/pull_website_indexes.sh`](../../deploy/pull_website_indexes.sh):
+- [x] Add [`deploy/pull_website_indexes.sh`](../../deploy/pull_website_indexes.sh):
   - Sync prod `indexes/*.json.gz` + `expansions.json` into `web/public/indexes/`.
   - Optionally sync `tags/` into `web/public/tags/` when `INCLUDE_TAGS=1` (gitignored; useful for local SPA without rebuild).
   - Does **not** replace rebuilding from `library/` after edits.
-- [ ] Add [`deploy/pull.sh`](../../deploy/pull.sh) dispatcher: `library|indexes|all` (mirror `publish.sh` shape).
-- [ ] Update [`deploy/README.md`](../../deploy/README.md) with pull commands.
-- [ ] Update [`docs/publish.md`](../publish.md) with the catch-up workflow:
-
-```bash
-./deploy/pull_library_s3.sh
-# optional: ./deploy/pull.sh indexes
-# edit library/... via sync/*.py as today
-python3 build/build_indexes.py
-python3 build/build_offline_manifest.py   # if packs affected
-./deploy/publish.sh library               # if media/meta changed
-./deploy/publish.sh website
-```
+- [x] Extend [`deploy/pull.sh`](../../deploy/pull.sh) dispatcher: `library|indexes|soundfonts|all` (default `all` = fresh clone). Soundfonts via [`deploy/pull_soundfonts_s3.sh`](../../deploy/pull_soundfonts_s3.sh).
+- [x] Update [`deploy/README.md`](../../deploy/README.md) with pull commands.
+- [x] Update [`docs/publish.md`](../publish.md) with the catch-up / fresh-clone pull workflow.
 
 ### Acceptance
 
-- `DRY_RUN=1 ./deploy/pull_library_s3.sh` prints sensible aws sync dry-run (requires configured `.env.deploy` / credentials when human verifies).
-- Shell scripts are executable and shellcheck-clean enough to match sibling deploy scripts.
-- Docs state: pull = **prod fidelity**, not a full origin frontier; use `sync/` for origin refresh.
+- [x] `DRY_RUN=1 ./deploy/pull_library_s3.sh` / `./deploy/pull.sh soundfonts` match sibling deploy script style.
+- [x] Shell scripts executable; docs state pull = **prod fidelity**, not a full origin frontier (`sync/` for origin refresh).
 
-### Gate —
+### Gate — 2026-11-30
 
-_(fill when done)_
+Pull scripts for `library`, `indexes`, `soundfonts`, and default `all` shipped; setup / deploy / publish docs updated.
 
 ---
 

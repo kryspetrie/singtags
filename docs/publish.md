@@ -53,7 +53,14 @@ python3 build/build_offline_manifest.py
 
 ## Working library
 
-Media lives in repo-root **`library/`** (gitignored). Populate it with [`../sync/`](../sync/README.md) (preferred) or by copying a workstation mirror — not a special “rsync product.” Lyric-review progress is in `library/_state/` — **never delete it**.
+Media lives in repo-root **`library/`** (gitignored). Populate it with [`../sync/`](../sync/README.md) (preferred for origin refresh), by copying a workstation mirror, or by pulling prod fidelity from S3 on a fresh PC:
+
+```bash
+./deploy/pull.sh                 # library + indexes (+ tags) + soundfonts
+# or: ./deploy/pull.sh library
+```
+
+Pull is **prod fidelity**, not a full origin frontier — use `sync/` when you need new upstream tags. Lyric-review progress is in `library/_state/` — **never delete it**.
 
 ```bash
 python3 build/build_indexes.py

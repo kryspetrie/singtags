@@ -31,3 +31,11 @@ sync/infra/.terraform.lock.hcl
 
 # Generated from library/ by build/build_indexes.py
 web/public/tags/
+
+# Large SoundFont banks — pull from S3 after clone:
+#   ./deploy/pull.sh soundfonts
+# Keep NOTICE + spessasynth_processor.min.js tracked under the same folder.
+*.sf2
+*.SF2
+web/public/instruments/soundfonts/*.sf2
+web/public/instruments/soundfonts/*.SF2

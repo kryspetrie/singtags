@@ -1,0 +1,19 @@
+Tag Studio SoundFont pianos
+===========================
+
+Files in this directory are SoundFont 2 (.sf2) banks used by the Tag Studio
+“SoundFont piano” engine (SpessaSynth / spessasynth_lib, Apache-2.0).
+
+Bundled banks
+-------------
+- YDP-GrandPiano.sf2 — Yamaha-style grand (community SF2; verify license before
+  redistribution outside this project).
+- Upright-Piano-KW.sf2 — upright piano SF2 (community bank; verify license
+  before redistribution outside this project).
+- Yamaha-XG.sf2 — extended General MIDI / XG multi-instrument bank (verify
+  license before redistribution outside this project).
+
+Worklet
+-------
+- spessasynth_processor.min.js — copied from the spessasynth_lib npm package
+  for AudioWorklet loading at runtime.

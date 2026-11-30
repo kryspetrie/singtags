@@ -23,6 +23,13 @@ python3 build/build_offline_manifest.py   # Settings → Offline packs
 
 `web/public/indexes/` is usually committed; `web/public/tags/` is gitignored — rebuild indexes after clone for local tag detail. Without `library/`, browse/search still work from indexes; tag audio/sheets 404 until media is present or `VITE_MEDIA_BASE` points at a remote library.
 
+After clone, restore gitignored media / SoundFonts / optional indexes from prod:
+
+```bash
+./deploy/pull.sh                 # everything (library + indexes + soundfonts)
+./deploy/pull.sh soundfonts      # SF2 banks only
+```
+
 Catalog / offline-pack rebuilds and deploy order: [`../docs/publish.md`](../docs/publish.md) (website deploy does **not** run these scripts).
 
 ---

@@ -125,6 +125,20 @@ npm install
 npm run build
 ```
 
+### Pull prod assets (fresh clone)
+
+After clone (and after copying `.env.deploy` with `S3_BUCKET`), restore gitignored / large local trees from the production bucket:
+
+```bash
+./deploy/pull.sh            # library + indexes (+ tags) + soundfonts
+# or pick one:
+./deploy/pull.sh soundfonts
+./deploy/pull.sh library
+./deploy/pull.sh indexes
+```
+
+Needs AWS CLI credentials that can read the website + library prefixes. SF2 banks under `web/public/instruments/soundfonts/` stay gitignored (~170 MB); `NOTICE` and the SpessaSynth worklet remain in git.
+
 Dev server:
 
 ```bash

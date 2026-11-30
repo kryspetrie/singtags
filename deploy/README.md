@@ -20,6 +20,13 @@ python3 build/build_offline_manifest.py
 | `./deploy/publish.sh website\|library\|all` | Dispatcher |
 | `./deploy/weekly_prod.sh` | Weekly: sync → indexes → library + website (same bucket) |
 
+| Command | What it downloads (local dev) |
+| --- | --- |
+| `./deploy/pull.sh` / `./deploy/pull.sh all` | Fresh clone: `library/` + indexes (+ `tags/`) + soundfonts |
+| `./deploy/pull.sh soundfonts` | SF2 banks + worklet only → `web/public/instruments/soundfonts/` |
+| `./deploy/pull.sh library` | Media tree → `library/` |
+| `./deploy/pull.sh indexes` | SPA indexes → `web/public/indexes/` (`INCLUDE_TAGS=1` also pulls `tags/`) |
+
 Website sync uploads **hashed `/assets` first**, then every other top-level `web/dist/*/`
 prefix (indexes, tags, tag-studio, worklets, education, …), then root `index.html`.
 `tag-previews/` maps to `/tag/{id}` OG shells. It never syncs the bucket root as a
@@ -33,6 +40,11 @@ S3_BUCKET=my-bucket ./deploy/website_s3.sh
 S3_BUCKET=my-bucket ./deploy/library_s3.sh
 DRY_RUN=1 S3_BUCKET=my-bucket ./deploy/library_s3.sh
 SKIP_BUILD=1 ./deploy/publish.sh website
+
+# Fresh workstation — restore library, indexes, and SoundFonts from prod
+./deploy/pull.sh
+./deploy/pull.sh soundfonts          # banks only
+DRY_RUN=1 ./deploy/pull.sh all
 ```
 
 | Env | Meaning |
