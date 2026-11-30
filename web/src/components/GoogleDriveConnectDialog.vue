@@ -140,8 +140,8 @@ function onConnect(): void {
           </ul>
 
           <p class="syncs">
-            Syncs favorites, settings, Tag Studio, My Library, recordings, and Tag Roulette.
-            <span class="syncs-soon">Tag Studio &amp; My Library coming soon.</span>
+            Syncs favorites, settings, Tag Studio, My Library, recordings, and Tag Roulette
+            automatically once connected.
           </p>
 
           <p class="cache-teaser">
@@ -164,11 +164,11 @@ function onConnect(): void {
               </li>
               <li>
                 <span class="size-label">Tag Studio</span>
-                <span class="size-meta">{{ DRIVE_TAG_STUDIO_BALLPARK }} · coming soon</span>
+                <span class="size-meta">{{ DRIVE_TAG_STUDIO_BALLPARK }} (grows with projects)</span>
               </li>
               <li>
                 <span class="size-label">My Library</span>
-                <span class="size-meta">{{ DRIVE_MY_LIBRARY_BALLPARK }} · coming soon</span>
+                <span class="size-meta">{{ DRIVE_MY_LIBRARY_BALLPARK }} (grows with imports)</span>
               </li>
               <li>
                 <span class="size-label">Sheet music cache</span>
@@ -288,11 +288,6 @@ function onConnect(): void {
   font-size: 0.88rem;
   font-weight: 650;
   line-height: 1.4;
-}
-.syncs-soon {
-  display: inline;
-  font-weight: 500;
-  color: var(--muted);
 }
 .cache-teaser {
   margin: 0;

@@ -9,8 +9,9 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { library } from '@fortawesome/fontawesome-svg-core'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faHeart as faHeartSolid, faPause, faPen, faPlay, faStop, faEllipsisVertical, faBackwardStep, faForwardStep, faBackwardFast, faForwardFast, faRotateLeft, faHand, faArrowPointer, faChevronLeft, faChevronRight, faChevronDown, faChevronUp, faEye, faLayerGroup } from '@fortawesome/free-solid-svg-icons'
+import { faHeart as faHeartSolid, faPause, faPen, faPlay, faStop, faEllipsisVertical, faBackwardStep, faForwardStep, faBackwardFast, faForwardFast, faRotateLeft, faHand, faArrowPointer, faChevronLeft, faChevronRight, faChevronDown, faChevronUp, faEye, faLayerGroup, faFaceSmile, faFaceMeh, faFaceFrown, faMusic, faUserGroup, faFlask, faPodcast, faWifi, faSlash } from '@fortawesome/free-solid-svg-icons'
 import { faHeart as faHeartRegular } from '@fortawesome/free-regular-svg-icons'
+import { FontAwesomeLayers } from '@fortawesome/vue-fontawesome'
 import App from './App.vue'
 import { router } from './router'
 // Self-hosted IBM Plex (metric fallbacks + Vite HTML preload) — no Google CDN
@@ -61,6 +62,15 @@ library.add(
   faChevronUp,
   faEye,
   faLayerGroup,
+  faFaceSmile,
+  faFaceMeh,
+  faFaceFrown,
+  faMusic,
+  faUserGroup,
+  faFlask,
+  faPodcast,
+  faWifi,
+  faSlash,
 )
 
 ensureFetchPatchInstalled()
@@ -73,6 +83,7 @@ async function bootstrap(): Promise<void> {
   const app = createApp(App)
   const pinia = createPinia()
   app.component('font-awesome-icon', FontAwesomeIcon)
+  app.component('font-awesome-layers', FontAwesomeLayers)
   app.use(pinia)
 
   const offlineMode = useOfflineModeStore()

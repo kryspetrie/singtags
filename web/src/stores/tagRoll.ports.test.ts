@@ -23,6 +23,7 @@ function memoryRepository(): TagRollRepository & {
 } {
   const projects = new Map<string, TagRollProject>()
   const history = new Map<string, TagRollHistoryRecord>()
+  const checkpoints = new Map<string, import('../lib/tagRoll/checkpoints').TagRollCheckpointRecord>()
   return {
     projects,
     async list() {
@@ -45,6 +46,9 @@ function memoryRepository(): TagRollRepository & {
     async remove(id) {
       projects.delete(id)
       history.delete(id)
+      for (const [cid, row] of checkpoints) {
+        if (row.projectId === id) checkpoints.delete(cid)
+      }
     },
     async getHistory(projectId) {
       return (
@@ -58,6 +62,21 @@ function memoryRepository(): TagRollRepository & {
     },
     async putHistory(record) {
       history.set(record.projectId, record)
+    },
+    async listCheckpoints(projectId) {
+      return [...checkpoints.values()].filter((c) => c.projectId === projectId)
+    },
+    async listAllCheckpoints() {
+      return [...checkpoints.values()]
+    },
+    async getCheckpoint(id) {
+      return checkpoints.get(id) ?? null
+    },
+    async putCheckpoint(record) {
+      checkpoints.set(record.id, record)
+    },
+    async removeCheckpoint(id) {
+      checkpoints.delete(id)
     },
   }
 }

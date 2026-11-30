@@ -1,8 +1,10 @@
 # Google Drive sync — app state + optional offline cache mirror
 
-> **Status:** In progress — Phases 0–2 on branch `user-login` (auth + app-state Drive I/O); Google Cloud console steps and live smoke test pending; Phases 3+ not started  
-> **Created:** 2026-11-02  
-> **Related:** [labs-wireless-transfer-and-drive-sync.md](labs-wireless-transfer-and-drive-sync.md) (Feature 4 sketch — this plan is the SSOT for Drive sync), [catalog-split-and-s3-pull.md](catalog-split-and-s3-pull.md) (origin egress), [../decisions/offline-library.md](../decisions/offline-library.md), [../decisions/audio-storage-cache.md](../decisions/audio-storage-cache.md), [`web/src/lib/appStateBackup.ts`](../../web/src/lib/appStateBackup.ts), [`web/src/offline/cacheManage.ts`](../../web/src/offline/cacheManage.ts)
+> **Status:** Implemented as-built (Phases 1–4 on `main`) — ADR [google-drive-sync.md](../decisions/google-drive-sync.md); residual live smoke in [google-drive-sync-finalize.md](google-drive-sync-finalize.md) F2  
+> **Created:** 2026-11-02 · **Updated:** 2026-11-24  
+> **Related:** [google-drive-sync-finalize.md](google-drive-sync-finalize.md), [../decisions/google-drive-sync.md](../decisions/google-drive-sync.md), [labs-wireless-transfer-and-drive-sync.md](labs-wireless-transfer-and-drive-sync.md), [catalog-split-and-s3-pull.md](catalog-split-and-s3-pull.md), [../decisions/offline-library.md](../decisions/offline-library.md), [../decisions/audio-storage-cache.md](../decisions/audio-storage-cache.md), [`web/src/lib/appStateBackup.ts`](../../web/src/lib/appStateBackup.ts), [`web/src/offline/cacheManage.ts`](../../web/src/offline/cacheManage.ts)
+
+> **As-built note:** Tag Studio / My Library / recordings sync via embedded `documents` + `user-blobs/` (not the separate `tag-studio/` / `my-library/` trees sketched below). Opt-in song-cache mirror is shipped. Phase checkboxes below are historical; do not treat unchecked Phase 3–4 tasks as current backlog.
 
 ## How AI agents should use this document
 
@@ -302,23 +304,25 @@ Code + unit tests on `user-login`. Live Drive smoke still blocked on human Googl
 
 **Goal:** All user-created content follows the user across devices, on by default once connected.
 
+> **As-built (2026-11):** Shipped via `documents` in `app-state.json` + `user-blobs/{sha256}` (not the per-folder index sketch). See finalize plan.
+
 #### Tasks
 
-- [ ] Upload/download Tag Studio projects per `tag-studio/index.json` + `projects/{id}.json`.
-- [ ] On local `putTagRollProject` / delete → enqueue Drive sync.
-- [ ] On hydrate → pull missing/newer projects into `tagRollDb`.
-- [ ] **3b:** My Library sync (default **on**) using per-item objects reusing [`localLibraryBackup`](../../web/src/lib/localLibraryBackup.ts) serialization; incremental by `contentHash`; resumable large uploads; Drive quota / size status in Settings; pause control for metered networks.
-- [ ] Optional: arranging projects via the same index pattern if cheap.
+- [x] Upload/download Tag Studio projects (as-built: embedded `documents.tagStudio` + blob hashes).
+- [x] On local Tag Studio / library / recordings dirty → enqueue Drive sync (`userDataDirty`).
+- [x] On hydrate → apply documents + restore blobs into local IDB.
+- [x] **3b:** My Library sync (default **on**) with content-addressed blobs; size estimates in Connect UI.
+- [x] Arranging projects + recordings piggyback on the same documents path.
 
 #### Acceptance
 
-- New device sees Tag Studio list after Connect without file picker import.
-- New device sees My Library items after Connect; adding one item uploads only that item.
-- Nothing from the Browse catalog (sheets/tracks) is uploaded by Phase 3.
+- New device sees Tag Studio list after Connect without file picker import. *(code path shipped; live proof → finalize F2)*
+- New device sees My Library items after Connect; blobs incremental by hash. *(code path shipped; live proof → finalize F2)*
+- Nothing from the Browse catalog (sheets/tracks) is uploaded by Phase 3. ✓ (cache is Phase 4 / opt-in)
 
-### Gate —
+### Gate — 2026-11-24
 
-_(fill when done)_
+As-built on `main` via `documents` + `user-blobs`. Live multi-device acceptance tracked in [google-drive-sync-finalize.md](google-drive-sync-finalize.md) F2.
 
 ---
 
@@ -326,45 +330,49 @@ _(fill when done)_
 
 **Goal:** Personal CDN from the user’s Drive; format-safe; incremental.
 
+> **As-built (2026-11):** Shipped (`driveCacheSync` / `driveCacheTransfer`); sheet/audio toggles are device-local Settings prefs. Live matrix + ADR residual → finalize plan.
+
 #### Tasks
 
-- [ ] Settings toggle: **Mirror Browse offline cache to Google Drive** (default off — the only opt-in); requires Drive Sync connected.
-- [ ] Build `cache/manifest.json` + upload content-addressed objects from local packs (reuse enumeration from [`cacheManage`](../../web/src/offline/cacheManage.ts) / [`libraryPack`](../../web/src/offline/libraryPack.ts)).
-- [ ] Hydrate path: read manifest → download missing hashes → install into pack caches → origin fallback for remainder.
-- [ ] **Format invalidation:** if `formatId` / `schemaVersion` unsupported → delete Drive `cache/` (or write `cache/generation` tombstone and ignore old tree) → clear locally cached objects that were tagged as Drive-sourced → do **not** clear unrelated favorites metadata → redownload from SingTags origin (and/or re-upload from a device that still has a valid local pack).
-- [ ] **Missing tags:** diff manifest vs local; upload/download only those entries; never require full cache clear.
-- [ ] Progress + cancel; quota / size estimate before first full upload.
-- [ ] Resolve order update (document in ADR note): starred → local pack → **Drive object (if enabled)** → network origin.
+- [x] Settings toggles for mirroring sheets / tracks to Drive (default off); requires Labs Drive sync + connected.
+- [x] Build `cache/manifest.json` + content-addressed objects from local packs.
+- [x] Hydrate path: manifest → missing hashes → pack install → origin fallback.
+- [x] Format invalidation helpers for unsupported `formatId` / `schemaVersion`.
+- [x] Incremental missing-tag sync (unit-covered).
+- [x] Progress UI + transfer details; estimates in Connect / cache offer dialogs.
+- [x] Prefer Drive when Labs+connected+prefs on (`packDownload` path).
 
 #### Acceptance
 
-- Device A (full offline packs) uploads once; Device B after Connect + toggle restores packs with **zero or near-zero** SingTags media bytes for covered tags (manual Network panel).
-- Bump `formatId` in a test build → client clears Drive cache generation and refetches from origin without wiping favorites.
-- Add one new tag to local pack → incremental upload only that tag’s objects.
+- Device A uploads; Device B restores with near-zero origin media bytes. *(live → finalize F2 / M3)*
+- Format bump clears Drive cache generation without wiping favorites. *(unit → finalize F1 T6; live optional M3.5)*
+- Incremental upload for one new tag. *(unit → F1 T7; live → M3.3)*
 
-### Gate —
+### Gate — 2026-11-24
 
-_(fill when done)_
+Code + unit tests on `main`. Live matrix and ADR → [google-drive-sync-finalize.md](google-drive-sync-finalize.md).
 
 ---
 
 ### Phase 5 — Docs, Labs promotion, verification
 
+> Moved to [google-drive-sync-finalize.md](google-drive-sync-finalize.md) phases F0 / F2 / F4.
+
 #### Tasks
 
-- [ ] ADR stub or decisions note: Drive sync scopes, no secret in SPA, cache format rules.
-- [ ] Update [labs-wireless-transfer-and-drive-sync.md](labs-wireless-transfer-and-drive-sync.md) Feature 4 to point here as SSOT.
-- [ ] Update [docs/plans/README.md](README.md) status.
-- [ ] Manual matrix: Chrome desktop, Chromium Android, Safari iOS (GIS popup quirks); offline app shell still works when Drive unreachable.
-- [ ] Confirm SingTags origin still used for catalog updates even when cache mirror present.
+- [ ] ADR stub or decisions note: Drive sync scopes, no secret in SPA, cache format rules. → finalize F4
+- [x] Update [labs-wireless-transfer-and-drive-sync.md](labs-wireless-transfer-and-drive-sync.md) Feature 4 to point here as SSOT.
+- [x] Update [docs/plans/README.md](README.md) status (as-built + finalize plan).
+- [ ] Manual matrix: Chrome desktop, Chromium Android, Safari iOS; offline when Drive unreachable. → finalize F2
+- [ ] Confirm SingTags origin still used for catalog updates even when cache mirror present. → finalize F2 / M3.4
 
 #### Acceptance
 
-- Plan marked **In progress** or **Implemented** accurately; residual issues listed.
+- Plan marked **Implemented as-built**; residuals listed in finalize plan. ✓ (this update)
 
-### Gate —
+### Gate — 2026-11-24
 
-_(fill when done)_
+Status corrected; remaining verification lives in the finalize plan.
 
 ---
 

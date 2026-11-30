@@ -3,7 +3,7 @@
  * Tag Studio chrome: modes + edit strip. Tools wrap onto a second line when needed.
  * Transport / mixer / sound live on the persistent media bar.
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   DURATION_GLYPH_SVG,
   DURATION_GLYPH_VIEWBOX,
@@ -24,6 +24,7 @@ import {
   keyChoiceById,
   keyChoiceId,
 } from '../../lib/tagRoll/keySignature'
+import { defaultCheckpointName } from '../../lib/tagRoll/checkpoints'
 import { tagRollTip, tipByShortcutId } from '../../lib/tagRoll/shortcuts'
 import { TUPLET_PRESETS } from '../../lib/tagRoll/tupletContainers'
 import {
@@ -34,6 +35,9 @@ import { usePreferencesStore } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
 import TagRollApplyScopeDialog from '../TagRollApplyScopeDialog.vue'
 import TagRollBpmInput from './TagRollBpmInput.vue'
+import TagRollCheckpointsDialog from './TagRollCheckpointsDialog.vue'
+import { useRouter } from 'vue-router'
+import { useSnackbarStore } from '../../stores/snackbar'
 
 const props = defineProps<{
   harmonizeOpen?: boolean
@@ -74,6 +78,8 @@ const emit = defineEmits<{
 
 const store = useTagRollStore()
 const prefs = usePreferencesStore()
+const router = useRouter()
+const snackbar = useSnackbarStore()
 
 /** Mobile: collapse tool strip to modes + More toggle. */
 const TOOLS_COLLAPSE_MQ = '(max-width: 900px)'
@@ -108,11 +114,120 @@ const exportOpen = ref(false)
 const inputOpen = ref(false)
 const insertBarOpen = ref(false)
 const settingsOpen = ref(false)
-function closeMenus(except?: 'export' | 'input' | 'insert' | 'settings'): void {
+const checkpointsDialogOpen = ref(false)
+const checkpointsMenuOpen = ref(false)
+const checkpointDialogError = ref('')
+const checkpointsBtnRef = ref<HTMLButtonElement | null>(null)
+function closeMenus(
+  except?: 'export' | 'input' | 'insert' | 'settings' | 'checkpoints',
+): void {
   if (except !== 'export') exportOpen.value = false
   if (except !== 'input') inputOpen.value = false
   if (except !== 'insert') insertBarOpen.value = false
   if (except !== 'settings') settingsOpen.value = false
+  if (except !== 'checkpoints') checkpointsMenuOpen.value = false
+}
+
+async function openCheckpointsDialog(): Promise<void> {
+  checkpointsMenuOpen.value = false
+  checkpointDialogError.value = ''
+  checkpointsDialogOpen.value = true
+  try {
+    await store.refreshCheckpoints()
+  } catch {
+    checkpointDialogError.value = store.error || 'Could not load checkpoints'
+  }
+}
+
+async function onQuickCheckpoint(): Promise<void> {
+  checkpointsMenuOpen.value = false
+  checkpointDialogError.value = ''
+  const name = defaultCheckpointName()
+  try {
+    await store.saveCheckpoint(name, { description: '' })
+    snackbar.show(`Saved checkpoint “${name}”`, { tone: 'ok', ms: 2200 })
+  } catch (e) {
+    snackbar.show(e instanceof Error ? e.message : 'Checkpoint failed', {
+      tone: 'error',
+      ms: 2800,
+    })
+  }
+}
+
+function closeCheckpointsDialog(): void {
+  checkpointsDialogOpen.value = false
+}
+
+watch(checkpointsDialogOpen, async (open, wasOpen) => {
+  if (wasOpen && !open) {
+    await nextTick()
+    checkpointsBtnRef.value?.focus()
+  }
+})
+
+async function onSaveCheckpoint(payload: {
+  name: string
+  description: string
+}): Promise<void> {
+  checkpointDialogError.value = ''
+  try {
+    await store.saveCheckpoint(payload.name, { description: payload.description })
+    snackbar.show(`Saved checkpoint “${payload.name.trim()}”`, { tone: 'ok', ms: 2200 })
+  } catch (e) {
+    checkpointDialogError.value = e instanceof Error ? e.message : 'Save failed'
+  }
+}
+
+async function onUpdateCheckpoint(payload: {
+  id: string
+  name: string
+  description: string
+}): Promise<void> {
+  checkpointDialogError.value = ''
+  try {
+    await store.updateCheckpointDetails(payload.id, {
+      name: payload.name,
+      description: payload.description,
+    })
+    snackbar.show(`Updated “${payload.name.trim()}”`, { tone: 'ok', ms: 2000 })
+  } catch (e) {
+    checkpointDialogError.value = e instanceof Error ? e.message : 'Update failed'
+  }
+}
+
+async function onRestoreCheckpoint(id: string): Promise<void> {
+  checkpointDialogError.value = ''
+  try {
+    const label = store.checkpoints.find((c) => c.id === id)?.name ?? 'checkpoint'
+    await store.restoreCheckpoint(id)
+    snackbar.show(`Restored “${label}”`, { tone: 'ok', ms: 2200 })
+    checkpointsDialogOpen.value = false
+  } catch (e) {
+    checkpointDialogError.value = e instanceof Error ? e.message : 'Restore failed'
+  }
+}
+
+async function onRemoveCheckpoint(id: string): Promise<void> {
+  checkpointDialogError.value = ''
+  try {
+    const label = store.checkpoints.find((c) => c.id === id)?.name ?? 'checkpoint'
+    await store.removeCheckpoint(id)
+    snackbar.show(`Deleted “${label}”`, { tone: 'ok', ms: 2000 })
+  } catch (e) {
+    checkpointDialogError.value = e instanceof Error ? e.message : 'Delete failed'
+  }
+}
+
+async function onCreateProjectFromCheckpoint(id: string): Promise<void> {
+  checkpointDialogError.value = ''
+  try {
+    const saved = await store.createProjectFromCheckpoint(id)
+    checkpointsDialogOpen.value = false
+    snackbar.show(`Created “${saved.title}” from checkpoint`, { tone: 'ok', ms: 2500 })
+    await router.push({ name: 'tag-studio-edit', params: { id: saved.id } })
+  } catch (e) {
+    checkpointDialogError.value = e instanceof Error ? e.message : 'Could not create project'
+  }
 }
 
 const project = computed(() => store.current)
@@ -949,6 +1064,43 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div class="checkpoint-wrap">
+        <button
+          ref="checkpointsBtnRef"
+          type="button"
+          class="btn sm"
+          :class="{ on: checkpointsMenuOpen || checkpointsDialogOpen }"
+          :title="tagRollTip('Quick-save or manage named arrangement checkpoints')"
+          :aria-expanded="checkpointsMenuOpen || checkpointsDialogOpen"
+          :disabled="!project"
+          @click="
+            checkpointsMenuOpen = !checkpointsMenuOpen;
+            closeMenus(checkpointsMenuOpen ? 'checkpoints' : undefined)
+          "
+        >
+          Checkpoints ▾
+        </button>
+        <div v-if="checkpointsMenuOpen" class="menu checkpoint-menu-pop" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            :disabled="store.checkpointsBusy || store.busy"
+            :title="tagRollTip('Save a checkpoint named from the current date and time')"
+            @click="onQuickCheckpoint"
+          >
+            Checkpoint now
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            :title="tagRollTip('Name, restore, delete, or copy checkpoints')"
+            @click="openCheckpointsDialog"
+          >
+            Manage…
+          </button>
+        </div>
+      </div>
+
       <div class="input-wrap">
         <button
           type="button"
@@ -1072,6 +1224,20 @@ onUnmounted(() => {
     @close="cancelPendingScope"
     @beginning="applyPendingScope('beginning')"
     @cursor="applyPendingScope('cursor')"
+  />
+
+  <TagRollCheckpointsDialog
+    :open="checkpointsDialogOpen"
+    :checkpoints="store.checkpoints"
+    :busy="store.checkpointsBusy || store.busy"
+    :error="checkpointDialogError"
+    :project-title="project?.title ?? ''"
+    @close="closeCheckpointsDialog"
+    @save="onSaveCheckpoint"
+    @update="onUpdateCheckpoint"
+    @restore="onRestoreCheckpoint"
+    @remove="onRemoveCheckpoint"
+    @create-project="onCreateProjectFromCheckpoint"
   />
 </template>
 
@@ -1263,7 +1429,8 @@ onUnmounted(() => {
 }
 .export-wrap,
 .input-wrap,
-.settings-wrap {
+.settings-wrap,
+.checkpoint-wrap {
   position: relative;
   flex: 0 0 auto;
 }
@@ -1291,7 +1458,8 @@ onUnmounted(() => {
 }
 .export-menu-pop,
 .input-menu-pop,
-.settings-menu-pop {
+.settings-menu-pop,
+.checkpoint-menu-pop {
   min-width: 12rem;
 }
 .menu button {

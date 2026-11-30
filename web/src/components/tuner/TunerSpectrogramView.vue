@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Scrolling spectrogram — grid / scale / window / resolution / colormap + pitch tracks.
+ * Scrolling spectrogram — grid / guides / window / resolution / colormap + pitch detection.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { SpectrogramRing } from '../../audio/tuner/spectrogramRing'
@@ -52,10 +52,11 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  togglePause: []
   clear: []
   patch: [Partial<DigitalTunerPrefs>]
 }>()
+
+const PC_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const paintKey = {}
@@ -333,15 +334,12 @@ watch(
   <section class="spec" :class="{ glance }" aria-label="Spectrogram">
     <div v-if="!glance" class="head">
       <h2 class="title">Analyze · Spectrogram</h2>
-      <button type="button" class="btn" :class="{ on: paused }" @click="$emit('togglePause')">
-        {{ paused ? 'Resume' : 'Pause' }}
-      </button>
       <button type="button" class="btn" @click="$emit('clear')">Clear</button>
     </div>
 
     <div v-if="!glance" class="controls" role="group" aria-label="Spectrogram options">
       <label class="ctrl">
-        <span>Scale</span>
+        <span>Freq axis</span>
         <select
           :value="prefs.specFreqScale"
           @change="setScale(($event.target as HTMLSelectElement).value as SpectrogramFreqScale)"
@@ -380,6 +378,33 @@ watch(
           <option v-for="m in SPECTROGRAM_COLORMAPS" :key="m.id" :value="m.id">{{ m.label }}</option>
         </select>
       </label>
+      <label class="ctrl">
+        <span>Guides</span>
+        <select
+          :value="prefs.scaleMode"
+          @change="
+            $emit('patch', {
+              scaleMode: ($event.target as HTMLSelectElement).value as DigitalTunerPrefs['scaleMode'],
+            })
+          "
+        >
+          <option value="off">Off</option>
+          <option value="octaves">Octaves</option>
+          <option value="chromatic">Chromatic</option>
+          <option value="major">Major</option>
+          <option value="minor">Minor</option>
+        </select>
+      </label>
+      <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
+        <span>Root</span>
+        <select
+          :value="prefs.keyPc"
+          :disabled="prefs.scaleMode === 'off'"
+          @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
+        >
+          <option v-for="(n, i) in PC_NAMES" :key="`root-${n}`" :value="i">{{ n }}</option>
+        </select>
+      </label>
       <label class="check">
         <input
           type="checkbox"
@@ -394,27 +419,36 @@ watch(
           :checked="prefs.specShowTracks"
           @change="setTracks(($event.target as HTMLInputElement).checked)"
         />
-        Tracks
+        Pitch detection
       </label>
     </div>
 
     <canvas ref="canvasRef" class="canvas" />
 
-    <ul v-if="!glance && trackChips.length" class="track-strip" aria-label="Held pitch tracks">
-      <li
-        v-for="t in trackChips"
-        :key="t.id"
-        class="chip"
-        :class="{ ok: t.inTune, held: t.held && !t.inTune }"
-      >
-        <span class="note">{{ t.note }}</span>
-        <span class="cents">{{ t.centsText }}</span>
-        <span class="mark">{{ t.mark }}</span>
-      </li>
+    <ul
+      class="track-strip"
+      :class="{ off: !prefs.specShowTracks }"
+      :aria-hidden="!prefs.specShowTracks"
+      :aria-label="prefs.specShowTracks ? 'Pitch detection' : undefined"
+    >
+      <template v-if="prefs.specShowTracks">
+        <li
+          v-for="t in trackChips"
+          :key="t.id"
+          class="chip"
+          :class="{ ok: t.inTune, held: t.held && !t.inTune }"
+        >
+          <span class="note">{{ t.note }}</span>
+          <span class="cents">{{ t.centsText }}</span>
+          <span class="mark">{{ t.mark }}</span>
+        </li>
+        <li v-if="!trackChips.length" class="chip placeholder" aria-hidden="true">
+          Listening for pitch…
+        </li>
+      </template>
     </ul>
 
     <TunerChordStatusStrip
-      v-if="!glance"
       :score="chordScore"
       :status-label="chordStatusLabel || 'Chord — listening for stack…'"
     />
@@ -464,25 +498,43 @@ watch(
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  /* Keep chrome height steady when selects wrap across breakpoints. */
+  min-height: 3.6rem;
 }
 .track-strip {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.35rem;
+  /* Fixed one-row height — reserved even when pitch detection is off. */
+  height: 2.4rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  align-items: stretch;
+}
+.track-strip.off {
+  visibility: hidden;
+  pointer-events: none;
 }
 .chip {
   display: inline-flex;
   align-items: baseline;
   gap: 0.3rem;
+  min-height: 2.1rem;
   padding: 0.3rem 0.55rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   font-variant-numeric: tabular-nums;
   font-size: 0.85rem;
   background: var(--surface);
+  box-sizing: border-box;
+}
+.chip.placeholder {
+  color: var(--muted);
+  border-style: dashed;
+  font-weight: 600;
 }
 .chip.ok {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
@@ -510,6 +562,9 @@ watch(
   color: var(--muted);
   font-weight: 600;
 }
+.ctrl.inert {
+  opacity: 0.45;
+}
 .ctrl select {
   min-height: 36px;
   padding: 0.25rem 0.4rem;
@@ -518,6 +573,9 @@ watch(
   background: var(--surface);
   color: var(--text);
   font: inherit;
+}
+.ctrl select:disabled {
+  cursor: default;
 }
 .check {
   display: inline-flex;
@@ -531,26 +589,34 @@ watch(
   display: block;
   box-sizing: border-box;
   width: 100%;
-  height: clamp(16rem, 48vh, 28rem);
+  height: clamp(16rem, 48svh, 28rem);
   border-radius: 8px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, #0b0b0c 82%, var(--surface));
+}
+@supports not (height: 1svh) {
+  .canvas {
+    height: clamp(16rem, 48vh, 28rem);
+  }
 }
 .hint {
   margin: 0;
   font-size: 0.8rem;
   color: var(--muted);
+  min-height: 1.3em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .spec.glance {
   height: 100%;
   min-height: 0;
-  gap: 0;
+  gap: 0.45rem;
+  grid-template-rows: minmax(0, 1fr) auto auto;
 }
 .spec.glance .canvas {
   height: 100%;
-  min-height: 0;
-  border: none;
-  border-radius: 12px;
-  background: color-mix(in srgb, #0b0b0c 70%, transparent);
+  min-height: clamp(14rem, 42svh, 28rem);
 }
 </style>

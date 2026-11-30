@@ -23,6 +23,7 @@ import { toGlanceSurface } from '../domain/tuner/glanceSurface'
 import {
   SPEC_ANALYSIS_SAMPLES,
   SPEC_RESOLUTION_BINS,
+  clampPitchSmoothMs,
   type DigitalTunerPrefs,
 } from '../lib/preferences/digitalTuner'
 import TunerStageCanvas from '../components/tuner/TunerStageCanvas.vue'
@@ -49,15 +50,10 @@ const refTone = useTunerReferenceTone({
   setSuppressDetection: (on) => capture.setSuppressDetection(on),
 })
 
-const frozen = ref(false)
-const frozenReading = ref<{
-  hz: number | null
-  clarity: number
-  displayMidi: number | null
-} | null>(null)
 const settingsOpen = ref(false)
 const glanceOpen = ref(false)
 const reducedMotion = ref(false)
+/** Freeze = pause the live Analyze canvas (FFT / Spec only). */
 const fftPaused = ref(false)
 const specPaused = ref(false)
 let removeDspListener: (() => void) | null = null
@@ -87,14 +83,11 @@ const ANALYZE_TABS = [
   { id: 'spectrogram' as const, label: 'Spec' },
 ]
 
-const live = computed(() => {
-  if (frozen.value && frozenReading.value) return frozenReading.value
-  return {
-    hz: capture.reading.value.hz,
-    clarity: capture.reading.value.clarity,
-    displayMidi: capture.reading.value.displayMidi,
-  }
-})
+const live = computed(() => ({
+  hz: capture.reading.value.hz,
+  clarity: capture.reading.value.clarity,
+  displayMidi: capture.reading.value.displayMidi,
+}))
 
 const reading = computed(() => {
   const hz = live.value.hz
@@ -113,24 +106,19 @@ const reading = computed(() => {
 })
 
 /**
- * Extra EMA on cents for the meter — Hz smoothing already favors pitch center;
- * this keeps the bar from twitching with residual vibrato.
+ * Target cents for the meter cursor. Visual smoothing (per-frame lerp + jump snap)
+ * lives in TunerStageCanvas so motion stays fluid between capture publishes.
+ * Capture already holds last Hz while silent; only clear when hold ends.
  */
 const meterCents: Ref<number | null> = ref(null)
 watch(
   () => reading.value?.errorCents ?? null,
   (c) => {
     if (c == null || !Number.isFinite(c)) {
-      meterCents.value = null
+      if (live.value.hz == null) meterCents.value = null
       return
     }
-    if (meterCents.value == null) {
-      meterCents.value = c
-      return
-    }
-    const jump = Math.abs(c - meterCents.value)
-    // Leap to a new note center; otherwise crawl toward pitch center.
-    meterCents.value = jump > 35 ? c : meterCents.value + 0.08 * (c - meterCents.value)
+    meterCents.value = c
   },
 )
 
@@ -140,7 +128,8 @@ const inTune = computed(() => {
 })
 
 const tuneStatusWord = computed(() => {
-  if (meterCents.value == null) return 'WAIT'
+  // No status when idle / no perceptible pitch — avoid a permanent "WAIT".
+  if (meterCents.value == null) return ''
   if (inTune.value) return 'IN TUNE'
   return meterCents.value > 0 ? 'SHARP' : 'FLAT'
 })
@@ -175,13 +164,21 @@ const surface = computed(() => tunerPrefs.value.analyzeSurface)
 const primaryMode = computed(() => (surface.value === 'hidden' ? 'tune' : 'analyze'))
 const fftEnabled = computed(() => surface.value === 'fft' && capture.running.value)
 const specEnabled = computed(() => surface.value === 'spectrogram' && capture.running.value)
-/** Accumulate whenever mic runs (strip reads it); never in Glance. */
-const sessionEnabled = computed(() => capture.running.value && !glanceOpen.value)
+/** Freeze only applies to Analyze canvases. */
+const analyzeCanFreeze = computed(
+  () => capture.running.value && (surface.value === 'fft' || surface.value === 'spectrogram'),
+)
+const analyzeFrozen = computed(() =>
+  surface.value === 'spectrogram' ? specPaused.value : surface.value === 'fft' ? fftPaused.value : false,
+)
+/** Accumulate whenever mic runs — including 10-ft so the phrase graph stays live. */
+const sessionEnabled = computed(() => capture.running.value)
 const sessionStats = useTunerSessionStats({
   enabled: sessionEnabled,
-  frozen,
   windowCents,
+  moodMehCents: computed(() => tunerPrefs.value.moodMehCents),
   clarityMin: computed(() => tunerPrefs.value.detectionThreshold),
+  smoothMs: computed(() => tunerPrefs.value.pitchSmoothMs),
 })
 
 const { spectrum: fftSpectrum, applyDsp: applyFftDsp } = useTunerFftSession({
@@ -223,6 +220,8 @@ function syncAnalysisOpts(): void {
   capture.setAnalysisOpts({
     noiseGateDb: p.noiseGateDb,
     clarityMin: p.detectionThreshold,
+    holdMs: p.pitchHoldMs,
+    smoothMs: p.pitchSmoothMs,
     fMinHz: p.pitchFMinHz,
     fMaxHz: p.pitchFMaxHz,
   })
@@ -282,10 +281,6 @@ function toggleFftPause(): void {
 
 function setSurface(next: DigitalTunerPrefs['analyzeSurface']): void {
   refTone.stopAll()
-  if (next !== 'hidden') {
-    frozen.value = false
-    frozenReading.value = null
-  }
   prefetchAnalyzeSurface(next)
   prefs.setDigitalTunerPrefs({ analyzeSurface: next })
 }
@@ -319,19 +314,13 @@ async function downloadExport(): Promise<void> {
   })
 }
 
+/** Pause / resume the current Analyze surface (FFT or Spec). */
 function toggleFreeze(): void {
-  // Freeze is Tune-only — Analyze surfaces ignore frozen readings.
-  if (!capture.running.value || surface.value !== 'hidden' || glanceOpen.value) return
-  if (frozen.value) {
-    frozen.value = false
-    frozenReading.value = null
-    return
-  }
-  frozen.value = true
-  frozenReading.value = {
-    hz: capture.reading.value.hz,
-    clarity: capture.reading.value.clarity,
-    displayMidi: capture.reading.value.displayMidi,
+  if (!analyzeCanFreeze.value) return
+  if (surface.value === 'fft') toggleFftPause()
+  else if (surface.value === 'spectrogram') {
+    specPaused.value = !specPaused.value
+    syncDspConfig()
   }
 }
 
@@ -342,12 +331,30 @@ async function enterGlance(): Promise<void> {
   const next = toGlanceSurface(surface.value)
   if (next !== surface.value) setSurface(next)
   glanceOpen.value = true
+  // Session-only flag for analytics/prefs mirror — never auto-restores on reload.
   prefs.setDigitalTunerPrefs({ glanceFullscreen: true })
 }
 
 function exitGlance(): void {
   glanceOpen.value = false
   prefs.setDigitalTunerPrefs({ glanceFullscreen: false })
+}
+
+function onTuneSmoothInput(ev: Event): void {
+  const v = Number((ev.target as HTMLInputElement).value)
+  if (!Number.isFinite(v)) return
+  void onSettingsPatch({ pitchSmoothMs: clampPitchSmoothMs(v) })
+}
+
+/** One slider: green “in tune” band; yellow/meh tracks at 2× automatically. */
+function onTuneWindowInput(ev: Event): void {
+  const v = Number((ev.target as HTMLInputElement).value)
+  if (!Number.isFinite(v)) return
+  const windowCents = Math.max(1, Math.min(50, Math.round(v)))
+  void onSettingsPatch({
+    inTuneWindowCents: windowCents,
+    moodMehCents: Math.min(50, Math.max(windowCents, windowCents * 2)),
+  })
 }
 
 /** Mic is on for the lifetime of this route — no in-app enable/disable. */
@@ -359,8 +366,6 @@ async function ensureListening(): Promise<void> {
   }
   if (listeningTask) return listeningTask
   listeningTask = (async () => {
-    frozen.value = false
-    frozenReading.value = null
     syncAnalysisOpts()
     await capture.start({ deviceId: tunerPrefs.value.inputDeviceId })
     if (capture.deviceId.value) {
@@ -378,8 +383,6 @@ async function onSettingsPatch(patch: Partial<DigitalTunerPrefs>): Promise<void>
   syncAnalysisOpts()
   if (patch.inputDeviceId !== undefined && patch.inputDeviceId !== prevDevice) {
     // Device change: restart capture on the new input (still no Stop control).
-    frozen.value = false
-    frozenReading.value = null
     await capture.start({ deviceId: patch.inputDeviceId })
   }
 }
@@ -400,12 +403,12 @@ function onKeydown(ev: KeyboardEvent): void {
     return
   }
   if (ev.key === ' ' || ev.code === 'Space') {
-    if (glanceOpen.value) {
+    if (analyzeCanFreeze.value) {
+      toggleFreeze()
       ev.preventDefault()
       return
     }
-    if (capture.running.value && surface.value === 'hidden') toggleFreeze()
-    else if (!capture.running.value) void ensureListening()
+    if (!capture.running.value) void ensureListening()
     ev.preventDefault()
   }
 }
@@ -414,8 +417,8 @@ watch(
   () => capture.running.value,
   (on) => {
     if (!on) {
-      frozen.value = false
-      frozenReading.value = null
+      fftPaused.value = false
+      specPaused.value = false
       if (glanceOpen.value) exitGlance()
     }
   },
@@ -426,6 +429,8 @@ watch(
     [
       tunerPrefs.value.noiseGateDb,
       tunerPrefs.value.detectionThreshold,
+      tunerPrefs.value.pitchHoldMs,
+      tunerPrefs.value.pitchSmoothMs,
       tunerPrefs.value.multiF0SalienceFloor,
       tunerPrefs.value.pitchFMinHz,
       tunerPrefs.value.pitchFMaxHz,
@@ -444,13 +449,13 @@ watch(
       capture.reading.value.hz,
       capture.reading.value.clarity,
       capture.reading.value.displayMidi,
-      reading.value?.errorCents ?? null,
-      frozen.value,
+      // Prefer meter cents (already pitch-smoothed) so the ribbon matches the dial.
+      meterCents.value,
     ] as const,
   () => {
     sessionStats.push({
       tMs: performance.now(),
-      cents: reading.value?.errorCents ?? null,
+      cents: meterCents.value,
       clarity: live.value.clarity,
       displayMidi: live.value.displayMidi,
     })
@@ -494,14 +499,11 @@ onMounted(() => {
   void capture.refreshDevices()
   syncAnalysisOpts()
   removeDspListener = capture.addDspListener(onDspResult)
-  void ensureListening().then(() => {
-    // Sticky Glance only after mic is running (Detail first for setup).
-    if (tunerPrefs.value.glanceFullscreen && capture.running.value) {
-      const next = toGlanceSurface(surface.value)
-      if (next !== surface.value) setSurface(next)
-      glanceOpen.value = true
-    }
-  })
+  void ensureListening()
+  // Drop sticky 10-ft so a prior session never traps you on reload.
+  if (tunerPrefs.value.glanceFullscreen) {
+    prefs.setDigitalTunerPrefs({ glanceFullscreen: false })
+  }
   // Warm DSP worker after first paint so Analyze tabs are not cold-start.
   const warm = () => capture.warmupDsp()
   if (typeof requestIdleCallback === 'function') {
@@ -539,14 +541,14 @@ onUnmounted(() => {
             10-ft
           </button>
           <button
-            v-if="capture.running.value && surface === 'hidden'"
+            v-if="analyzeCanFreeze"
             type="button"
             class="btn icon"
-            :class="{ on: frozen }"
-            :title="frozen ? 'Unfreeze reading' : 'Freeze reading'"
+            :class="{ on: analyzeFrozen }"
+            :title="analyzeFrozen ? 'Resume Analyze display' : 'Freeze Analyze display'"
             @click="toggleFreeze"
           >
-            {{ frozen ? 'Frozen' : 'Freeze' }}
+            {{ analyzeFrozen ? 'Frozen' : 'Freeze' }}
           </button>
           <button type="button" class="btn icon" title="Export snapshot" @click="downloadExport">
             Export
@@ -576,10 +578,11 @@ onUnmounted(() => {
         </button>
       </div>
       <div
-        v-if="primaryMode === 'analyze'"
         class="mode-tabs analyze-tabs"
+        :class="{ ghost: primaryMode !== 'analyze' }"
         role="tablist"
         aria-label="Analyze surface"
+        :aria-hidden="primaryMode !== 'analyze'"
       >
         <button
           v-for="m in ANALYZE_TABS"
@@ -589,7 +592,9 @@ onUnmounted(() => {
           role="tab"
           class="mode-tab"
           :class="{ on: surface === m.id }"
-          :aria-selected="surface === m.id"
+          :aria-selected="primaryMode === 'analyze' && surface === m.id"
+          :tabindex="primaryMode === 'analyze' ? undefined : -1"
+          :disabled="primaryMode !== 'analyze'"
           @click="setSurface(m.id)"
         >
           {{ m.label }}
@@ -603,23 +608,61 @@ onUnmounted(() => {
     </p>
 
     <template v-if="!glanceOpen">
-      <TunerStageCanvas
-        v-if="surface === 'hidden'"
-        :cents="meterCents"
-        :in-tune="inTune"
-        :clarity="live.clarity"
-        :display-midi="live.displayMidi"
-        :hz="live.hz"
-        :key-pc="tunerPrefs.keyPc"
-        :legend="mode === 'narrow-landscape' ? legendShort : legend"
-        :status-word="tuneStatusWord"
-        :level="capture.reading.value.level"
-        :mode="tuneStageMode"
-        :strobe-style="tunerPrefs.strobeStyle"
-        :hold-progress="sessionStats.holdProgress.value"
-        :active="capture.running.value && !frozen"
-        :window-cents="windowCents"
-      />
+      <template v-if="surface === 'hidden'">
+        <div class="tune-chrome" role="group" aria-label="Tune options">
+          <label class="tune-ctrl">
+            <span class="tune-ctrl-label">
+              Smoothing
+              <span class="tune-ctrl-val">{{
+                `${(tunerPrefs.pitchSmoothMs / 1000).toFixed(1)}s`
+              }}</span>
+            </span>
+            <input
+              class="tune-range"
+              type="range"
+              min="100"
+              max="3000"
+              step="100"
+              :value="tunerPrefs.pitchSmoothMs"
+              :aria-valuetext="`${(tunerPrefs.pitchSmoothMs / 1000).toFixed(1)} seconds`"
+              @input="onTuneSmoothInput"
+            />
+          </label>
+          <label class="tune-ctrl">
+            <span class="tune-ctrl-label">
+              In tune
+              <span class="tune-ctrl-val">±{{ tunerPrefs.inTuneWindowCents }}¢</span>
+            </span>
+            <input
+              class="tune-range"
+              type="range"
+              min="1"
+              max="40"
+              step="1"
+              :value="tunerPrefs.inTuneWindowCents"
+              :aria-valuetext="`plus or minus ${tunerPrefs.inTuneWindowCents} cents`"
+              @input="onTuneWindowInput"
+            />
+          </label>
+        </div>
+        <TunerStageCanvas
+          :cents="meterCents"
+          :in-tune="inTune"
+          :clarity="live.clarity"
+          :display-midi="live.displayMidi"
+          :hz="live.hz"
+          :key-pc="tunerPrefs.keyPc"
+          :legend="mode === 'narrow-landscape' ? legendShort : legend"
+          :status-word="tuneStatusWord"
+          :level="capture.reading.value.level"
+          :mode="tuneStageMode"
+          :strobe-style="tunerPrefs.strobeStyle"
+          :hold-progress="sessionStats.holdProgress.value"
+          :active="capture.running.value"
+          :window-cents="windowCents"
+          :mood-meh-cents="tunerPrefs.moodMehCents"
+        />
+      </template>
 
       <TunerFftView
         v-else-if="surface === 'fft'"
@@ -630,7 +673,6 @@ onUnmounted(() => {
         :window-cents="windowCents"
         :chord-score="spectrumChordScore"
         :chord-status-label="spectrumChordStatus"
-        @toggle-pause="toggleFftPause"
         @play-peak="onFftPlayPeak"
         @audition-selected="onFftAudition"
         @patch="onSettingsPatch"
@@ -647,7 +689,6 @@ onUnmounted(() => {
         :window-cents="windowCents"
         :chord-score="spectrumChordScore"
         :chord-status-label="spectrumChordStatus"
-        @toggle-pause="specPaused = !specPaused"
         @clear="clearSpectrogram"
         @patch="onSettingsPatch"
       />
@@ -658,10 +699,16 @@ onUnmounted(() => {
         :has-voice="sessionStats.hasVoice.value"
         :hold-progress="sessionStats.holdProgress.value"
         :window-cents="windowCents"
+        :mood-meh-cents="tunerPrefs.moodMehCents"
         @reset="sessionStats.reset()"
       />
 
-      <p v-if="surface === 'hidden' && tuneStageMode === 'scope'" class="hint">
+      <p
+        v-if="surface === 'hidden'"
+        class="hint"
+        :class="{ ghost: tuneStageMode !== 'scope' }"
+        :aria-hidden="tuneStageMode !== 'scope'"
+      >
         Scope — wave freezes when you are in tune; scrolls when sharp or flat.
       </p>
 
@@ -682,31 +729,45 @@ onUnmounted(() => {
       @patch="onSettingsPatch"
     />
 
-    <TunerGlanceOverlay
-      v-if="glanceOpen"
-      :surface="surface"
-      :cents="meterCents"
-      :in-tune="inTune"
-      :display-midi="live.displayMidi"
-      :key-pc="tunerPrefs.keyPc"
-      :level="capture.reading.value.level"
-      :score="spectrumChordScore"
-      :spectrum="fftSpectrum"
-      :fft-paused="fftPaused"
-      :prefs="tunerPrefs"
-      :a4-hz="a4Hz"
-      :window-cents="windowCents"
-      :spec-ring="specRing"
-      :spec-tracks="specTracks"
-      :spec-paint-gen="specPaintGen"
-      :spec-paused="specPaused"
-      @exit="exitGlance"
-      @set-surface="setSurface"
-      @toggle-fft-pause="toggleFftPause"
-      @toggle-spec-pause="specPaused = !specPaused"
-      @clear-spec="clearSpectrogram"
-      @patch="onSettingsPatch"
-    />
+    <Teleport to="body">
+      <TunerGlanceOverlay
+        v-if="glanceOpen"
+        :surface="surface"
+        :cents="meterCents"
+        :in-tune="inTune"
+        :clarity="live.clarity"
+        :display-midi="live.displayMidi"
+        :hz="live.hz"
+        :key-pc="tunerPrefs.keyPc"
+        :legend="mode === 'narrow-landscape' ? legendShort : legend"
+        :status-word="tuneStatusWord"
+        :level="capture.reading.value.level"
+        :tune-mode="tuneStageMode"
+        :strobe-style="tunerPrefs.strobeStyle"
+        :hold-progress="sessionStats.holdProgress.value"
+        :window-cents="windowCents"
+        :mood-meh-cents="tunerPrefs.moodMehCents"
+        :session-strip-enabled="tunerPrefs.sessionStripEnabled"
+        :history="sessionStats.history.value"
+        :has-voice="sessionStats.hasVoice.value"
+        :score="spectrumChordScore"
+        :chord-status-label="spectrumChordStatus"
+        :spectrum="fftSpectrum"
+        :fft-paused="fftPaused"
+        :prefs="tunerPrefs"
+        :a4-hz="a4Hz"
+        :spec-ring="specRing"
+        :spec-tracks="specTracks"
+        :spec-paint-gen="specPaintGen"
+        :spec-paused="specPaused"
+        @exit="exitGlance"
+        @set-surface="setSurface"
+        @toggle-freeze="toggleFreeze"
+        @clear-spec="clearSpectrogram"
+        @patch="onSettingsPatch"
+        @reset-session="sessionStats.reset()"
+      />
+    </Teleport>
   </section>
 </template>
 

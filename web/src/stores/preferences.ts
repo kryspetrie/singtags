@@ -26,10 +26,9 @@ import { resolveInitialUiScale } from '../lib/uiScale'
 import { resolveInitialAppTheme, type AppTheme } from '../lib/theme'
 import { resolveInitialEmbolden } from '../lib/embolden'
 import {
-  normalizePrimaryNavPinCount,
   isZipExportQueueEnabled,
-  PRIMARY_NAV_PIN_COUNT,
-  type PrimaryNavId,
+  preferredPinCountForLayout,
+  type PrimaryNavLayouts,
 } from '../lib/primaryNav'
 import { resolveInitialSheetErodeLevel, type SheetErodeLevel } from '../lib/sheetErode'
 import type { LibraryAudioPartsMode } from '../lib/audioParts'
@@ -74,7 +73,8 @@ import {
   OPTICAL_TRANSFER_ENABLED_KEY,
   OPTICAL_TX_FPS_KEY,
   OS_SHARE_TRANSFER_ENABLED_KEY,
-  PRIMARY_NAV_PIN_OVERRIDE_KEY,
+  PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY,
+  PRIMARY_NAV_DESKTOP_SIDEBAR_KEY,
   type PartSide,
   QUICK_RECORD_KEY,
   RECORDER_CAPTURE_KEY,
@@ -111,9 +111,7 @@ import {
   loadPartsMode,
   loadPathOptimizePrefs,
   loadPitchPipePrefs,
-  loadPrimaryNavHidden,
-  loadPrimaryNavOrder,
-  loadPrimaryNavPinCount,
+  loadPrimaryNavLayouts,
   loadSheetFsPageMode,
   loadSheetPianoHeightPx,
   loadSheetPianoKeyScale,
@@ -323,24 +321,33 @@ export const usePreferencesStore = defineStore('preferences', () => {
    */
   const tagRollDetectedLockLeadVoicing = ref(loadDetectedLockLeadVoicing(true))
   /**
-   * Preference order for chrome pins + More destinations.
-   * The first N *available* ids (Labs gates; N = preferred pin count) occupy top/bottom nav.
+   * Per-chrome-mode nav layouts (topbar/bottom vs desktop sidebar).
+   * Order, hides, and pin counts are independent so each mode can differ.
    */
-  const primaryNavOrder = ref<PrimaryNavId[]>(loadPrimaryNavOrder())
-  /** Non-lab pages hidden from chrome / More (Labs “hide” uses feature flags). */
-  const primaryNavHidden = ref<PrimaryNavId[]>(loadPrimaryNavHidden())
-  /** When true, chrome may use more than the default pin slots. */
-  const primaryNavPinOverride = ref(loadBool(PRIMARY_NAV_PIN_OVERRIDE_KEY, false))
-  /** Preferred pin count when override is enabled (still clamped by screen fit). */
-  const primaryNavPinCount = ref(loadPrimaryNavPinCount())
-  /** Preferred pin slots for chrome (override or default). */
-  const preferredPrimaryNavPinCount = computed(() =>
-    primaryNavPinOverride.value
-      ? normalizePrimaryNavPinCount(primaryNavPinCount.value)
-      : PRIMARY_NAV_PIN_COUNT,
+  const primaryNavLayouts = ref<PrimaryNavLayouts>(loadPrimaryNavLayouts())
+  /** Desktop: left sidebar chrome instead of top pin bar (mobile unchanged). */
+  const primaryNavDesktopSidebar = ref(loadBool(PRIMARY_NAV_DESKTOP_SIDEBAR_KEY, false))
+  /** Desktop sidebar collapsed to a narrow icon strip (persisted). */
+  const primaryNavDesktopSidebarCollapsed = ref(
+    loadBool(PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY, false),
   )
-  /** False when Downloads & Exports is hidden — zip enqueue UIs stay off. */
-  const zipExportsEnabled = computed(() => isZipExportQueueEnabled(primaryNavHidden.value))
+  /**
+   * Zip exports stay available unless Downloads is hidden in *both* layouts.
+   * Per-layout hide only removes the chrome link for that mode.
+   */
+  const zipExportsEnabled = computed(
+    () =>
+      isZipExportQueueEnabled(primaryNavLayouts.value.topbar.hidden) ||
+      isZipExportQueueEnabled(primaryNavLayouts.value.sidebar.hidden),
+  )
+  /** Preferred pin count for the top/bottom bar layout. */
+  const preferredPrimaryNavPinCount = computed(() =>
+    preferredPinCountForLayout(primaryNavLayouts.value.topbar, 'topbar'),
+  )
+  /** Preferred pin count for the desktop sidebar (height-fit only; not capped at 12). */
+  const preferredSidebarNavPinCount = computed(() =>
+    preferredPinCountForLayout(primaryNavLayouts.value.sidebar, 'sidebar'),
+  )
   /** Last-used MediaRecorder capture settings for Labs Audio Recorder. */
   const recorderCapturePrefs = ref(
     (() => {
@@ -460,11 +467,11 @@ export const usePreferencesStore = defineStore('preferences', () => {
     detectedScoreTweaks,
     tagRollSketchLockLeadVoicing,
     tagRollDetectedLockLeadVoicing,
-    primaryNavOrder,
-    primaryNavHidden,
-    primaryNavPinOverride,
-    primaryNavPinCount,
+    primaryNavLayouts,
+    primaryNavDesktopSidebar,
+    primaryNavDesktopSidebarCollapsed,
     preferredPrimaryNavPinCount,
+    preferredSidebarNavPinCount,
     zipExportsEnabled,
     recorderCapturePrefs,
     quickRecordPrefs,
@@ -567,10 +574,14 @@ export const usePreferencesStore = defineStore('preferences', () => {
     movePrimaryNav,
     moveAvailablePrimaryNav,
     setPrimaryNavHidden,
+    setPrimaryNavInMore,
     setPrimaryNavPinOverride,
     setPrimaryNavPinCount,
     nudgePrimaryNavPinCount,
     resetPrimaryNavOrder,
+    setPrimaryNavDesktopSidebar,
+    setPrimaryNavDesktopSidebarCollapsed,
+    togglePrimaryNavDesktopSidebarCollapsed,
     setRecorderCapturePrefs,
     setQuickRecordPrefs,
     setShareFullscreen,
@@ -651,11 +662,11 @@ export const usePreferencesStore = defineStore('preferences', () => {
     detectedScoreTweaks,
     tagRollSketchLockLeadVoicing,
     tagRollDetectedLockLeadVoicing,
-    primaryNavOrder,
-    primaryNavHidden,
-    primaryNavPinOverride,
-    primaryNavPinCount,
+    primaryNavLayouts,
+    primaryNavDesktopSidebar,
+    primaryNavDesktopSidebarCollapsed,
     preferredPrimaryNavPinCount,
+    preferredSidebarNavPinCount,
     zipExportsEnabled,
     recorderCapturePrefs,
     quickRecordPrefs,
@@ -732,10 +743,14 @@ export const usePreferencesStore = defineStore('preferences', () => {
     movePrimaryNav,
     moveAvailablePrimaryNav,
     setPrimaryNavHidden,
+    setPrimaryNavInMore,
     setPrimaryNavPinOverride,
     setPrimaryNavPinCount,
     nudgePrimaryNavPinCount,
     resetPrimaryNavOrder,
+    setPrimaryNavDesktopSidebar,
+    setPrimaryNavDesktopSidebarCollapsed,
+    togglePrimaryNavDesktopSidebarCollapsed,
     setRecorderCapturePrefs,
     setQuickRecordPrefs,
     setShareFullscreen,

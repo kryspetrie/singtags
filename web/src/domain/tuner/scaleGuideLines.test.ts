@@ -9,6 +9,14 @@ describe('scalePitchClasses', () => {
   it('lists C major degrees', () => {
     expect(scalePitchClasses(0, 'major')).toEqual([0, 2, 4, 5, 7, 9, 11])
   })
+
+  it('lists all pitch classes for octaves mode (root + in-between ticks)', () => {
+    expect(scalePitchClasses(9, 'octaves')).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  })
+
+  it('is empty when guides are off', () => {
+    expect(scalePitchClasses(0, 'off')).toEqual([])
+  })
 })
 
 describe('scaleGuideLinesInBand', () => {
@@ -21,6 +29,21 @@ describe('scaleGuideLinesInBand', () => {
       scaleMode: 'major',
     })
     expect(lines.some((l) => Math.abs(l.hz - 440) < 0.5 && l.tonic)).toBe(true)
+  })
+
+  it('draws A octave lines plus chromatic in-between ticks', () => {
+    const lines = scaleGuideLinesInBand({
+      fMinHz: 100,
+      fMaxHz: 900,
+      a4Hz: 440,
+      keyPc: 9,
+      scaleMode: 'octaves',
+    })
+    expect(lines.length).toBeGreaterThan(12)
+    expect(lines.some((l) => Math.abs(l.hz - 440) < 0.5 && l.tonic)).toBe(true)
+    expect(lines.some((l) => l.pc !== 9 && !l.tonic)).toBe(true)
+    expect(lines.filter((l) => l.tonic).every((l) => l.label != null)).toBe(true)
+    expect(lines.filter((l) => !l.tonic).every((l) => l.label == null)).toBe(true)
   })
 })
 

@@ -35,10 +35,12 @@ import {
   DEFAULT_PRIMARY_NAV_ORDER,
   isLegacyDefaultPrimaryNavOrder,
   normalizePrimaryNavHidden,
+  normalizePrimaryNavLayouts,
   normalizePrimaryNavOrder,
   normalizePrimaryNavPinCount,
   PRIMARY_NAV_PIN_COUNT,
   type PrimaryNavId,
+  type PrimaryNavLayouts,
 } from '../../lib/primaryNav'
 import type { LibraryAudioPartsMode } from '../../lib/audioParts'
 import { normalizeMixPanSetting, type MixPanSetting } from '../../audio/multiPartMix'
@@ -183,6 +185,13 @@ export const PRIMARY_NAV_HIDDEN_KEY = 'singtags.primaryNav.hidden.v1'
 export const PRIMARY_NAV_PIN_OVERRIDE_KEY = 'singtags.primaryNav.pinOverride.v1'
 /** Preferred pin-slot count when override is on. */
 export const PRIMARY_NAV_PIN_COUNT_KEY = 'singtags.primaryNav.pinCount.v1'
+/** Desktop: persistent left sidebar instead of top pin bar. */
+export const PRIMARY_NAV_DESKTOP_SIDEBAR_KEY = 'singtags.primaryNav.desktopSidebar.v1'
+/** Desktop sidebar collapsed to a narrow icon strip. */
+export const PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY =
+  'singtags.primaryNav.desktopSidebar.collapsed.v1'
+/** Per-chrome-mode nav layouts (topbar vs sidebar). */
+export const PRIMARY_NAV_LAYOUTS_KEY = 'singtags.primaryNav.layouts.v1'
 export const RECORDER_CAPTURE_KEY = 'singtags.recorder.capture.v1'
 export const QUICK_RECORD_KEY = 'singtags.recorder.quick.v1'
 export const OPTICAL_FRAME_BYTES_KEY = 'singtags.opticalTransfer.frameBytes.v1'
@@ -610,6 +619,38 @@ export function loadPrimaryNavPinCount(): number {
   } catch {
     return PRIMARY_NAV_PIN_COUNT
   }
+}
+
+/**
+ * Load topbar + sidebar nav layouts. Migrates legacy flat order/hidden/pin keys
+ * into both layouts when the layouts blob is missing.
+ */
+export function loadPrimaryNavLayouts(): PrimaryNavLayouts {
+  try {
+    const raw = localStorage.getItem(PRIMARY_NAV_LAYOUTS_KEY)
+    if (raw) return normalizePrimaryNavLayouts(JSON.parse(raw) as unknown)
+  } catch {
+    /* fall through to migrate */
+  }
+  const order = loadPrimaryNavOrder()
+  const hidden = loadPrimaryNavHidden()
+  let pinOverride = false
+  try {
+    pinOverride = localStorage.getItem(PRIMARY_NAV_PIN_OVERRIDE_KEY) === '1'
+  } catch {
+    pinOverride = false
+  }
+  const pinCount = loadPrimaryNavPinCount()
+  const migrated = normalizePrimaryNavLayouts({
+    topbar: { order, hidden, pinOverride, pinCount },
+    sidebar: { order, hidden, pinOverride, pinCount },
+  })
+  try {
+    localStorage.setItem(PRIMARY_NAV_LAYOUTS_KEY, JSON.stringify(migrated))
+  } catch {
+    /* ignore */
+  }
+  return migrated
 }
 
 /** Read library audio parts mode from localStorage. */

@@ -81,20 +81,28 @@ function escapeDriveQueryValue(name: string): string {
   return name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
 }
 
-/** Find a child by exact name under a folder (or appDataFolder root). */
-export async function findChildByName(
+/** Find all children with an exact name under a folder (or appDataFolder root). */
+export async function findChildrenByName(
   name: string,
   parentId: string = APPDATA_PARENT,
-): Promise<DriveFileRef | null> {
+): Promise<DriveFileRef[]> {
   const q = [
     `'${parentId}' in parents`,
     `name = '${escapeDriveQueryValue(name)}'`,
     'trashed = false',
   ].join(' and ')
   const data = await driveJson<{ files?: DriveFileRef[] }>(
-    `/files?q=${encodeURIComponent(q)}&spaces=appDataFolder&fields=files(id,name,mimeType)&pageSize=10`,
+    `/files?q=${encodeURIComponent(q)}&spaces=appDataFolder&fields=files(id,name,mimeType)&pageSize=100`,
   )
-  return data.files?.[0] ?? null
+  return data.files ?? []
+}
+
+/** Find a child by exact name under a folder (or appDataFolder root). */
+export async function findChildByName(
+  name: string,
+  parentId: string = APPDATA_PARENT,
+): Promise<DriveFileRef | null> {
+  return (await findChildrenByName(name, parentId))[0] ?? null
 }
 
 /** List all non-trashed children under a folder (paginated). */
@@ -169,9 +177,29 @@ export async function ensureFolder(
   name: string,
   parentId: string = APPDATA_PARENT,
 ): Promise<DriveFileRef> {
-  const existing = await findChildByName(name, parentId)
-  if (existing) return existing
-  return createFolder(name, parentId)
+  const existing = await findChildrenByName(name, parentId)
+  if (existing[0]) return existing[0]
+  try {
+    return await createFolder(name, parentId)
+  } catch {
+    // Concurrent clients can both miss-then-create; prefer the survivor.
+    const again = await findChildrenByName(name, parentId)
+    if (again[0]) return again[0]
+    throw new Error(`Could not create Drive folder “${name}”.`)
+  }
+}
+
+/** Move a file from one parent folder to another (appData). */
+export async function moveFileToFolder(opts: {
+  fileId: string
+  fromParentId: string
+  toParentId: string
+}): Promise<void> {
+  if (opts.fromParentId === opts.toParentId) return
+  await driveJson(
+    `/files/${encodeURIComponent(opts.fileId)}?addParents=${encodeURIComponent(opts.toParentId)}&removeParents=${encodeURIComponent(opts.fromParentId)}&spaces=appDataFolder&fields=id,name`,
+    { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+  )
 }
 
 /** Ensure nested folders under appDataFolder; returns the leaf folder id. */

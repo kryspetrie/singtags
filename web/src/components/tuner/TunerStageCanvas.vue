@@ -2,7 +2,7 @@
 /**
  * Tune Detail stage — one canvas: needle / strobe / locking scope + note/¢/legend/level.
  */
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { advanceScopePhase, scopeWavePoints } from '../../audio/tuner/lockingScope'
 import { advanceStrobePhase } from '../../audio/tuner/strobe'
 import { formatDisplayCents } from '../../domain/tuner/displayCents'
@@ -10,6 +10,7 @@ import {
   noteDisplayPartsFromMidi,
   preferFlatsForKeyPc,
 } from '../../domain/tuner/noteDisplayParts'
+import { normalizeMoodMehCents } from '../../domain/tuner/tuneMood'
 import {
   cancelScheduledTunerPaint,
   readTunerCanvasTheme,
@@ -37,14 +38,30 @@ const props = withDefaults(
     holdProgress?: number
     active: boolean
     windowCents?: number
+    /** |¢| ceiling for yellow meter band (defaults to 2× window). */
+    moodMehCents?: number
     scaleCents?: number
+    /** 10-foot — taller stage, same paint. */
+    glance?: boolean
   }>(),
-  { windowCents: 10, scaleCents: 50, strobeStyle: 'horizontal', holdProgress: 0, statusWord: '' },
+  {
+    windowCents: 10,
+    scaleCents: 50,
+    strobeStyle: 'horizontal',
+    holdProgress: 0,
+    statusWord: '',
+    glance: false,
+  },
 )
 
-function animates(): boolean {
-  return props.active && (props.mode === 'strobe' || props.mode === 'scope')
-}
+const moodMeh = computed(() =>
+  normalizeMoodMehCents(props.moodMehCents, props.windowCents),
+)
+
+/** Snap the cursor when the target leaps (note change); else ease toward it. */
+const CURSOR_JUMP_CENTS = 50
+/** Visual follow time-constant — small moves glide instead of stepping. */
+const CURSOR_SMOOTH_TAU_SEC = 0.12
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const paintKey = {}
@@ -52,8 +69,41 @@ let raf = 0
 let phase = 0
 let lastTs = 0
 let ro: ResizeObserver | null = null
+/** Per-frame smoothed cents for the meter cursor (and related chrome). */
+let displayCents: number | null = null
 const trail: number[] = []
 const TRAIL_MAX = 48
+
+function animates(): boolean {
+  if (!props.active) return false
+  if (props.mode === 'strobe' || props.mode === 'scope') return true
+  // Keep easing the needle until it catches the target.
+  if (props.mode === 'needle' && props.cents != null) {
+    if (displayCents == null) return true
+    return Math.abs(props.cents - displayCents) > 0.04
+  }
+  return false
+}
+
+function advanceDisplayCents(dtSec: number): number | null {
+  const target = props.cents
+  if (target == null || !Number.isFinite(target)) {
+    displayCents = null
+    return null
+  }
+  if (displayCents == null || !Number.isFinite(displayCents)) {
+    displayCents = target
+    return displayCents
+  }
+  const jump = Math.abs(target - displayCents)
+  if (jump >= CURSOR_JUMP_CENTS) {
+    displayCents = target
+    return displayCents
+  }
+  const alpha = 1 - Math.exp(-Math.max(0, dtSec) / CURSOR_SMOOTH_TAU_SEC)
+  displayCents = displayCents + alpha * (target - displayCents)
+  return displayCents
+}
 
 function requestPaint(ts?: number): void {
   scheduleTunerPaint(paintKey, () => paint(ts ?? performance.now()))
@@ -78,14 +128,40 @@ function paint(ts: number): void {
   const dt = lastTs ? (ts - lastTs) / 1000 : 0
   lastTs = ts
 
-  if (props.active && props.cents != null) pushTrail(props.cents)
+  const centsNow = advanceDisplayCents(dt)
+  if (props.active && centsNow != null) pushTrail(centsNow)
 
   ctx.fillStyle = theme.surface
   ctx.fillRect(0, 0, w, h)
 
   const levelH = Math.max(10, Math.min(16, h * 0.045))
   const pad = 12
-  const visualTop = h * 0.38
+  // Fixed slots from canvas height only — content may be blank, but Y never jumps.
+  const noteSize = Math.round(Math.min(64, Math.max(26, h * 0.13)))
+  const hzSize = Math.round(noteSize * 0.3)
+  const centsSize = Math.round(Math.min(32, noteSize * 0.48))
+  // IN TUNE / SHARP / FLAT — ~3× the old ~22px cap (slot always reserved).
+  const statusSize = Math.round(Math.min(64, Math.max(40, noteSize * 0.95)))
+  const legendSize = Math.round(Math.min(14, h * 0.035))
+  const gap = Math.max(4, Math.round(noteSize * 0.08))
+
+  let cursor = pad
+  const yNote = cursor + noteSize
+  cursor = yNote + gap
+
+  const yHz = cursor + hzSize
+  cursor = yHz + Math.round(hzSize * 0.25) + gap
+
+  const yCents = cursor + centsSize
+  cursor = yCents + Math.round(centsSize * 0.3) + gap
+
+  const yStatus = cursor + statusSize
+  cursor = yStatus + Math.round(statusSize * 0.18) + gap
+
+  const yLegend = cursor + legendSize
+  // Meter band starts at a fixed fraction of canvas height (independent of copy).
+  const textBottom = yLegend + 10
+  const visualTop = Math.max(textBottom, Math.round(h * 0.48))
   const visualBottom = h - levelH - 10
   const visualH = Math.max(40, visualBottom - visualTop)
 
@@ -108,8 +184,8 @@ function paint(ts: number): void {
   }
 
   if (props.mode === 'strobe' && props.active) {
-    if (props.cents != null) {
-      const sample = advanceStrobePhase(phase, props.cents, dt)
+    if (centsNow != null) {
+      const sample = advanceStrobePhase(phase, centsNow, dt)
       phase = sample.phase01
     }
     if (props.strobeStyle === 'radial') {
@@ -118,16 +194,15 @@ function paint(ts: number): void {
       paintStrobe(ctx, w, visualTop, visualH, phase, theme)
     }
   } else if (props.mode === 'scope') {
-    if (props.active && props.cents != null) {
-      const sample = advanceScopePhase(phase, props.cents, dt)
+    if (props.active && centsNow != null) {
+      const sample = advanceScopePhase(phase, centsNow, dt)
       phase = sample.phase01
     }
     paintScope(ctx, w, visualTop, visualH, phase, theme)
   } else {
-    paintMeter(ctx, w, visualTop, visualH, theme)
+    paintMeter(ctx, w, visualTop, visualH, theme, centsNow)
   }
 
-  // Note + cents overlay (top)
   const parts =
     props.displayMidi == null
       ? null
@@ -138,41 +213,37 @@ function paint(ts: number): void {
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
   ctx.fillStyle = theme.text
-  const noteSize = Math.round(Math.min(72, Math.max(28, h * 0.16)))
   ctx.font = `700 ${noteSize}px ui-sans-serif, system-ui, sans-serif`
-  ctx.fillText(noteLabel, w / 2, pad + noteSize)
+  ctx.fillText(noteLabel, w / 2, yNote)
 
-  if (props.hz != null && Number.isFinite(props.hz)) {
-    ctx.font = `600 ${Math.round(noteSize * 0.32)}px ui-sans-serif, system-ui, sans-serif`
-    ctx.fillStyle = theme.muted
-    ctx.fillText(`${props.hz.toFixed(1)} Hz`, w / 2, pad + noteSize + noteSize * 0.38)
-  }
-
-  const centsText =
-    props.cents == null
-      ? '—'
-      : formatDisplayCents(props.cents, { clarity: props.clarity })
-  ctx.font = `700 ${Math.round(Math.min(36, noteSize * 0.5))}px ui-sans-serif, system-ui, sans-serif`
-  ctx.fillStyle = props.inTune ? theme.accent : theme.text
-  ctx.fillText(centsText, w / 2, pad + noteSize + noteSize * 0.78)
-
-  if (props.statusWord) {
-    ctx.font = `800 ${Math.round(Math.min(22, noteSize * 0.36))}px ui-sans-serif, system-ui, sans-serif`
-    ctx.fillStyle = props.inTune
-      ? theme.accent
-      : props.statusWord === 'WAIT'
-        ? theme.muted
-        : theme.text
-    ctx.fillText(props.statusWord, w / 2, pad + noteSize + noteSize * 1.05)
-  }
-
-  ctx.font = `600 ${Math.round(Math.min(14, h * 0.035))}px ui-sans-serif, system-ui, sans-serif`
+  ctx.font = `600 ${hzSize}px ui-sans-serif, system-ui, sans-serif`
   ctx.fillStyle = theme.muted
   ctx.fillText(
-    props.legend,
+    props.hz != null && Number.isFinite(props.hz) ? `${props.hz.toFixed(1)} Hz` : '— Hz',
     w / 2,
-    pad + noteSize + noteSize * (props.statusWord ? 1.28 : 1.05),
+    yHz,
   )
+
+  const centsText =
+    centsNow == null
+      ? '—'
+      : formatDisplayCents(centsNow, { clarity: props.clarity })
+  ctx.font = `700 ${centsSize}px ui-sans-serif, system-ui, sans-serif`
+  ctx.fillStyle = props.inTune ? theme.accent : theme.text
+  ctx.fillText(centsText, w / 2, yCents)
+
+  // Always paint the status slot (transparent when idle) so metrics stay put.
+  ctx.font = `800 ${statusSize}px ui-sans-serif, system-ui, sans-serif`
+  ctx.fillStyle = props.statusWord
+    ? props.inTune
+      ? theme.accent
+      : theme.text
+    : 'transparent'
+  ctx.fillText(props.statusWord || 'IN TUNE', w / 2, yStatus)
+
+  ctx.font = `600 ${legendSize}px ui-sans-serif, system-ui, sans-serif`
+  ctx.fillStyle = theme.muted
+  ctx.fillText(props.legend, w / 2, yLegend)
 
   // Level strip
   ctx.fillStyle = `color-mix(in srgb, ${theme.border} 70%, ${theme.surface})`
@@ -263,6 +334,7 @@ function paintMeter(
   top: number,
   height: number,
   theme: ReturnType<typeof readTunerCanvasTheme>,
+  cents: number | null,
 ): void {
   const padX = Math.max(14, Math.round(w * 0.04))
   const trackW = Math.max(40, w - padX * 2)
@@ -273,7 +345,7 @@ function paintMeter(
   const trackTop = cy - trackH / 2
   const scale = Math.max(10, props.scaleCents)
   const win = Math.max(1, Math.min(scale, props.windowCents))
-  const near = Math.min(scale, win * 2)
+  const near = Math.min(scale, Math.max(win, moodMeh.value))
   const yellow = '#c9a227'
   const red = theme.danger || '#b33'
   const green = theme.accent
@@ -330,8 +402,7 @@ function paintMeter(
   ctx.textAlign = 'center'
   ctx.fillText('0', midX, trackTop + trackH + 6)
 
-  // Moving indicator bar
-  const cents = props.cents
+  // Moving indicator bar (uses per-frame smoothed cents)
   if (cents != null && Number.isFinite(cents)) {
     const clamped = Math.max(-scale, Math.min(scale, cents))
     const x = xAt(clamped)
@@ -532,6 +603,7 @@ watch(
   () => {
     trail.length = 0
     phase = 0
+    displayCents = null
   },
 )
 
@@ -544,12 +616,14 @@ watch(
       props.displayMidi,
       props.hz,
       props.legend,
+      props.statusWord,
       props.level,
       props.mode,
       props.strobeStyle,
       props.holdProgress,
       props.active,
       props.windowCents,
+      moodMeh.value,
     ] as const,
   () => {
     if (animates()) ensureLoop()
@@ -580,7 +654,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="stage-wrap">
+  <div class="stage-wrap" :class="{ glance }">
     <canvas
       ref="canvasRef"
       class="stage"
@@ -600,13 +674,30 @@ onUnmounted(() => {
   width: 100%;
   min-height: 14rem;
 }
+.stage-wrap.glance {
+  min-height: 0;
+  height: 100%;
+}
 .stage {
   width: 100%;
-  height: clamp(14rem, 48vh, 22rem);
+  /* svh stays stable when mobile browser chrome shows/hides while singing. */
+  height: clamp(14rem, 48svh, 22rem);
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
   display: block;
+}
+.stage-wrap.glance .stage {
+  height: 100%;
+  min-height: clamp(18rem, 58svh, 36rem);
+}
+@supports not (height: 1svh) {
+  .stage {
+    height: clamp(14rem, 48vh, 22rem);
+  }
+  .stage-wrap.glance .stage {
+    min-height: clamp(18rem, 58vh, 36rem);
+  }
 }
 .sr {
   position: absolute;

@@ -5,12 +5,20 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { PitchHistoryPoint } from '../../composables/useTunerSessionStats'
 import { scheduleTunerPaint, cancelScheduledTunerPaint, sizeTunerCanvas } from '../../lib/tuner/canvasPaint'
+import {
+  normalizeMoodMehCents,
+  tuneMoodFromCents,
+  type TuneMood,
+} from '../../domain/tuner/tuneMood'
+import { phrasePathRuns, strokeSmoothRun } from '../../domain/tuner/smoothPhrasePath'
 
 const props = defineProps<{
   history: PitchHistoryPoint[]
   hasVoice: boolean
   holdProgress: number
   windowCents?: number
+  /** |¢| ceiling for yellow / meh face (defaults to 2× window). */
+  moodMehCents?: number
   scaleCents?: number
 }>()
 
@@ -19,6 +27,10 @@ const emit = defineEmits<{ reset: [] }>()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const paintKey = {}
 let ro: ResizeObserver | null = null
+
+const moodMeh = computed(() =>
+  normalizeMoodMehCents(props.moodMehCents, props.windowCents ?? 15),
+)
 
 const status = computed(() => {
   if (!props.hasVoice) return 'Sing to track phrase pitch'
@@ -29,12 +41,32 @@ const status = computed(() => {
   return 'Flat'
 })
 
+const mood = computed((): TuneMood => {
+  const last = props.history[props.history.length - 1]
+  if (!props.hasVoice || !last) return 'wait'
+  return tuneMoodFromCents(last.cents, props.windowCents ?? 15, moodMeh.value)
+})
+
+const moodIcon = computed(() => {
+  if (mood.value === 'smile') return ['fas', 'face-smile'] as const
+  if (mood.value === 'meh') return ['fas', 'face-meh'] as const
+  if (mood.value === 'frown') return ['fas', 'face-frown'] as const
+  return null
+})
+
+const moodLabel = computed(() => {
+  if (mood.value === 'smile') return 'In tune'
+  if (mood.value === 'meh') return 'Close'
+  if (mood.value === 'frown') return 'Out of tune'
+  return 'Waiting'
+})
+
 function paint(): void {
   const canvas = canvasRef.value
   if (!canvas) return
   const ctx = canvas.getContext('2d', { alpha: false })
   if (!ctx) return
-  const { cssW: w, cssH: h } = sizeTunerCanvas(canvas, ctx, { maxDpr: 1.5, maxPixels: 200_000 })
+  const { cssW: w, cssH: h } = sizeTunerCanvas(canvas, ctx, { maxDpr: 1.5, maxPixels: 600_000 })
   const s = getComputedStyle(canvas)
   const surface = s.getPropertyValue('--surface').trim() || '#f4f4f4'
   const border = s.getPropertyValue('--border').trim() || '#888'
@@ -49,54 +81,96 @@ function paint(): void {
   const mid = h / 2
   const scale = Math.max(10, props.scaleCents ?? 40)
   const win = Math.max(1, Math.min(scale, props.windowCents ?? 15))
+  const meh = Math.min(scale, Math.max(win, moodMeh.value))
   const amp = h * 0.42
+  // Left gutter for ±¢ axis labels.
+  const labelW = Math.min(44, Math.max(32, Math.round(w * 0.09)))
+  const plotL = labelW
+  const plotW = Math.max(8, w - labelW - 4)
 
-  // In-tune corridor
+  // In-tune corridor (green) + meh band outline via softer wash to meh edge
   const band = (win / scale) * amp
+  const mehBand = (meh / scale) * amp
+  ctx.fillStyle = `color-mix(in srgb, #c9a227 10%, ${surface})`
+  ctx.fillRect(plotL, mid - mehBand, plotW, mehBand * 2)
   ctx.fillStyle = `color-mix(in srgb, ${accent} 16%, ${surface})`
-  ctx.fillRect(0, mid - band, w, band * 2)
+  ctx.fillRect(plotL, mid - band, plotW, band * 2)
 
   ctx.strokeStyle = border
   ctx.globalAlpha = 0.4
   ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.moveTo(0, mid)
-  ctx.lineTo(w, mid)
+  ctx.moveTo(plotL, mid)
+  ctx.lineTo(plotL + plotW, mid)
   ctx.stroke()
   ctx.globalAlpha = 1
+
+  const yAtCents = (c: number) => mid - (Math.max(-scale, Math.min(scale, c)) / scale) * amp
+  const axisMarks: Array<{ c: number; strong?: boolean }> = [
+    { c: scale, strong: true },
+    { c: win },
+    { c: 0, strong: true },
+    { c: -win },
+    { c: -scale, strong: true },
+  ]
+  // Drop near-duplicates when window ≈ scale.
+  const drawn = new Set<number>()
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  for (const m of axisMarks) {
+    const key = Math.round(m.c)
+    if (drawn.has(key)) continue
+    drawn.add(key)
+    const y = yAtCents(m.c)
+    ctx.fillStyle = muted
+    ctx.font = `${m.strong ? 600 : 500} 10px system-ui, sans-serif`
+    const label = m.c === 0 ? '0¢' : `${m.c > 0 ? '+' : ''}${Math.round(m.c)}¢`
+    ctx.fillText(label, labelW - 4, y)
+    ctx.strokeStyle = border
+    ctx.globalAlpha = m.c === 0 ? 0.45 : 0.22
+    ctx.beginPath()
+    ctx.moveTo(plotL, y)
+    ctx.lineTo(plotL + plotW, y)
+    ctx.stroke()
+    ctx.globalAlpha = 1
+  }
 
   const pts = props.history
   if (pts.length < 2) {
     ctx.fillStyle = muted
     ctx.font = '600 11px system-ui, sans-serif'
-    ctx.fillText('—', 8, mid + 4)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+    ctx.fillText('—', plotL + 8, mid + 4)
     return
   }
   const t0 = pts[0]!.tMs
   const t1 = pts[pts.length - 1]!.tMs
   const span = Math.max(1, t1 - t0)
 
-  ctx.lineWidth = 2
+  const zoneColor = (zone: PitchHistoryPoint['zone']): string =>
+    zone === 'in' ? accent : zone === 'near' ? '#c9a227' : danger
+
+  const pathPts = pts.map((p) => ({
+    x: plotL + ((p.tMs - t0) / span) * plotW,
+    y: yAtCents(p.cents),
+    zone: p.zone,
+  }))
+
+  // Midpoint quadratic runs — continuous smooth curve, colored by intonation zone.
+  ctx.lineWidth = 2.25
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
-  ctx.beginPath()
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i]!
-    const x = ((p.tMs - t0) / span) * w
-    const y = mid - (Math.max(-scale, Math.min(scale, p.cents)) / scale) * amp
-    if (i === 0) ctx.moveTo(x, y)
-    else ctx.lineTo(x, y)
+  for (const run of phrasePathRuns(pathPts)) {
+    ctx.strokeStyle = zoneColor(run.zone)
+    strokeSmoothRun(ctx, run.points)
   }
-  const last = pts[pts.length - 1]!
-  ctx.strokeStyle = last.zone === 'in' ? accent : last.zone === 'near' ? '#c9a227' : danger
-  ctx.stroke()
 
   // Live tip
-  const tipX = w - 2
-  const tipY = mid - (Math.max(-scale, Math.min(scale, last.cents)) / scale) * amp
-  ctx.fillStyle = last.zone === 'in' ? accent : text
+  const last = pathPts[pathPts.length - 1]!
+  ctx.fillStyle = last.zone === 'in' ? accent : last.zone === 'near' ? '#c9a227' : text
   ctx.beginPath()
-  ctx.arc(tipX - 4, tipY, 3.5, 0, Math.PI * 2)
+  ctx.arc(Math.min(plotL + plotW - 2, last.x), last.y, 3.5, 0, Math.PI * 2)
   ctx.fill()
 }
 
@@ -105,7 +179,7 @@ function requestPaint(): void {
 }
 
 watch(
-  () => [props.history, props.windowCents, props.hasVoice] as const,
+  () => [props.history, props.windowCents, props.moodMehCents, props.hasVoice] as const,
   () => requestPaint(),
   { deep: true },
 )
@@ -132,7 +206,24 @@ onUnmounted(() => {
     <div class="hold" aria-hidden="true" title="Continuous in-tune hold">
       <div class="hold-fill" :style="{ width: `${Math.round(holdProgress * 100)}%` }" />
     </div>
-    <canvas ref="canvasRef" class="ribbon" role="img" aria-label="Recent cents history" />
+    <div class="chart-row">
+      <canvas ref="canvasRef" class="ribbon" role="img" aria-label="Recent cents history" />
+      <div
+        class="mood"
+        :class="mood"
+        :title="moodLabel"
+        :aria-label="moodLabel"
+        role="img"
+      >
+        <font-awesome-icon
+          v-if="moodIcon"
+          :icon="moodIcon"
+          class="mood-face"
+          aria-hidden="true"
+        />
+        <span v-else class="mood-wait" aria-hidden="true">·</span>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -152,6 +243,11 @@ onUnmounted(() => {
   font-size: 0.85rem;
   font-weight: 650;
   color: var(--text);
+  min-height: 1.25em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .btn {
   min-height: 36px;
@@ -178,12 +274,44 @@ onUnmounted(() => {
     transition: none;
   }
 }
+.chart-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.55rem;
+  align-items: stretch;
+}
 .ribbon {
   display: block;
   width: 100%;
-  height: 3.5rem;
+  height: 10.5rem;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
+}
+.mood {
+  display: grid;
+  place-content: center;
+  min-width: 3.25rem;
+  align-self: center;
+  color: var(--muted);
+}
+.mood-face {
+  font-size: clamp(2.4rem, 8vmin, 4rem);
+  line-height: 1;
+}
+.mood-wait {
+  font-size: 2rem;
+  font-weight: 700;
+  opacity: 0.45;
+  line-height: 1;
+}
+.mood.smile {
+  color: var(--accent);
+}
+.mood.meh {
+  color: #c9a227;
+}
+.mood.frown {
+  color: var(--danger);
 }
 </style>

@@ -54,5 +54,18 @@ describe('multiF0', () => {
     expect(peaks[0]!.hz).toBeGreaterThan(f0 * 0.9)
     expect(peaks[0]!.hz).toBeLessThan(f0 * 1.15)
   })
+
+  it('still prefers F0 when H2 tip is much louder (weak fundamental lobe)', () => {
+    const f0 = hzForMidi(48)
+    const frame = synthStackFrame([f0], sr, win, 0.12)
+    const hot = synthStackFrame([f0 * 2], sr, win, 0.7)
+    for (let i = 0; i < win; i++) frame[i]! += hot[i]!
+    const { peaks } = multiF0(frame, sr, { a4Hz: a4, maxPeaks: 2, salienceFloor: 0.08 })
+    expect(peaks.length).toBeGreaterThanOrEqual(1)
+    expect(peaks[0]!.hz).toBeGreaterThan(f0 * 0.9)
+    expect(peaks[0]!.hz).toBeLessThan(f0 * 1.15)
+    // Must not report only the octave as the top/only peak.
+    expect(peaks.every((p) => p.hz > f0 * 1.7)).toBe(false)
+  })
 })
 

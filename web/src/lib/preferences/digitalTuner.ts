@@ -15,6 +15,7 @@ import {
 } from '../../domain/tuner/pitchRange'
 import type { SpectrogramColormap } from '../../audio/tuner/spectrogramColormap'
 import type { SpectrogramFreqScale } from '../../audio/tuner/spectrogramRing'
+import { normalizeMoodMehCents } from '../../domain/tuner/tuneMood'
 
 export type { PitchRangeId } from '../../domain/tuner/pitchRange'
 
@@ -24,7 +25,8 @@ export type DigitalTunerTuneDisplay = 'needle' | 'strobe' | 'scope'
 export type DigitalTunerStrobeStyle = 'horizontal' | 'radial'
 /** Live Analyze surfaces — Tune is `hidden`. Legacy chord/harmonics/staff remap in normalize. */
 export type DigitalTunerAnalyzeSurface = 'hidden' | 'fft' | 'spectrogram'
-export type DigitalTunerScaleMode = 'major' | 'minor' | 'chromatic'
+/** Musical guide lines on FFT / Spec (not the Spec log/linear freq axis). */
+export type DigitalTunerScaleMode = 'off' | 'octaves' | 'major' | 'minor' | 'chromatic'
 export type SpectrogramResolution = 'coarse' | 'medium' | 'fine' | 'ultra'
 
 export type DigitalTunerPrefs = {
@@ -36,8 +38,9 @@ export type DigitalTunerPrefs = {
   strobeStyle: DigitalTunerStrobeStyle
   /** Show phrase pitch history under Tune Detail. */
   sessionStripEnabled: boolean
+  /** Root pitch class for scale / octave guide lines (0=C … 11=B). */
   keyPc: number
-  /** Scale guide lines on FFT / Spec (picker deferred — default chromatic). */
+  /** Guide lines on FFT / Spec: off, root octaves, or scale degrees. */
   scaleMode: DigitalTunerScaleMode
   keyGridTemperament: KeyGridTemperament
   customOffsetsCents: number[]
@@ -46,6 +49,11 @@ export type DigitalTunerPrefs = {
   pinnedRootPc: number | null
   a4Hz: DigitalTunerA4
   inTuneWindowCents: number
+  /**
+   * |¢| ceiling for the yellow “meh” face (must be ≥ inTuneWindowCents).
+   * Beyond this → red frown. Smile uses inTuneWindowCents.
+   */
+  moodMehCents: number
   chordLockWindowCents: number
   inputDeviceId: string | null
   noiseGateDb: number | null
@@ -54,6 +62,16 @@ export type DigitalTunerPrefs = {
    * Independent of multi-F0 / FFT salience.
    */
   detectionThreshold: number
+  /**
+   * Keep last good Tune pitch on screen this long after clarity drops / lost frames (ms).
+   * Avoids flickering to "—" between phrases.
+   */
+  pitchHoldMs: number
+  /**
+   * Pitch-center smoothing window (ms) — median of recent F0 samples + slow EMA.
+   * Higher = less vibrato flicker when you care about intonation center.
+   */
+  pitchSmoothMs: number
   /**
    * Multi-F0 / FFT / Spec track salience floor (0…1).
    * Higher = fewer false extra notes on Analyze surfaces.
@@ -121,11 +139,15 @@ export function defaultDigitalTunerPrefs(): DigitalTunerPrefs {
     pinnedRootPc: null,
     a4Hz: 'followPitchPipe',
     inTuneWindowCents: 15,
+    moodMehCents: 30,
     chordLockWindowCents: 5,
     inputDeviceId: null,
     // −40 dBFS-ish — quiet laptop fan stays below; singing still opens.
     noiseGateDb: -40,
     detectionThreshold: 0.65,
+    pitchHoldMs: 2000,
+    // Pitch-center bias for wobbly voices (0.1s–3s range).
+    pitchSmoothMs: 1000,
     multiF0SalienceFloor: 0.4,
     // Quartet F0 band — rejects chassis rumble below ~70 Hz.
     pitchRangeId: 'quartet',
@@ -180,6 +202,20 @@ export function clampDetectionThreshold(n: unknown, fallback = 0.55): number {
   return Math.max(0.15, Math.min(0.9, Math.round(v * 100) / 100))
 }
 
+/** Clamp pitch hold duration (ms). */
+export function clampPitchHoldMs(n: unknown, fallback = 2000): number {
+  const v = typeof n === 'number' ? n : Number(n)
+  if (!Number.isFinite(v)) return fallback
+  return Math.max(200, Math.min(5000, Math.round(v)))
+}
+
+/** Clamp pitch-center smoothing window (ms). Floor 100 — never fully off. */
+export function clampPitchSmoothMs(n: unknown, fallback = 1000): number {
+  const v = typeof n === 'number' ? n : Number(n)
+  if (!Number.isFinite(v)) return fallback
+  return Math.max(100, Math.min(3000, Math.round(v)))
+}
+
 function normalizeCustomOffsets(raw: unknown): number[] {
   const out = Array.from({ length: 12 }, () => 0)
   if (!Array.isArray(raw)) return out
@@ -215,7 +251,11 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
       ? o.keyGridTemperament
       : 'equal'
   const scaleMode =
-    o.scaleMode === 'major' || o.scaleMode === 'minor' || o.scaleMode === 'chromatic'
+    o.scaleMode === 'off' ||
+    o.scaleMode === 'octaves' ||
+    o.scaleMode === 'major' ||
+    o.scaleMode === 'minor' ||
+    o.scaleMode === 'chromatic'
       ? o.scaleMode
       : d.scaleMode
 
@@ -287,6 +327,11 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
     pinnedRootPc: o.pinnedRootPc == null ? null : clampPc(o.pinnedRootPc, 0),
     a4Hz,
     inTuneWindowCents: clampWindow(o.inTuneWindowCents, d.inTuneWindowCents),
+    moodMehCents: normalizeMoodMehCents(
+      o.moodMehCents,
+      clampWindow(o.inTuneWindowCents, d.inTuneWindowCents),
+      d.moodMehCents,
+    ),
     chordLockWindowCents: clampWindow(o.chordLockWindowCents, d.chordLockWindowCents),
     inputDeviceId: typeof o.inputDeviceId === 'string' ? o.inputDeviceId : null,
     noiseGateDb:
@@ -294,6 +339,8 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
         ? Math.max(-80, Math.min(-10, o.noiseGateDb))
         : d.noiseGateDb,
     detectionThreshold: clampDetectionThreshold(o.detectionThreshold, d.detectionThreshold),
+    pitchHoldMs: clampPitchHoldMs(o.pitchHoldMs, d.pitchHoldMs),
+    pitchSmoothMs: clampPitchSmoothMs(o.pitchSmoothMs, d.pitchSmoothMs),
     multiF0SalienceFloor: clampDetectionThreshold(
       o.multiF0SalienceFloor,
       d.multiF0SalienceFloor,

@@ -22,8 +22,12 @@ import {
 } from '../lib/google/googleAuth'
 import {
   PRIMARY_NAV_ITEMS,
-  morePrimaryNavIds,
+  DESKTOP_NAV_MQ,
+  isPrimaryNavId,
+  morePrimaryNavSlots,
+  preferredPinCountForLayout,
   resolvePrimaryNavPinCount,
+  type PrimaryNavChromeMode,
   type PrimaryNavGates,
 } from '../lib/primaryNav'
 import { primaryNavFitCapacity } from '../lib/primaryNavFit'
@@ -31,6 +35,7 @@ import { useOfflineModeStore } from '../stores/offlineMode'
 import { usePreferencesStore } from '../stores/preferences'
 import { useQueueStore } from '../stores/queue'
 import { useSnackbarStore } from '../stores/snackbar'
+import PrimaryNavIcon from './PrimaryNavIcon.vue'
 
 const props = defineProps<{
   open: boolean
@@ -47,11 +52,10 @@ const snackbar = useSnackbarStore()
 const { showInstallEntry, canPrompt, promptInstall } = usePwaInstall()
 const howToOpen = ref(false)
 const googleConfigured = isGoogleConfigured()
-const DESKTOP_MQ = '(min-width: 768px)'
 /** Init from matchMedia so the More sheet does not flash mobile→desktop on wide screens. */
 const isDesktop = ref(
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(DESKTOP_MQ).matches
+    ? window.matchMedia(DESKTOP_NAV_MQ).matches
     : false,
 )
 const dockStyle = ref<Record<string, string> | null>(null)
@@ -59,7 +63,7 @@ const dockStyle = ref<Record<string, string> | null>(null)
 function syncDesktop(): void {
   isDesktop.value =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(DESKTOP_MQ).matches
+      ? window.matchMedia(DESKTOP_NAV_MQ).matches
       : false
 }
 
@@ -68,13 +72,23 @@ function updateDockPosition(): void {
     dockStyle.value = null
     return
   }
-  const btn = document.querySelector(
-    'header .topnav .more-btn',
-  ) as HTMLElement | null
+  const sideBtn = document.querySelector('.side-nav .more-btn') as HTMLElement | null
+  if (sideBtn) {
+    const r = sideBtn.getBoundingClientRect()
+    const gap = 6
+    dockStyle.value = {
+      '--dock-top': `${Math.max(8, Math.round(r.top))}px`,
+      '--dock-left': `${Math.round(r.right + gap)}px`,
+      '--dock-right': 'auto',
+    }
+    return
+  }
+  const btn = document.querySelector('header .topnav .more-btn') as HTMLElement | null
   if (!btn) {
     dockStyle.value = {
       '--dock-top': 'calc(var(--header-h, 3.5rem) + 0.35rem)',
       '--dock-right': '0.75rem',
+      '--dock-left': 'auto',
     }
     return
   }
@@ -83,6 +97,7 @@ function updateDockPosition(): void {
   dockStyle.value = {
     '--dock-top': `${Math.round(r.bottom + gap)}px`,
     '--dock-right': `${Math.max(8, Math.round(window.innerWidth - r.right))}px`,
+    '--dock-left': 'auto',
   }
 }
 
@@ -90,7 +105,7 @@ let desktopMq: MediaQueryList | null = null
 
 onMounted(() => {
   syncDesktop()
-  desktopMq = window.matchMedia(DESKTOP_MQ)
+  desktopMq = window.matchMedia(DESKTOP_NAV_MQ)
   desktopMq.addEventListener('change', syncDesktop)
 })
 
@@ -141,17 +156,68 @@ const primaryNavGates = computed(
   }),
 )
 
+const chromeMode = computed((): PrimaryNavChromeMode =>
+  isDesktop.value && prefs.primaryNavDesktopSidebar ? 'sidebar' : 'topbar',
+)
+
+const activeNavLayout = computed(() => prefs.primaryNavLayouts[chromeMode.value])
+
 const moreNavItems = computed(() => {
-  const pinCount = resolvePrimaryNavPinCount(
-    prefs.preferredPrimaryNavPinCount,
-    primaryNavFitCapacity.value,
-  )
-  return morePrimaryNavIds(
-    prefs.primaryNavOrder,
+  const mode = chromeMode.value
+  const layout = activeNavLayout.value
+  const preferred = preferredPinCountForLayout(layout, mode)
+  const pinCount = resolvePrimaryNavPinCount(preferred, primaryNavFitCapacity.value, mode)
+  return morePrimaryNavSlots(
+    layout.order,
     primaryNavGates.value,
-    prefs.primaryNavHidden,
+    layout.hidden,
     pinCount,
-  ).map((id) => PRIMARY_NAV_ITEMS[id])
+    mode,
+    layout.inMore,
+  )
+    .filter(isPrimaryNavId)
+    .map((id) => PRIMARY_NAV_ITEMS[id])
+})
+
+/** Sing/Offline stay in More unless preferred for the desktop sidebar rail. */
+const showSingModeInMore = computed(() => {
+  if (chromeMode.value !== 'sidebar') return true
+  const layout = activeNavLayout.value
+  const preferred = preferredPinCountForLayout(layout, 'sidebar')
+  const pinCount = resolvePrimaryNavPinCount(
+    preferred,
+    primaryNavFitCapacity.value,
+    'sidebar',
+  )
+  const more = morePrimaryNavSlots(
+    layout.order,
+    primaryNavGates.value,
+    layout.hidden,
+    pinCount,
+    'sidebar',
+    layout.inMore,
+  )
+  return more.includes('sing-mode')
+})
+
+const showOfflineModeInMore = computed(() => {
+  if (chromeMode.value !== 'sidebar') return true
+  const layout = activeNavLayout.value
+  const preferred = preferredPinCountForLayout(layout, 'sidebar')
+  const pinCount = resolvePrimaryNavPinCount(
+    preferred,
+    primaryNavFitCapacity.value,
+    'sidebar',
+  )
+  const more = morePrimaryNavSlots(
+    layout.order,
+    primaryNavGates.value,
+    layout.hidden,
+    pinCount,
+    'sidebar',
+    layout.inMore,
+  )
+  return more.includes('offline-mode')
 })
 
 function close(): void {
@@ -268,10 +334,12 @@ function onAccountClick(): void {
   >
     <nav class="menu" aria-label="More">
       <label
+        v-if="showSingModeInMore"
         class="setting-row setting-sing"
         :class="{ on: prefs.singMode }"
         title="When on, Browse / Recent / Favorites open tags into sheet fullscreen"
       >
+        <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS['sing-mode']" icon-class="menu-ico" />
         <span class="setting-copy">
           <span class="setting-title">Sing mode</span>
           <span class="setting-desc">
@@ -290,10 +358,12 @@ function onAccountClick(): void {
       </label>
 
       <label
+        v-if="showOfflineModeInMore"
         class="setting-row setting-offline"
         :class="{ on: offlineMode.manualOffline }"
         title="Use cached content only — pauses downloads and live catalog fetches"
       >
+        <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS['offline-mode']" icon-class="menu-ico" />
         <span class="setting-copy">
           <span class="setting-title">Offline mode</span>
           <span class="setting-desc">
@@ -322,6 +392,7 @@ function onAccountClick(): void {
         @click="onNavClick"
       >
         <span class="menu-row">
+          <PrimaryNavIcon :item="item" icon-class="menu-ico" />
           <span class="menu-label">{{ item.label }}</span>
           <span
             v-if="item.id === 'queue' && queue.count"
@@ -477,6 +548,13 @@ function onAccountClick(): void {
   align-items: center;
   gap: 0.5rem;
 }
+.menu-ico {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  font-size: 1rem;
+  color: var(--muted);
+  text-align: center;
+}
 .menu-label {
   font-size: 0.95rem;
   font-weight: 650;
@@ -486,6 +564,7 @@ function onAccountClick(): void {
   font-size: 0.78rem;
   color: var(--muted);
   line-height: 1.35;
+  padding-left: 1.6rem;
 }
 .badge {
   display: inline-flex;
@@ -504,7 +583,7 @@ function onAccountClick(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.65rem;
   margin: 0;
   padding: 0.55rem 0.65rem;
   border-radius: 8px;
@@ -513,13 +592,18 @@ function onAccountClick(): void {
   cursor: pointer;
   user-select: none;
 }
-.setting-row.on .setting-title {
+.setting-row .menu-ico {
+  color: var(--text);
+}
+.setting-row.on .setting-title,
+.setting-row.on .menu-ico {
   color: var(--accent-hover);
 }
 .setting-copy {
   display: grid;
   gap: 0.1rem;
   min-width: 0;
+  flex: 1 1 auto;
 }
 .setting-title {
   font-size: 0.92rem;

@@ -26,6 +26,7 @@ import { createTagRollHarmonySketchActions } from './tagRoll/harmonySketch'
 import { createTagRollHarmonyApplyActions } from './tagRoll/harmonyApply'
 import { createTagRollPlaybackActions } from './tagRoll/playback'
 import { createTagRollLifecycleActions } from './tagRoll/lifecycle'
+import { createTagRollCheckpointActions } from './tagRoll/checkpoints'
 import { createTagRollViewActions } from './tagRoll/view'
 
 export const useTagRollStore = defineStore('tagRoll', () => {
@@ -137,6 +138,7 @@ export const useTagRollStore = defineStore('tagRoll', () => {
   const harmonyApplyActions = createTagRollHarmonyApplyActions(deps)
   const playbackActions = createTagRollPlaybackActions(deps)
   const lifecycleActions = createTagRollLifecycleActions(deps)
+  const checkpointActions = createTagRollCheckpointActions(deps)
   const viewActions = createTagRollViewActions(deps)
   historyActions.bindWatches()
   sheetFormatActions.bindWatches()
@@ -145,6 +147,7 @@ export const useTagRollStore = defineStore('tagRoll', () => {
   harmonyApplyActions.bindWatches()
   playbackActions.bindWatches()
   lifecycleActions.bindWatches()
+  checkpointActions.bindWatches()
   viewActions.bindWatches()
   const {
     withHistory,
@@ -296,6 +299,12 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     duplicateProject,
     clearCurrent,
     setLocalEntryId,
+    refreshCheckpoints,
+    saveCheckpoint,
+    updateCheckpointDetails,
+    restoreCheckpoint,
+    removeCheckpoint,
+    createProjectFromCheckpoint,
     setMode,
     setClefFamily,
     setScoreSurface,
@@ -338,6 +347,7 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     ...harmonyApplyActions.actions,
     ...playbackActions.actions,
     ...lifecycleActions.actions,
+    ...checkpointActions.actions,
     ...viewActions.actions,
   }
 
@@ -362,6 +372,8 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     loaded,
     busy,
     error,
+    checkpoints: checkpointActions.checkpoints,
+    checkpointsBusy: checkpointActions.checkpointsBusy,
     selectedNoteId,
     selectedNoteIds,
     selectedNote,
@@ -390,6 +402,12 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     createProject,
     importProject,
     duplicateProject,
+    refreshCheckpoints,
+    saveCheckpoint,
+    updateCheckpointDetails,
+    restoreCheckpoint,
+    removeCheckpoint,
+    createProjectFromCheckpoint,
     persistNow,
     patchProject,
     patchView,

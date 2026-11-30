@@ -1,3 +1,4 @@
+import type { TagRollCheckpointRecord } from '../lib/tagRoll/checkpoints'
 import type { TagRollHistoryRecord } from '../lib/tagRoll/history'
 import type { TagRollProject } from '../lib/tagRoll/types'
 
@@ -17,4 +18,9 @@ export interface TagRollRepository {
   remove(id: string): Promise<void>
   getHistory(projectId: string): Promise<TagRollHistoryRecord>
   putHistory(record: TagRollHistoryRecord): Promise<void>
+  listCheckpoints(projectId: string): Promise<TagRollCheckpointRecord[]>
+  listAllCheckpoints(): Promise<TagRollCheckpointRecord[]>
+  getCheckpoint(id: string): Promise<TagRollCheckpointRecord | null>
+  putCheckpoint(record: TagRollCheckpointRecord): Promise<void>
+  removeCheckpoint(id: string): Promise<void>
 }

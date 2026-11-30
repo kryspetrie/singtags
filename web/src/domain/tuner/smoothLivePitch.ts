@@ -3,6 +3,14 @@
  * Pure state machine for unit tests; wired in useTunerCapture.
  */
 
+/** Capture hop used to map ms ↔ median frames (matches tuner-capture worklet default). */
+export const LIVE_PITCH_HOP_SAMPLES = 1024
+/** Assumed rate for ms→frames (actual SR is close enough for UI mapping). */
+export const LIVE_PITCH_ASSUMED_SR = 48_000
+/** ~21.3 ms per mono hop at 48 kHz / 1024. */
+export const LIVE_PITCH_MS_PER_FRAME =
+  (LIVE_PITCH_HOP_SAMPLES / LIVE_PITCH_ASSUMED_SR) * 1000
+
 export type SmoothLivePitchState = {
   /** Recent raw Hz (newest last), for short median. */
   recent: number[]
@@ -27,6 +35,18 @@ export type SmoothLivePitchOpts = {
   snapCents?: number
   /** Concert A for MIDI float. Default 440. */
   a4Hz?: number
+}
+
+/**
+ * Map a user-facing smoothing window (ms) to median + EMA knobs.
+ * Range matches prefs (0.1s–3s); longer = pitch-center bias.
+ */
+export function pitchSmoothOptsFromMs(ms: number): Pick<SmoothLivePitchOpts, 'medianWindow' | 'emaAlpha'> {
+  const clamped = Math.max(100, Math.min(3000, Math.round(ms)))
+  const frames = Math.max(1, Math.round(clamped / LIVE_PITCH_MS_PER_FRAME))
+  // Longer windows crawl slower so the median center is what you see.
+  const emaAlpha = Math.max(0.02, Math.min(0.35, 0.9 / frames))
+  return { medianWindow: frames, emaAlpha }
 }
 
 export type SmoothLivePitchResult = {

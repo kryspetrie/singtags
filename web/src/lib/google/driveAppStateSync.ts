@@ -14,7 +14,7 @@ import {
   type AppStateBackupFile,
   type AppStateSnapshotInput,
 } from '../appStateBackup'
-import { mergeUserDocuments } from '../userDocuments'
+import { mergeUserDocuments, type UserDocumentsFile } from '../userDocuments'
 import type { FavoritesBackupFile } from '../favoritesBackup'
 import { sha256Hex } from './driveAppData'
 import { reactive } from 'vue'
@@ -286,6 +286,36 @@ async function defaultConflictChooser(): Promise<DriveConflictChoice> {
   return 'merge'
 }
 
+/** Stable order for content hashing — IDB / merge iteration order must not thrash sync. */
+function byId<T extends { id: string }>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => a.id.localeCompare(b.id))
+}
+
+function canonicalDocuments(docs: UserDocumentsFile | null | undefined): unknown {
+  if (!docs) return null
+  return {
+    tagStudio: {
+      projects: byId(docs.tagStudio.projects),
+      checkpoints: byId(docs.tagStudio.checkpoints ?? []),
+    },
+    arranging: { projects: byId(docs.arranging.projects) },
+    library: {
+      prefs: docs.library.prefs ?? null,
+      entries: byId(docs.library.entries),
+      assets: byId(docs.library.assets),
+      groups: byId(docs.library.groups),
+      playlists: byId(docs.library.playlists),
+      blobs: byId(docs.library.blobs),
+    },
+    recordings: {
+      sessions: byId(docs.recordings.sessions),
+      takes: byId(docs.recordings.takes),
+      blobs: byId(docs.recordings.blobs),
+      originals: byId(docs.recordings.originals),
+    },
+  }
+}
+
 /**
  * Hash the synced content only. `exportedAt` is stamped on every snapshot, so
  * including it made every device look locally edited and the pull never took
@@ -299,6 +329,7 @@ function canonicalAppState(state: AppStateBackupFile): unknown {
   const collections = [...(favorites.collections ?? [])].sort((a, b) =>
     a.id.localeCompare(b.id),
   )
+  const practiceOrder = [...(favorites.practice?.order ?? [])].sort((a, b) => a - b)
   const localStorage: Record<string, string> = {}
   for (const key of Object.keys(state.localStorage ?? {}).sort()) {
     const value = state.localStorage[key]
@@ -317,10 +348,13 @@ function canonicalAppState(state: AppStateBackupFile): unknown {
         tags,
       },
       collections,
-      practice: favorites.practice,
+      practice: {
+        ...(favorites.practice ?? { order: [], autoAdvance: true }),
+        order: practiceOrder,
+      },
     },
     localStorage,
-    documents: state.documents ?? null,
+    documents: canonicalDocuments(state.documents),
   }
 }
 

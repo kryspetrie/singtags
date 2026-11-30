@@ -7,7 +7,7 @@
  * fill gaps from SingTags/S3, then push new local objects up.
  *
  * Layout: appDataFolder/singtags/cache/{manifest.json, objects/{sha256}}
- * See docs/plans/google-drive-sync-and-cache.md Feature B / Phase 4.
+ * See docs/plans/google-drive-sync-and-cache.md (Feature B / opt-in cache mirror).
  *
  * Format safety:
  * - Metadata / schema / missing `source` → rewrite manifest only; **keep** hashed
@@ -23,10 +23,12 @@ import { currentOfflineContentFormat } from '../offlineContentFormat'
 import { urlToRelativePath } from '../../offline/cacheManage'
 import { audioPack, sheetsPack, type PackKind, type OfflinePackStore } from '../../offline/libraryPack'
 import {
+  deleteFile,
   downloadFileBytes,
   ensureAppDataPath,
   findChildByName,
   listChildren,
+  moveFileToFolder,
   sha256Bytes,
 } from './driveAppData'
 import {
@@ -201,6 +203,16 @@ export function selectCacheEntriesToUpload(
 }
 
 /**
+ * Hydrate only paths not already on this device (incremental: new manifest tags → new URLs).
+ */
+export function selectCacheEntriesNeedingInstall(
+  entries: readonly DriveCachePackEntry[],
+  presentUrls: ReadonlySet<string>,
+): DriveCachePackEntry[] {
+  return entries.filter((entry) => !presentUrls.has(urlFromPackPath(entry.path)))
+}
+
+/**
  * Pack rows whose bytes are already in an objects folder.
  * Cloud rows stay until this device has stored a replacement for the same path,
  * so a partial upload remains downloadable and the next sync can fill the gaps.
@@ -359,6 +371,11 @@ export function restoreDriveCachePrefs(): void {
 
 export function isDriveCacheSyncEnabled(): boolean {
   return isDriveSheetsCacheEnabled() || isDriveAudioCacheEnabled()
+}
+
+/** True when this pack’s device mirror pref is on (caller still gates Labs + connected). */
+export function shouldPrefetchDriveCacheForPack(kind: PackKind): boolean {
+  return kind === 'sheets' ? isDriveSheetsCacheEnabled() : isDriveAudioCacheEnabled()
 }
 
 export function pathForPackUrl(url: string): string {
@@ -685,7 +702,7 @@ export const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder'
 /**
  * Every content-addressed object Drive already has, including copies that landed
  * in a duplicate `objects` folder. New uploads go into the folder that already
- * holds the most files.
+ * holds the most files; extras are moved or deleted so races heal over time.
  */
 export async function collectDriveObjects(): Promise<{ folderId: string; index: Map<string, string> }> {
   const cacheFolderId = await ensureAppDataPath(DRIVE_CACHE_SEGMENTS)
@@ -699,17 +716,44 @@ export async function collectDriveObjects(): Promise<{ folderId: string; index: 
       index: new Map(),
     }
   }
+  const listings = await Promise.all(
+    folders.map(async (folder) => ({ folder, listed: await listChildren(folder.id) })),
+  )
+  listings.sort((a, b) => b.listed.length - a.listed.length)
+  const winner = listings[0]!
+  const folderId = winner.folder.id
   const index = new Map<string, string>()
-  let folderId = folders[0]!.id
-  let bestCount = -1
-  for (const folder of folders) {
-    const listed = await listChildren(folder.id)
-    if (listed.length > bestCount) {
-      bestCount = listed.length
-      folderId = folder.id
-    }
+  for (const file of winner.listed) {
+    if (file.name) index.set(file.name, file.id)
+  }
+  for (const { folder, listed } of listings.slice(1)) {
     for (const file of listed) {
-      if (file.name && !index.has(file.name)) index.set(file.name, file.id)
+      if (!file.name || !file.id) continue
+      if (index.has(file.name)) {
+        try {
+          await deleteFile(file.id)
+        } catch {
+          /* keep going — index already has a copy */
+        }
+        continue
+      }
+      try {
+        await moveFileToFolder({
+          fileId: file.id,
+          fromParentId: folder.id,
+          toParentId: folderId,
+        })
+        index.set(file.name, file.id)
+      } catch {
+        // Move failed — still index the orphan so hydrate can find it.
+        index.set(file.name, file.id)
+      }
+    }
+    try {
+      const leftover = await listChildren(folder.id)
+      if (!leftover.length) await deleteFile(folder.id)
+    } catch {
+      /* duplicate folder may linger until the next sync */
     }
   }
   return { folderId, index }

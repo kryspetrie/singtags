@@ -12,6 +12,10 @@ export type FftPeak = {
   note: string | null
   /** Cents vs key-grid (or equal) target for nearest note. */
   errorCents: number | null
+  /** Stable chip identity from {@link smoothFftPeaks} (survives Hz drift). */
+  id?: number
+  /** Fixed strip slot 0…5 from {@link smoothFftPeaks}. */
+  slot?: number
 }
 
 /** Fixed-layout spectrum for the FFT graph (log-frequency axis). */
@@ -52,7 +56,7 @@ export function fftSpectrumView(
 
   const { peaks: rawPeaks, spectrum } = multiF0(frame, sampleRate, {
     a4Hz: a4,
-    maxPeaks: opts.maxPeaks ?? 4,
+    maxPeaks: opts.maxPeaks ?? 6,
     fMinHz: fMin,
     // Respect the user-selected analysis band (may be full hearing).
     fMaxHz: fMax,

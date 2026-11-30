@@ -21,22 +21,26 @@ import {
 } from '../../domain/arranging/detectedScoreTweaks'
 
 import {
-  DEFAULT_PRIMARY_NAV_ORDER,
-  moveAvailablePrimaryNavId,
-  movePrimaryNavId,
-  normalizePrimaryNavHidden,
-  normalizePrimaryNavOrder,
+  defaultPrimaryNavLayout,
+  isPrimaryNavChromeToggleId,
+  isPrimaryNavId,
+  isPrimaryNavLab,
+  moveAvailablePrimaryNavSlotId,
+  movePrimaryNavSlotId,
+  normalizePrimaryNavLayout,
   normalizePrimaryNavPinCount,
+  normalizePrimaryNavSlotHidden,
+  normalizePrimaryNavSlotOrder,
   PRIMARY_NAV_PIN_COUNT,
+  type PrimaryNavChromeMode,
   type PrimaryNavGates,
-  type PrimaryNavId,
+  type PrimaryNavSlotId,
 } from '../../lib/primaryNav'
 
 import {
-  PRIMARY_NAV_HIDDEN_KEY,
-  PRIMARY_NAV_ORDER_KEY,
-  PRIMARY_NAV_PIN_COUNT_KEY,
-  PRIMARY_NAV_PIN_OVERRIDE_KEY,
+  PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY,
+  PRIMARY_NAV_DESKTOP_SIDEBAR_KEY,
+  PRIMARY_NAV_LAYOUTS_KEY,
   TAG_ROLL_CELL_H_KEY,
   TAG_ROLL_CELL_W_KEY,
   TAG_ROLL_CHORDS_LANE_COLLAPSED_KEY,
@@ -63,10 +67,9 @@ export function createTagRollChromeActions(deps: StoreDeps) {
 
   const detectedInterest = deps.detectedInterest
   const detectedScoreTweaks = deps.detectedScoreTweaks
-  const primaryNavHidden = deps.primaryNavHidden
-  const primaryNavOrder = deps.primaryNavOrder
-  const primaryNavPinCount = deps.primaryNavPinCount
-  const primaryNavPinOverride = deps.primaryNavPinOverride
+  const primaryNavDesktopSidebar = deps.primaryNavDesktopSidebar
+  const primaryNavDesktopSidebarCollapsed = deps.primaryNavDesktopSidebarCollapsed
+  const primaryNavLayouts = deps.primaryNavLayouts
   const tagRollCellH = deps.tagRollCellH
   const tagRollCellW = deps.tagRollCellW
   const tagRollChordWalkAutoAdvance = deps.tagRollChordWalkAutoAdvance
@@ -292,63 +295,126 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     }
   }
 
-  /** Replace the primary-nav preference order (normalized). */
-  function setPrimaryNavOrder(order: readonly PrimaryNavId[]): void {
-    primaryNavOrder.value = normalizePrimaryNavOrder(order)
-  }
-
-  /** Move one primary-nav destination within the preference order. */
-  function movePrimaryNav(id: PrimaryNavId, toIndex: number): void {
-    primaryNavOrder.value = movePrimaryNavId(primaryNavOrder.value, id, toIndex)
-  }
-
-  /** Move among currently available destinations (Settings reorder UI). */
-  function moveAvailablePrimaryNav(
-    id: PrimaryNavId,
-    toAvailableIndex: number,
-    gates: PrimaryNavGates,
+  function patchNavLayout(
+    mode: PrimaryNavChromeMode,
+    patch: Partial<{
+      order: PrimaryNavSlotId[]
+      hidden: PrimaryNavSlotId[]
+      inMore: PrimaryNavSlotId[]
+      pinOverride: boolean
+      pinCount: number
+    }>,
   ): void {
-    primaryNavOrder.value = moveAvailablePrimaryNavId(
-      primaryNavOrder.value,
-      id,
-      toAvailableIndex,
-      gates,
-      primaryNavHidden.value,
-    )
-  }
-
-  /** Hide or show a non-lab primary-nav page (Labs use feature flags instead). */
-  function setPrimaryNavHidden(id: PrimaryNavId, hide: boolean): void {
-    const next = new Set(normalizePrimaryNavHidden(primaryNavHidden.value))
-    if (hide) next.add(id)
-    else next.delete(id)
-    primaryNavHidden.value = normalizePrimaryNavHidden([...next])
-  }
-
-  /** Toggle overriding the default pin-slot count. */
-  function setPrimaryNavPinOverride(on: boolean): void {
-    primaryNavPinOverride.value = on
-    if (on && primaryNavPinCount.value < PRIMARY_NAV_PIN_COUNT) {
-      primaryNavPinCount.value = PRIMARY_NAV_PIN_COUNT
+    const cur = primaryNavLayouts.value[mode]
+    primaryNavLayouts.value = {
+      ...primaryNavLayouts.value,
+      [mode]: normalizePrimaryNavLayout({ ...cur, ...patch }, mode),
     }
   }
 
-  /** Preferred pin-slot count when override is on. */
-  function setPrimaryNavPinCount(count: number): void {
-    primaryNavPinCount.value = normalizePrimaryNavPinCount(count)
+  /** Replace order for one chrome layout. */
+  function setPrimaryNavOrder(
+    mode: PrimaryNavChromeMode,
+    order: readonly PrimaryNavSlotId[],
+  ): void {
+    patchNavLayout(mode, { order: normalizePrimaryNavSlotOrder(order, mode) })
   }
 
-  /** Nudge preferred pin count when override is on. */
-  function nudgePrimaryNavPinCount(delta: number): void {
-    setPrimaryNavPinCount(primaryNavPinCount.value + delta)
+  /** Move one slot within a chrome layout order. */
+  function movePrimaryNav(
+    mode: PrimaryNavChromeMode,
+    id: PrimaryNavSlotId,
+    toIndex: number,
+  ): void {
+    patchNavLayout(mode, {
+      order: movePrimaryNavSlotId(primaryNavLayouts.value[mode].order, id, toIndex, mode),
+    })
   }
 
-  /** Restore the default primary-nav order, clears hides, and resets pin override. */
-  function resetPrimaryNavOrder(): void {
-    primaryNavOrder.value = [...DEFAULT_PRIMARY_NAV_ORDER]
-    primaryNavHidden.value = []
-    primaryNavPinOverride.value = false
-    primaryNavPinCount.value = PRIMARY_NAV_PIN_COUNT
+  /** Move among currently available slots (Settings reorder UI). */
+  function moveAvailablePrimaryNav(
+    mode: PrimaryNavChromeMode,
+    id: PrimaryNavSlotId,
+    toAvailableIndex: number,
+    gates: PrimaryNavGates,
+  ): void {
+    const layout = primaryNavLayouts.value[mode]
+    patchNavLayout(mode, {
+      order: moveAvailablePrimaryNavSlotId(
+        layout.order,
+        id,
+        toAvailableIndex,
+        gates,
+        layout.hidden,
+        mode,
+      ),
+    })
+  }
+
+  /** Hide or show a slot in one chrome layout (Labs pages use feature flags). */
+  function setPrimaryNavHidden(
+    mode: PrimaryNavChromeMode,
+    id: PrimaryNavSlotId,
+    hide: boolean,
+  ): void {
+    if (isPrimaryNavId(id) && isPrimaryNavLab(id)) return
+    if (isPrimaryNavChromeToggleId(id) && mode !== 'sidebar') return
+    const next = new Set(normalizePrimaryNavSlotHidden(primaryNavLayouts.value[mode].hidden, mode))
+    if (hide) next.add(id)
+    else next.delete(id)
+    patchNavLayout(mode, { hidden: normalizePrimaryNavSlotHidden([...next], mode) })
+  }
+
+  /** Sidebar: prefer More vs the rail for one slot (ignored for top/bottom bars). */
+  function setPrimaryNavInMore(
+    mode: PrimaryNavChromeMode,
+    id: PrimaryNavSlotId,
+    inMore: boolean,
+  ): void {
+    if (mode !== 'sidebar') return
+    const next = new Set(primaryNavLayouts.value.sidebar.inMore)
+    if (inMore) next.add(id)
+    else next.delete(id)
+    patchNavLayout('sidebar', { inMore: [...next] })
+  }
+
+  function setPrimaryNavPinOverride(mode: PrimaryNavChromeMode, on: boolean): void {
+    const layout = primaryNavLayouts.value[mode]
+    patchNavLayout(mode, {
+      pinOverride: on,
+      pinCount:
+        on && layout.pinCount < PRIMARY_NAV_PIN_COUNT ? PRIMARY_NAV_PIN_COUNT : layout.pinCount,
+    })
+  }
+
+  function setPrimaryNavPinCount(mode: PrimaryNavChromeMode, count: number): void {
+    patchNavLayout(mode, { pinCount: normalizePrimaryNavPinCount(count) })
+  }
+
+  function nudgePrimaryNavPinCount(mode: PrimaryNavChromeMode, delta: number): void {
+    setPrimaryNavPinCount(
+      mode,
+      primaryNavLayouts.value[mode].pinCount + delta,
+    )
+  }
+
+  /** Restore defaults for one chrome layout. */
+  function resetPrimaryNavOrder(mode: PrimaryNavChromeMode): void {
+    patchNavLayout(mode, defaultPrimaryNavLayout(mode))
+  }
+
+  /** Desktop: use a persistent left sidebar instead of the top pin bar. */
+  function setPrimaryNavDesktopSidebar(on: boolean): void {
+    primaryNavDesktopSidebar.value = on
+  }
+
+  /** Collapse the desktop sidebar to a narrow icon strip. */
+  function setPrimaryNavDesktopSidebarCollapsed(on: boolean): void {
+    primaryNavDesktopSidebarCollapsed.value = on
+  }
+
+  function togglePrimaryNavDesktopSidebarCollapsed(): void {
+    primaryNavDesktopSidebarCollapsed.value = !primaryNavDesktopSidebarCollapsed.value
   }
 
   const actions = {
@@ -381,10 +447,14 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     movePrimaryNav,
     moveAvailablePrimaryNav,
     setPrimaryNavHidden,
+    setPrimaryNavInMore,
     setPrimaryNavPinOverride,
     setPrimaryNavPinCount,
     nudgePrimaryNavPinCount,
     resetPrimaryNavOrder,
+    setPrimaryNavDesktopSidebar,
+    setPrimaryNavDesktopSidebarCollapsed,
+    togglePrimaryNavDesktopSidebarCollapsed,
   }
   Object.assign(deps, actions)
 
@@ -463,10 +533,10 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     )
 
     watch(
-      primaryNavOrder,
+      primaryNavLayouts,
       (v) => {
         try {
-          localStorage.setItem(PRIMARY_NAV_ORDER_KEY, JSON.stringify(normalizePrimaryNavOrder(v)))
+          localStorage.setItem(PRIMARY_NAV_LAYOUTS_KEY, JSON.stringify(v))
         } catch {
           /* ignore */
         }
@@ -475,22 +545,10 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     )
 
     watch(
-      primaryNavHidden,
+      primaryNavDesktopSidebar,
       (v) => {
         try {
-          localStorage.setItem(PRIMARY_NAV_HIDDEN_KEY, JSON.stringify(normalizePrimaryNavHidden(v)))
-        } catch {
-          /* ignore */
-        }
-      },
-      { flush: 'sync', deep: true },
-    )
-
-    watch(
-      primaryNavPinOverride,
-      (v) => {
-        try {
-          localStorage.setItem(PRIMARY_NAV_PIN_OVERRIDE_KEY, v ? '1' : '0')
+          localStorage.setItem(PRIMARY_NAV_DESKTOP_SIDEBAR_KEY, v ? '1' : '0')
         } catch {
           /* ignore */
         }
@@ -499,13 +557,10 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     )
 
     watch(
-      primaryNavPinCount,
+      primaryNavDesktopSidebarCollapsed,
       (v) => {
         try {
-          localStorage.setItem(
-            PRIMARY_NAV_PIN_COUNT_KEY,
-            String(normalizePrimaryNavPinCount(v)),
-          )
+          localStorage.setItem(PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY, v ? '1' : '0')
         } catch {
           /* ignore */
         }

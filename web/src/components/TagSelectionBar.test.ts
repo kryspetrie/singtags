@@ -53,7 +53,8 @@ describe('TagSelectionBar', () => {
   it('hides Queue Downloads when zip exports are disabled', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
-    usePreferencesStore().setPrimaryNavHidden('queue', true)
+    usePreferencesStore().setPrimaryNavHidden('topbar', 'queue', true)
+    usePreferencesStore().setPrimaryNavHidden('sidebar', 'queue', true)
     mount(TagSelectionBar, {
       props: { count: 2, toolbarLabel: 'Selected tags' },
       global: { plugins: [pinia] },

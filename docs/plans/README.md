@@ -4,6 +4,7 @@ Specs for work that is **not fully shipped**, or that still has residual ops. Im
 
 | Plan | Status |
 | --- | --- |
+| [app-feature-tour.md](app-feature-tour.md) | Proposed — hands-off read-only module walkthrough (Prev/Next/Close) |
 | [code-quality-hardening.md](code-quality-hardening.md) | In progress — Phases A–B shipped; Phase C next |
 | [vibe-search.md](vibe-search.md) | Planned — Workers AI |
 | [tag-roulette.md](tag-roulette.md) | Proposed — product |
@@ -28,7 +29,8 @@ Specs for work that is **not fully shipped**, or that still has residual ops. Im
 | [sheet-qr-transfer.md](sheet-qr-transfer.md) | Catalog buttons demoted; Decimen for ad-hoc/receive |
 | [optical-transfer-bandwidth.md](optical-transfer-bandwidth.md) | In progress — XZ wire + audio format dropdown; multi-stream QR (JAB dropped) |
 | [labs-wireless-transfer-and-drive-sync.md](labs-wireless-transfer-and-drive-sync.md) | In progress — WebRTC + OS Share; Drive Link deferred; Drive sync → dedicated plan |
-| [google-drive-sync-and-cache.md](google-drive-sync-and-cache.md) | In progress (`user-login`) — Phases 0–2: GIS auth + app-state appData sync; Tag Studio / My Library / cache mirror next |
+| [google-drive-sync-and-cache.md](google-drive-sync-and-cache.md) | Implemented as-built (auth + app-state + documents/user-blobs + opt-in cache) — see finalize plan for residuals |
+| [google-drive-sync-finalize.md](google-drive-sync-finalize.md) | In progress — F0–F1 + F3/F4 done; F2 live smoke open (Phase 0 console) |
 | [offline-optical-bootstrap-feasibility.md](offline-optical-bootstrap-feasibility.md) | Research only — stock-camera cold bootstrap not feasible |
 | [sing-session-ux.md](sing-session-ux.md) | Implemented (phased UX shipped) |
 | [sing-session-hardening.md](sing-session-hardening.md) | Implemented (practice off; bake UX; edge fixes) |

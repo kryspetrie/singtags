@@ -50,6 +50,7 @@ import {
   packStore,
   readCloudManifest,
   readCloudManifestRaw,
+  selectCacheEntriesNeedingInstall,
   selectCacheEntriesToUpload,
   tagIdsInCachePaths,
   trackTagProgress,
@@ -452,9 +453,22 @@ export async function hydrateDriveCache(): Promise<{ sheets: number; audio: numb
 
     const sheetsEntries = wantSheets ? cloud.packs.sheets : []
     const audioEntries = wantAudio ? cloud.packs.audio : []
+    const presentUrls = new Set<string>()
+    await Promise.all([
+      ...sheetsEntries.map(async (entry) => {
+        const url = urlFromPackPath(entry.path)
+        if (await packStore('sheets').has(url)) presentUrls.add(url)
+      }),
+      ...audioEntries.map(async (entry) => {
+        const url = urlFromPackPath(entry.path)
+        if (await packStore('audio').has(url)) presentUrls.add(url)
+      }),
+    ])
+    const missingSheets = selectCacheEntriesNeedingInstall(sheetsEntries, presentUrls)
+    const missingAudio = selectCacheEntriesNeedingInstall(audioEntries, presentUrls)
     const jobs: { kind: PackKind; entry: DriveCachePackEntry }[] = [
-      ...sheetsEntries.map((entry) => ({ kind: 'sheets' as const, entry })),
-      ...audioEntries.map((entry) => ({ kind: 'audio' as const, entry })),
+      ...missingSheets.map((entry) => ({ kind: 'sheets' as const, entry })),
+      ...missingAudio.map((entry) => ({ kind: 'audio' as const, entry })),
     ]
     const progress = trackTagProgress(jobs.map((job) => job.entry.path))
     driveCacheSyncState.message = 'Downloading song cache from Google Drive…'

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createSmoothLivePitchState,
+  pitchSmoothOptsFromMs,
   resetSmoothLivePitch,
   smoothLivePitch,
 } from './smoothLivePitch'
@@ -49,5 +50,15 @@ describe('smoothLivePitch', () => {
     expect(s.emaHz).toBeNull()
     expect(s.stickyMidi).toBeNull()
     expect(s.recent).toEqual([])
+  })
+
+  it('maps smooth ms to wider median / slower EMA', () => {
+    const short = pitchSmoothOptsFromMs(100)
+    const mid = pitchSmoothOptsFromMs(1000)
+    expect(mid.medianWindow).toBeGreaterThan(short.medianWindow)
+    expect(mid.emaAlpha).toBeLessThan(short.emaAlpha)
+    const long = pitchSmoothOptsFromMs(3000)
+    expect(long.medianWindow).toBeGreaterThan(mid.medianWindow)
+    expect(long.emaAlpha).toBeLessThanOrEqual(mid.emaAlpha)
   })
 })

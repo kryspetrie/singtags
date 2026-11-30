@@ -17,12 +17,15 @@ export type ScaleGuideLine = {
   tonic: boolean
 }
 
-/** Pitch classes in the active scale (absolute 0…11). */
+/** Pitch classes in the active scale (absolute 0…11). Empty when guides are off. */
 export function scalePitchClasses(
   keyPc: number,
   mode: DigitalTunerScaleMode,
 ): number[] {
+  if (mode === 'off') return []
   const tonic = ((Math.round(keyPc) % 12) + 12) % 12
+  // Octaves: root + chromatic ticks between each octave of that root.
+  if (mode === 'octaves') return [...CHROMATIC_DEGREES]
   const degrees =
     mode === 'major' ? MAJOR_DEGREES : mode === 'minor' ? MINOR_DEGREES : CHROMATIC_DEGREES
   return degrees.map((d) => (tonic + d) % 12)
@@ -45,21 +48,25 @@ export function scaleGuideLinesInBand(opts: {
   const midiLo = Math.max(0, Math.ceil(69 + 12 * Math.log2(fMin / a4) - 1e-9))
   const midiHi = Math.min(127, Math.floor(69 + 12 * Math.log2(fMax / a4) + 1e-9))
   const out: ScaleGuideLine[] = []
+  const octavesOnlyLabels = opts.scaleMode === 'octaves'
   for (let midi = midiLo; midi <= midiHi; midi++) {
     const pc = ((midi % 12) + 12) % 12
     if (!pcs.has(pc)) continue
     const hz = a4 * 2 ** ((midi - 69) / 12)
     if (hz < fMin || hz > fMax) continue
+    const isTonic = pc === tonic
     const parts = noteDisplayPartsFromMidi(midi, preferFlats)
-    const label = parts
-      ? `${parts.letter}${parts.accidentalGlyph}${parts.octave}`
-      : null
+    // Octaves mode: label only the root’s octave lines; ticks stay unlabeled.
+    const label =
+      parts && (!octavesOnlyLabels || isTonic)
+        ? `${parts.letter}${parts.accidentalGlyph}${parts.octave}`
+        : null
     out.push({
       hz,
       midi,
       pc,
       label,
-      tonic: pc === tonic,
+      tonic: isTonic,
     })
   }
   return out

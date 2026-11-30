@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * FFT Analyze — fixed-height filled bezier spectrum; resolution / smooth / peak-hold.
+ * FFT Analyze — fixed-height filled bezier spectrum; guides / resolution / smooth / peak-hold.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { formatDisplayCents } from '../../domain/tuner/displayCents'
@@ -39,16 +39,20 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-  togglePause: []
   playPeak: [hz: number]
   auditionSelected: [hz: number[]]
   patch: [Partial<DigitalTunerPrefs>]
 }>()
 
+const PC_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
+
 type Pt = { x: number; y: number }
 
+const SLOT_COUNT = 6
+
 const canvasRef = ref<HTMLCanvasElement | null>(null)
-const selectedHz = ref<Set<number>>(new Set())
+/** Selection keyed by stable peak id (not rounded Hz). */
+const selectedIds = ref<Set<number>>(new Set())
 const paintKey = {}
 let ro: ResizeObserver | null = null
 let cachedCtx: CanvasRenderingContext2D | null = null
@@ -56,29 +60,51 @@ let cachedTheme: TunerCanvasTheme | null = null
 /** Reused point buffer — avoids allocating every hop. */
 let ptsBuf: Pt[] = []
 
-const peaks = computed(() =>
-  [...(props.spectrum?.peaks ?? [])].sort((a, b) => a.hz - b.hz).slice(0, 6),
-)
+/** Fixed 6 chip slots — empty cells keep layout from jumping. */
+const peakSlots = computed((): (FftPeak | null)[] => {
+  const bySlot = new Map<number, FftPeak>()
+  for (const p of props.spectrum?.peaks ?? []) {
+    const slot = p.slot
+    if (slot == null || slot < 0 || slot >= SLOT_COUNT) continue
+    bySlot.set(slot, p)
+  }
+  return Array.from({ length: SLOT_COUNT }, (_, i) => bySlot.get(i) ?? null)
+})
+
+const occupiedPeaks = computed(() => peakSlots.value.filter((p): p is FftPeak => p != null))
+
+const anyPeaks = computed(() => occupiedPeaks.value.length > 0)
+
+/** Strongest chip salience — intensity bars are relative to this. */
+const peakIntensityScale = computed(() => {
+  let max = 0
+  for (const p of occupiedPeaks.value) max = Math.max(max, p.salience)
+  return max > 1e-6 ? max : 1
+})
+
+function peakIntensity(p: FftPeak): number {
+  return Math.max(0.1, Math.min(1, p.salience / peakIntensityScale.value))
+}
 
 function requestPaint(): void {
   scheduleTunerPaint(paintKey, paint)
 }
 
-function peakKey(hz: number): number {
-  return Math.round(hz)
+function peakId(p: FftPeak): number {
+  return p.id ?? Math.round(p.hz)
 }
 
-function toggleSelect(hz: number): void {
-  const k = peakKey(hz)
-  const next = new Set(selectedHz.value)
-  if (next.has(k)) next.delete(k)
-  else next.add(k)
-  selectedHz.value = next
+function toggleSelect(p: FftPeak): void {
+  const id = peakId(p)
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
 }
 
 function audition(): void {
-  const hz = peaks.value
-    .filter((p) => selectedHz.value.has(peakKey(p.hz)))
+  const hz = occupiedPeaks.value
+    .filter((p) => selectedIds.value.has(peakId(p)))
     .map((p) => p.hz)
   emit('auditionSelected', hz)
 }
@@ -282,7 +308,8 @@ function paint(): void {
   })
   for (const item of placed) {
     const x = Math.round(item.x)
-    const sel = !props.glance && selectedHz.value.has(peakKey(item.hz))
+    const sel =
+      !props.glance && selectedIds.value.has(item.peak.id ?? Math.round(item.hz))
     const hot = item.inWin
     ctx.strokeStyle = hot ? accent : sel ? accent : text
     ctx.globalAlpha = hot ? 0.95 : sel ? 0.85 : 0.4
@@ -329,9 +356,24 @@ function withAlpha(cssColor: string, alpha: number): string {
 
 watch(
   () =>
-    [props.spectrum, props.prefs, props.a4Hz, props.windowCents, selectedHz.value] as const,
+    [props.spectrum, props.prefs, props.a4Hz, props.windowCents, selectedIds.value] as const,
   () => requestPaint(),
   { deep: true },
+)
+
+watch(
+  occupiedPeaks,
+  (peaks) => {
+    if (!selectedIds.value.size) return
+    const live = new Set(peaks.map(peakId))
+    let changed = false
+    const next = new Set<number>()
+    for (const id of selectedIds.value) {
+      if (live.has(id)) next.add(id)
+      else changed = true
+    }
+    if (changed) selectedIds.value = next
+  },
 )
 
 onMounted(() => {
@@ -375,7 +417,7 @@ function onCanvasClick(ev: MouseEvent): void {
   }
   if (best) {
     emit('playPeak', best.hz)
-    toggleSelect(best.hz)
+    toggleSelect(best)
   } else {
     emit('playPeak', hz)
   }
@@ -387,11 +429,8 @@ function onCanvasClick(ev: MouseEvent): void {
   <section class="fft" :class="{ glance }" aria-label="FFT analysis">
     <div v-if="!glance" class="head">
       <h2 class="title">Analyze · FFT</h2>
-      <button type="button" class="btn" :class="{ on: paused }" @click="$emit('togglePause')">
-        {{ paused ? 'Resume' : 'Pause' }}
-      </button>
-      <button type="button" class="btn" :disabled="!selectedHz.size" @click="audition">
-        Audition ({{ selectedHz.size }})
+      <button type="button" class="btn" :disabled="!selectedIds.size" @click="audition">
+        Audition ({{ selectedIds.size }})
       </button>
     </div>
 
@@ -410,6 +449,33 @@ function onCanvasClick(ev: MouseEvent): void {
           <option :value="4096">4096</option>
           <option :value="8192">8192</option>
           <option :value="16384">16384</option>
+        </select>
+      </label>
+      <label class="ctrl">
+        <span>Guides</span>
+        <select
+          :value="prefs.scaleMode"
+          @change="
+            $emit('patch', {
+              scaleMode: ($event.target as HTMLSelectElement).value as DigitalTunerPrefs['scaleMode'],
+            })
+          "
+        >
+          <option value="off">Off</option>
+          <option value="octaves">Octaves</option>
+          <option value="chromatic">Chromatic</option>
+          <option value="major">Major</option>
+          <option value="minor">Minor</option>
+        </select>
+      </label>
+      <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
+        <span>Root</span>
+        <select
+          :value="prefs.keyPc"
+          :disabled="prefs.scaleMode === 'off'"
+          @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
+        >
+          <option v-for="(n, i) in PC_NAMES" :key="`fft-root-${n}`" :value="i">{{ n }}</option>
         </select>
       </label>
       <label class="check">
@@ -445,34 +511,43 @@ function onCanvasClick(ev: MouseEvent): void {
       aria-label="Frequency spectrum"
       @click="onCanvasClick"
     />
-    <ul v-if="!glance && peaks.length" class="peak-strip" aria-label="Detected fundamentals">
+    <ul
+      class="peak-strip"
+      aria-label="Detected fundamentals"
+    >
       <li
-        v-for="p in peaks"
-        :key="peakKey(p.hz)"
+        v-for="(p, slot) in peakSlots"
+        :key="p?.id ?? `empty-${slot}`"
         class="chip"
         :class="{
-          on: selectedHz.has(peakKey(p.hz)),
-          ok: p.errorCents != null && Math.abs(p.errorCents) <= windowCents,
+          empty: !p,
+          on: p != null && selectedIds.has(peakId(p)),
+          ok: p != null && p.errorCents != null && Math.abs(p.errorCents) <= windowCents,
         }"
+        :aria-hidden="!p"
       >
         <button
+          v-if="p"
           type="button"
           class="chip-btn"
-          @click="toggleSelect(p.hz); $emit('playPeak', p.hz)"
+          :style="{ '--peak-intensity': String(peakIntensity(p)) }"
+          :title="`Intensity ${Math.round(peakIntensity(p) * 100)}%`"
+          @click="toggleSelect(p); $emit('playPeak', p.hz)"
         >
+          <span class="intensity" aria-hidden="true" />
           <span class="note">{{ p.note ?? '—' }}</span>
           <span class="hz">{{ p.hz.toFixed(0) }}</span>
           <span class="cents">
             {{
               p.errorCents == null
-                ? ''
+                ? '—'
                 : formatDisplayCents(p.errorCents, { clarity: p.salience })
             }}
           </span>
           <span class="mark">
             {{
               p.errorCents == null
-                ? ''
+                ? '·'
                 : Math.abs(p.errorCents) <= windowCents
                   ? 'OK'
                   : p.errorCents > 0
@@ -481,11 +556,11 @@ function onCanvasClick(ev: MouseEvent): void {
             }}
           </span>
         </button>
+        <span v-else class="chip-btn idle">{{ slot === 0 && !anyPeaks ? 'Listening…' : '' }}</span>
       </li>
     </ul>
 
     <TunerChordStatusStrip
-      v-if="!glance"
       :score="chordScore"
       :status-label="chordStatusLabel || 'Chord — listening for stack…'"
     />
@@ -518,6 +593,8 @@ function onCanvasClick(ev: MouseEvent): void {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  /* Keep chrome height steady when selects wrap across breakpoints. */
+  min-height: 3.6rem;
 }
 .ctrl {
   display: grid;
@@ -525,6 +602,9 @@ function onCanvasClick(ev: MouseEvent): void {
   font-size: 0.75rem;
   color: var(--muted);
   font-weight: 600;
+}
+.ctrl.inert {
+  opacity: 0.45;
 }
 .ctrl select {
   min-height: 36px;
@@ -534,6 +614,9 @@ function onCanvasClick(ev: MouseEvent): void {
   background: var(--surface);
   color: var(--text);
   font: inherit;
+}
+.ctrl select:disabled {
+  cursor: default;
 }
 .check {
   display: inline-flex;
@@ -563,23 +646,34 @@ function onCanvasClick(ev: MouseEvent): void {
   display: block;
   box-sizing: border-box;
   width: 100%;
-  /* Explicit CSS height — avoids attribute/CSS aspect mismatch that squishes glyphs. */
-  height: clamp(16rem, 48vh, 28rem);
+  /* Explicit CSS height — avoids attribute/CSS aspect mismatch that squishes glyphs.
+     svh stays stable when mobile browser chrome toggles while singing. */
+  height: clamp(16rem, 48svh, 28rem);
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
   touch-action: manipulation;
   cursor: crosshair;
 }
+@supports not (height: 1svh) {
+  .graph {
+    height: clamp(16rem, 48vh, 28rem);
+  }
+}
 .peak-strip {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.35rem;
+  /* Fixed six slots — positions stay put while pitches are held. */
+  height: 2.75rem;
+  overflow: hidden;
+  align-content: start;
 }
 .chip-btn {
+  position: relative;
   display: grid;
   grid-template-columns: auto auto auto auto;
   gap: 0.25rem;
@@ -595,11 +689,46 @@ function onCanvasClick(ev: MouseEvent): void {
   font: inherit;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  overflow: hidden;
+  --peak-intensity: 0;
+}
+.chip-btn > :not(.intensity) {
+  position: relative;
+  z-index: 1;
+}
+.chip-btn .intensity {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--peak-intensity) * 100%);
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  pointer-events: none;
+  z-index: 0;
+  transition: height 120ms linear;
+}
+.chip.empty .chip-btn.idle {
+  display: flex;
+  justify-content: flex-start;
+  color: var(--muted);
+  border-style: dashed;
+  cursor: default;
+  font-size: 0.85rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+.chip.empty:not(:first-child) .chip-btn.idle {
+  border-color: transparent;
+  background: transparent;
 }
 .chip.on .chip-btn,
 .chip.ok .chip-btn {
   border-color: var(--accent);
   color: var(--accent);
+}
+.chip.on .chip-btn .intensity,
+.chip.ok .chip-btn .intensity {
+  background: color-mix(in srgb, var(--accent) 48%, transparent);
 }
 .note {
   font-weight: 700;
@@ -618,14 +747,12 @@ function onCanvasClick(ev: MouseEvent): void {
 .fft.glance {
   height: 100%;
   min-height: 0;
-  gap: 0;
+  gap: 0.45rem;
+  grid-template-rows: minmax(0, 1fr) auto auto;
 }
 .fft.glance .graph {
   height: 100%;
-  min-height: 0;
-  border: none;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  min-height: clamp(14rem, 42svh, 28rem);
   cursor: default;
 }
 </style>

@@ -11,6 +11,7 @@ import {
   type InTuneZoneAccumulator,
   type InTuneZonePercents,
 } from '../domain/tuner/inTuneZones'
+import { smoothPhraseCents } from '../domain/tuner/smoothPhrasePath'
 
 export type PitchHistoryPoint = {
   tMs: number
@@ -21,9 +22,12 @@ export type PitchHistoryPoint = {
 
 export function useTunerSessionStats(opts: {
   enabled: Ref<boolean>
-  frozen: Ref<boolean>
   windowCents: Ref<number>
+  /** |¢| ceiling for yellow / near zone (defaults to 2× window). */
+  moodMehCents?: Ref<number>
   clarityMin: Ref<number>
+  /** Same pitch-center window as the Tune smoothing slider (ms). */
+  smoothMs?: Ref<number>
   /** Rolling history length (ms). */
   historyMs?: number
 }) {
@@ -50,7 +54,7 @@ export function useTunerSessionStats(opts: {
     clarity: number
     displayMidi: number | null
   }): void {
-    if (!opts.enabled.value || opts.frozen.value) return
+    if (!opts.enabled.value) return
 
     const resetBySilence = pushInTuneZoneSample(
       acc,
@@ -65,14 +69,19 @@ export function useTunerSessionStats(opts: {
     if (resetBySilence) history.value = []
 
     if (sample.cents != null && Number.isFinite(sample.cents) && sample.clarity >= opts.clarityMin.value) {
+      const prev = history.value[history.value.length - 1]
+      const smoothMs = Math.max(0, opts.smoothMs?.value ?? 0)
+      const dt = prev ? sample.tMs - prev.tMs : 0
+      const cents = smoothPhraseCents(prev?.cents ?? null, sample.cents, dt, smoothMs)
       const win = Math.max(0.5, opts.windowCents.value)
-      const a = Math.abs(sample.cents)
+      const meh = Math.max(win, opts.moodMehCents?.value ?? win * 2)
+      const a = Math.abs(cents)
       const zone: PitchHistoryPoint['zone'] =
-        a <= win ? 'in' : a <= win * 2 ? 'near' : 'far'
+        a <= win ? 'in' : a <= meh ? 'near' : 'far'
       const next = history.value.slice()
       next.push({
         tMs: sample.tMs,
-        cents: sample.cents,
+        cents,
         midi: sample.displayMidi,
         zone,
       })

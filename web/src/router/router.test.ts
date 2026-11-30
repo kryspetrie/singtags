@@ -77,7 +77,8 @@ describe('router', () => {
 
   it('redirects /queue to Settings when Downloads & Exports is hidden', async () => {
     const prefs = usePreferencesStore()
-    prefs.setPrimaryNavHidden('queue', true)
+    prefs.setPrimaryNavHidden('topbar', 'queue', true)
+    prefs.setPrimaryNavHidden('sidebar', 'queue', true)
     await router.push('/queue')
     expect(router.currentRoute.value.name).toBe('settings')
   })

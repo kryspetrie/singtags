@@ -3,6 +3,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { PRIMARY_NAV_PIN_COUNT, PRIMARY_NAV_PIN_COUNT_MAX } from '../lib/primaryNav'
 import { usePreferencesStore } from './preferences'
 
 describe('preferences store', () => {
@@ -237,39 +238,96 @@ describe('preferences store', () => {
     expect(usePreferencesStore().sheetFsPageMode).toBe('scroll')
   })
 
-  it('persists primary nav order and resets to defaults', () => {
+  it('persists per-layout primary nav order and resets to defaults', () => {
     const prefs = usePreferencesStore()
-    expect(prefs.primaryNavOrder[0]).toBe('browse')
-    prefs.movePrimaryNav('roulette', 0)
-    expect(prefs.primaryNavOrder[0]).toBe('roulette')
-    expect(JSON.parse(localStorage.getItem('singtags.primaryNav.order.v1')!)[0]).toBe('roulette')
-    prefs.setPrimaryNavHidden('roulette', true)
-    expect(prefs.primaryNavHidden).toContain('roulette')
-    prefs.resetPrimaryNavOrder()
-    expect(prefs.primaryNavOrder[0]).toBe('browse')
-    expect(prefs.primaryNavHidden).toEqual([])
+    expect(prefs.primaryNavLayouts.topbar.order[0]).toBe('browse')
+    prefs.movePrimaryNav('topbar', 'roulette', 0)
+    expect(prefs.primaryNavLayouts.topbar.order[0]).toBe('roulette')
+    expect(prefs.primaryNavLayouts.sidebar.order[0]).toBe('browse')
+    const stored = JSON.parse(localStorage.getItem('singtags.primaryNav.layouts.v1')!)
+    expect(stored.topbar.order[0]).toBe('roulette')
+    prefs.setPrimaryNavHidden('topbar', 'roulette', true)
+    expect(prefs.primaryNavLayouts.topbar.hidden).toContain('roulette')
+    prefs.resetPrimaryNavOrder('topbar')
+    expect(prefs.primaryNavLayouts.topbar.order[0]).toBe('browse')
+    expect(prefs.primaryNavLayouts.topbar.hidden).toEqual([])
     setActivePinia(createPinia())
-    expect(usePreferencesStore().primaryNavOrder[0]).toBe('browse')
+    expect(usePreferencesStore().primaryNavLayouts.topbar.order[0]).toBe('browse')
   })
 
-  it('disables zip exports when Downloads & Exports is hidden', () => {
+  it('keeps sidebar sing/offline toggles independent of topbar layout', () => {
+    const prefs = usePreferencesStore()
+    expect(prefs.primaryNavLayouts.sidebar.order).toContain('sing-mode')
+    expect(prefs.primaryNavLayouts.sidebar.order).toContain('offline-mode')
+    expect(prefs.primaryNavLayouts.sidebar.inMore).toEqual(
+      expect.arrayContaining(['sing-mode', 'offline-mode']),
+    )
+    expect(prefs.primaryNavLayouts.topbar.order).not.toContain('sing-mode')
+    prefs.setPrimaryNavInMore('sidebar', 'sing-mode', false)
+    expect(prefs.primaryNavLayouts.sidebar.inMore).not.toContain('sing-mode')
+    prefs.setPrimaryNavInMore('sidebar', 'settings', true)
+    expect(prefs.primaryNavLayouts.sidebar.inMore).toContain('settings')
+    prefs.movePrimaryNav('sidebar', 'sing-mode', 0)
+    expect(prefs.primaryNavLayouts.sidebar.order[0]).toBe('sing-mode')
+    expect(prefs.primaryNavLayouts.topbar.order[0]).toBe('browse')
+  })
+
+  it('disables zip exports only when Downloads is hidden in both layouts', () => {
     const prefs = usePreferencesStore()
     expect(prefs.zipExportsEnabled).toBe(true)
-    prefs.setPrimaryNavHidden('queue', true)
+    prefs.setPrimaryNavHidden('topbar', 'queue', true)
+    expect(prefs.zipExportsEnabled).toBe(true)
+    prefs.setPrimaryNavHidden('sidebar', 'queue', true)
     expect(prefs.zipExportsEnabled).toBe(false)
-    prefs.setPrimaryNavHidden('queue', false)
+    prefs.setPrimaryNavHidden('topbar', 'queue', false)
     expect(prefs.zipExportsEnabled).toBe(true)
   })
 
-  it('overrides preferred primary nav pin count', () => {
+  it('overrides preferred pin count for top/bottom bars only', () => {
     const prefs = usePreferencesStore()
-    expect(prefs.preferredPrimaryNavPinCount).toBe(5)
-    prefs.setPrimaryNavPinOverride(true)
-    prefs.setPrimaryNavPinCount(8)
+    expect(prefs.preferredPrimaryNavPinCount).toBe(PRIMARY_NAV_PIN_COUNT)
+    prefs.setPrimaryNavPinOverride('topbar', true)
+    prefs.setPrimaryNavPinCount('topbar', 8)
     expect(prefs.preferredPrimaryNavPinCount).toBe(8)
-    expect(localStorage.getItem('singtags.primaryNav.pinOverride.v1')).toBe('1')
-    expect(localStorage.getItem('singtags.primaryNav.pinCount.v1')).toBe('8')
-    prefs.setPrimaryNavPinOverride(false)
-    expect(prefs.preferredPrimaryNavPinCount).toBe(5)
+    // Sidebar ignores max-menu-size and is height-limited only.
+    expect(prefs.preferredSidebarNavPinCount).toBeGreaterThan(PRIMARY_NAV_PIN_COUNT_MAX)
+    prefs.setPrimaryNavPinOverride('sidebar', true)
+    prefs.setPrimaryNavPinCount('sidebar', 8)
+    expect(prefs.preferredSidebarNavPinCount).toBeGreaterThan(PRIMARY_NAV_PIN_COUNT_MAX)
+    const stored = JSON.parse(localStorage.getItem('singtags.primaryNav.layouts.v1')!)
+    expect(stored.topbar.pinOverride).toBe(true)
+    expect(stored.topbar.pinCount).toBe(8)
+    prefs.setPrimaryNavPinOverride('topbar', false)
+    expect(prefs.preferredPrimaryNavPinCount).toBe(PRIMARY_NAV_PIN_COUNT)
+  })
+
+  it('persists desktop sidebar navigation preference', () => {
+    const prefs = usePreferencesStore()
+    expect(prefs.primaryNavDesktopSidebar).toBe(false)
+    prefs.setPrimaryNavDesktopSidebar(true)
+    expect(prefs.primaryNavDesktopSidebar).toBe(true)
+    expect(localStorage.getItem('singtags.primaryNav.desktopSidebar.v1')).toBe('1')
+    prefs.setPrimaryNavDesktopSidebar(false)
+    expect(localStorage.getItem('singtags.primaryNav.desktopSidebar.v1')).toBe('0')
+  })
+
+  it('persists desktop sidebar collapse state', () => {
+    const prefs = usePreferencesStore()
+    expect(prefs.primaryNavDesktopSidebarCollapsed).toBe(false)
+    prefs.togglePrimaryNavDesktopSidebarCollapsed()
+    expect(prefs.primaryNavDesktopSidebarCollapsed).toBe(true)
+    expect(localStorage.getItem('singtags.primaryNav.desktopSidebar.collapsed.v1')).toBe('1')
+    prefs.setPrimaryNavDesktopSidebarCollapsed(false)
+    expect(prefs.primaryNavDesktopSidebarCollapsed).toBe(false)
+    expect(localStorage.getItem('singtags.primaryNav.desktopSidebar.collapsed.v1')).toBe('0')
+  })
+
+  it('hydrates desktop sidebar prefs from localStorage', () => {
+    localStorage.setItem('singtags.primaryNav.desktopSidebar.v1', '1')
+    localStorage.setItem('singtags.primaryNav.desktopSidebar.collapsed.v1', '1')
+    setActivePinia(createPinia())
+    const prefs = usePreferencesStore()
+    expect(prefs.primaryNavDesktopSidebar).toBe(true)
+    expect(prefs.primaryNavDesktopSidebarCollapsed).toBe(true)
   })
 })

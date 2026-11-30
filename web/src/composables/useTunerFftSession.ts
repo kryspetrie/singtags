@@ -40,19 +40,15 @@ export function useTunerFftSession(opts: {
       alpha: force ? 1 : opts.prefs.value.fftSmoothing ? 0.35 : 1,
     })
     const peaks = smoothFftPeaks(peakSmooth, raw.peaks, {
-      // Prefer stable labeled peaks for held-chord study (not one-frame spikes).
-      appearHits: force ? 1 : 3,
-      holdMisses: force ? 5 : 10,
-      maxPeaks: force ? 6 : 4,
-      alpha: force ? 1 : 0.35,
-    }).filter((p) => {
-      const lo = opts.prefs.value.pitchFMinHz
-      const hi = opts.prefs.value.pitchFMaxHz
-      return (
-        p.salience >= opts.prefs.value.multiF0SalienceFloor * 0.85 &&
-        p.hz >= lo &&
-        p.hz <= hi
-      )
+      // Fixed 6 chips; 5s hold + EMA so the strip does not flash.
+      appearHits: force ? 1 : 2,
+      holdMs: 5000,
+      smoothMs: force ? 1 : 5000,
+      maxPeaks: 6,
+      nowMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      salienceFloor: opts.prefs.value.multiF0SalienceFloor * 0.85,
+      fMinHz: opts.prefs.value.pitchFMinHz,
+      fMaxHz: opts.prefs.value.pitchFMaxHz,
     })
     spectrum.value = {
       bins,

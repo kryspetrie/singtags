@@ -11,6 +11,7 @@ Short records of choices that should not be re-litigated without new evidence.
 | [Pitch pipe voice](pitch-pipe-voice.md) | Accepted / implemented | Configurable oscillator blend; Labs sound lab |
 | [Tag Studio ports](tag-studio-ports.md) | Accepted / in progress | Domain → application → ports → adapters; schemas stay separate |
 | [Digital Tuner engine](digital-tuner-engine.md) | Accepted — Conditional | Synthetics Go; Chord ships Assisted until real-mic table |
+| [Google Drive sync](google-drive-sync.md) | Accepted / implemented | appData, no SPA secret; opt-in cache; conflict copies for projects |
 
 Related residual plan (not an ADR): [non-recombinable tracks](../plans/non-recombinable-tracks.md).  
 Ports progress: [tag-studio-ports-readiness.md](../plans/tag-studio-ports-readiness.md).  

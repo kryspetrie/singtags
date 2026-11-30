@@ -1,52 +1,82 @@
 /**
- * Temporal tracking for FFT labeled peaks — match by cents, EMA Hz, hold/miss.
+ * Fixed-slot FFT peak chips — stable positions, 5s hold, salience eviction.
+ *
+ * Up to 6 slots. A heard pitch keeps its slot; empty slots fill first;
+ * a louder unmatched peak replaces the quietest occupied slot.
  */
 
 import type { FftPeak } from './fftPeaks'
 
-export type FftPeakTrack = {
+export type FftPeakSlot = {
+  /** Stable identity for Vue keys / selection (survives Hz drift). */
   id: number
+  /** Fixed chip index 0…maxPeaks-1. */
+  slot: number
   hz: number
   salience: number
   note: string | null
   errorCents: number | null
-  /** Consecutive hits while visible. */
+  /** Last time this slot matched an incoming peak. */
+  lastSeenMs: number
   hits: number
-  /** Frames since last match. */
-  miss: number
-  /** Ready to show in the UI. */
   visible: boolean
 }
 
 export type FftPeakSmoothState = {
-  tracks: FftPeakTrack[]
+  slots: (FftPeakSlot | null)[]
   nextId: number
+  lastTickMs: number
 }
 
 export type SmoothFftPeaksOpts = {
   /** Match window in cents. Default 45. */
   matchCents?: number
-  /** Hits required before a track appears. Default 2. */
+  /** Hits before a new slot appears. Default 2. */
   appearHits?: number
-  /** Misses before a track drops. Default 4. */
-  holdMisses?: number
-  /** EMA on Hz. Default 0.28. */
-  alpha?: number
-  /** Max labeled peaks. Default 6. */
+  /** Keep an unmatched slot this long (ms). Default 5000. */
+  holdMs?: number
+  /** EMA time-constant for Hz / salience / cents (ms). Default 5000. */
+  smoothMs?: number
+  /** Fixed slot count. Default 6. */
   maxPeaks?: number
+  /** Clock for hold / EMA. Default performance.now(). */
+  nowMs?: number
+  /** Reject new slots below this salience. Default 0. */
+  salienceFloor?: number
+  fMinHz?: number
+  fMaxHz?: number
 }
 
-export function createFftPeakSmoothState(): FftPeakSmoothState {
-  return { tracks: [], nextId: 1 }
+const DEFAULT_SLOTS = 6
+const DEFAULT_HOLD_MS = 5000
+const DEFAULT_SMOOTH_MS = 5000
+
+export function createFftPeakSmoothState(maxPeaks = DEFAULT_SLOTS): FftPeakSmoothState {
+  return {
+    slots: Array.from({ length: maxPeaks }, () => null),
+    nextId: 1,
+    lastTickMs: 0,
+  }
 }
 
 export function resetFftPeakSmooth(state: FftPeakSmoothState): void {
-  state.tracks = []
+  for (let i = 0; i < state.slots.length; i++) state.slots[i] = null
+  state.lastTickMs = 0
+}
+
+function inBand(hz: number, fMin?: number, fMax?: number): boolean {
+  if (fMin != null && hz < fMin) return false
+  if (fMax != null && hz > fMax) return false
+  return true
+}
+
+function ema(prev: number, next: number, alpha: number): number {
+  return prev + alpha * (next - prev)
 }
 
 /**
- * Merge raw detector peaks into stable labeled tracks.
- * Returns visible peaks sorted by Hz (lowest first).
+ * Merge raw detector peaks into fixed labeled slots.
+ * Returns visible peaks in slot order (not Hz order).
  */
 export function smoothFftPeaks(
   state: FftPeakSmoothState,
@@ -55,77 +85,117 @@ export function smoothFftPeaks(
 ): FftPeak[] {
   const matchCents = opts.matchCents ?? 45
   const appearHits = opts.appearHits ?? 2
-  const holdMisses = opts.holdMisses ?? 4
-  const alpha = opts.alpha ?? 0.28
-  const maxPeaks = opts.maxPeaks ?? 6
+  const holdMs = opts.holdMs ?? DEFAULT_HOLD_MS
+  const smoothMs = opts.smoothMs ?? DEFAULT_SMOOTH_MS
+  const maxPeaks = opts.maxPeaks ?? DEFAULT_SLOTS
+  const floor = opts.salienceFloor ?? 0
+  const now = opts.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+  if (state.slots.length !== maxPeaks) {
+    const next: (FftPeakSlot | null)[] = Array.from({ length: maxPeaks }, () => null)
+    for (let i = 0; i < Math.min(state.slots.length, maxPeaks); i++) next[i] = state.slots[i]!
+    state.slots = next
+  }
+
+  const dt = state.lastTickMs > 0 ? Math.max(1, now - state.lastTickMs) : smoothMs
+  state.lastTickMs = now
+  const alpha = 1 - Math.exp(-dt / Math.max(1, smoothMs))
+
+  // Expire stale holds — free the slot, keep index for survivors.
+  for (let i = 0; i < state.slots.length; i++) {
+    const s = state.slots[i]
+    if (s && now - s.lastSeenMs > holdMs) state.slots[i] = null
+  }
 
   const assigned = new Set<number>()
-  const sorted = [...incoming].sort((a, b) => b.salience - a.salience)
+  const sorted = [...incoming]
+    .filter((p) => inBand(p.hz, opts.fMinHz, opts.fMaxHz))
+    .sort((a, b) => b.salience - a.salience)
 
   for (const peak of sorted) {
-    let best: FftPeakTrack | null = null
+    let bestIdx = -1
     let bestDist = matchCents
-    for (const t of state.tracks) {
-      if (assigned.has(t.id)) continue
-      const dist = Math.abs(1200 * Math.log2(peak.hz / t.hz))
+    for (let i = 0; i < state.slots.length; i++) {
+      if (assigned.has(i)) continue
+      const s = state.slots[i]
+      if (!s) continue
+      const dist = Math.abs(1200 * Math.log2(peak.hz / s.hz))
       if (dist < bestDist) {
         bestDist = dist
-        best = t
+        bestIdx = i
       }
     }
-    if (best) {
-      assigned.add(best.id)
-      best.hz = best.hz + alpha * (peak.hz - best.hz)
-      best.salience = best.salience + alpha * (peak.salience - best.salience)
-      if (peak.note) best.note = peak.note
+
+    if (bestIdx >= 0) {
+      const s = state.slots[bestIdx]!
+      assigned.add(bestIdx)
+      s.hz = ema(s.hz, peak.hz, alpha)
+      s.salience = ema(s.salience, peak.salience, alpha)
+      if (peak.note) s.note = peak.note
       if (peak.errorCents != null) {
-        best.errorCents =
-          best.errorCents == null
-            ? peak.errorCents
-            : best.errorCents + alpha * (peak.errorCents - best.errorCents)
+        s.errorCents =
+          s.errorCents == null ? peak.errorCents : ema(s.errorCents, peak.errorCents, alpha)
       }
-      best.hits += 1
-      best.miss = 0
-      if (best.hits >= appearHits) best.visible = true
-    } else {
-      const id = state.nextId++
-      state.tracks.push({
-        id,
-        hz: peak.hz,
-        salience: peak.salience,
-        note: peak.note,
-        errorCents: peak.errorCents,
-        hits: 1,
-        miss: 0,
-        visible: appearHits <= 1,
-      })
-      assigned.add(id)
+      s.lastSeenMs = now
+      s.hits += 1
+      if (s.hits >= appearHits) s.visible = true
+      continue
     }
+
+    // New pitch — fill an empty slot, else evict the quietest if we're louder.
+    if (peak.salience < floor) continue
+
+    let emptyIdx = -1
+    for (let i = 0; i < state.slots.length; i++) {
+      if (state.slots[i] == null) {
+        emptyIdx = i
+        break
+      }
+    }
+
+    let targetIdx = emptyIdx
+    if (targetIdx < 0) {
+      let weakIdx = -1
+      let weakSal = Infinity
+      for (let i = 0; i < state.slots.length; i++) {
+        const s = state.slots[i]
+        if (!s || assigned.has(i)) continue
+        if (s.salience < weakSal) {
+          weakSal = s.salience
+          weakIdx = i
+        }
+      }
+      if (weakIdx >= 0 && peak.salience > weakSal) targetIdx = weakIdx
+    }
+
+    if (targetIdx < 0) continue
+
+    const id = state.nextId++
+    state.slots[targetIdx] = {
+      id,
+      slot: targetIdx,
+      hz: peak.hz,
+      salience: peak.salience,
+      note: peak.note,
+      errorCents: peak.errorCents,
+      lastSeenMs: now,
+      hits: 1,
+      visible: appearHits <= 1,
+    }
+    assigned.add(targetIdx)
   }
 
-  for (const t of state.tracks) {
-    if (assigned.has(t.id)) continue
-    t.miss += 1
-    t.hits = 0
+  const out: FftPeak[] = []
+  for (const s of state.slots) {
+    if (!s || !s.visible) continue
+    out.push({
+      hz: s.hz,
+      salience: s.salience,
+      note: s.note,
+      errorCents: s.errorCents,
+      id: s.id,
+      slot: s.slot,
+    })
   }
-
-  state.tracks = state.tracks.filter((t) => t.miss <= holdMisses)
-
-  // Cap: keep strongest visible + in-progress tracks.
-  if (state.tracks.length > maxPeaks + 2) {
-    state.tracks.sort((a, b) => b.salience - a.salience)
-    state.tracks = state.tracks.slice(0, maxPeaks + 2)
-  }
-
-  return state.tracks
-    .filter((t) => t.visible)
-    .sort((a, b) => b.salience - a.salience)
-    .slice(0, maxPeaks)
-    .map((t) => ({
-      hz: t.hz,
-      salience: t.salience,
-      note: t.note,
-      errorCents: t.errorCents,
-    }))
-    .sort((a, b) => a.hz - b.hz)
+  return out
 }

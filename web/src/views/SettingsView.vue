@@ -35,16 +35,20 @@ import { APP_THEME_OPTIONS, type AppTheme } from '../lib/theme'
 import { SHEET_ERODE_OPTIONS, type SheetErodeLevel } from '../lib/sheetErode'
 import { useSortableListDrag } from '../composables/useSortableListDrag'
 import {
-  DEFAULT_PRIMARY_NAV_ORDER,
   PRIMARY_NAV_ITEMS,
   PRIMARY_NAV_PIN_COUNT,
   PRIMARY_NAV_PIN_COUNT_MAX,
   canHidePrimaryNav,
-  isPrimaryNavAvailable,
+  defaultPrimaryNavLayout,
+  isPrimaryNavChromeToggleId,
+  isPrimaryNavId,
   isPrimaryNavLab,
+  isPrimaryNavSlotAvailable,
+  preferredPinCountForLayout,
   resolvePrimaryNavPinCount,
+  type PrimaryNavChromeMode,
   type PrimaryNavGates,
-  type PrimaryNavId,
+  type PrimaryNavSlotId,
 } from '../lib/primaryNav'
 import { primaryNavFitCapacity } from '../lib/primaryNavFit'
 import {
@@ -71,6 +75,10 @@ import {
   type DriveCachePresence,
 } from '../lib/google/driveCacheSync'
 import {
+  DRIVE_CACHE_MIRROR_WARN_MESSAGE,
+  driveCacheMirrorNeedsConfirm,
+} from '../lib/google/driveStorageEstimates'
+import {
   googleAuthState,
   isDriveSyncEnabled,
   isGoogleConfigured,
@@ -83,7 +91,6 @@ import {
 
 const SETTINGS_TABS = ['appearance', 'offline'] as const
 type SettingsTab = (typeof SETTINGS_TABS)[number]
-const DEFAULT_NAV_ORDER_JOIN = DEFAULT_PRIMARY_NAV_ORDER.join()
 
 function normalizeSettingsTab(raw: unknown): SettingsTab {
   if (typeof raw === 'string' && (SETTINGS_TABS as readonly string[]).includes(raw)) {
@@ -164,45 +171,71 @@ const primaryNavGates = computed(
   }),
 )
 
+/** Edit whichever chrome the Desktop sidebar toggle currently selects. */
+const navChromeMode = computed((): PrimaryNavChromeMode =>
+  prefs.primaryNavDesktopSidebar ? 'sidebar' : 'topbar',
+)
+
+const editingNavLayout = computed(() => prefs.primaryNavLayouts[navChromeMode.value])
+
 const navOrderRows = computed(() => {
   const gates = primaryNavGates.value
-  const hidden = prefs.primaryNavHidden
-  const pinCount = resolvePrimaryNavPinCount(
-    prefs.preferredPrimaryNavPinCount,
-    primaryNavFitCapacity.value,
-  )
-  let availableIndex = 0
-  return prefs.primaryNavOrder.map((id, index) => {
-    const available = isPrimaryNavAvailable(id, gates, hidden)
-    const pinned = available && availableIndex < pinCount
-    if (available) availableIndex += 1
+  const layout = editingNavLayout.value
+  const mode = navChromeMode.value
+  const preferred = preferredPinCountForLayout(layout, mode)
+  const pinCount = resolvePrimaryNavPinCount(preferred, primaryNavFitCapacity.value, mode)
+  const inMoreSet = new Set(layout.inMore)
+  let pinSlotIndex = 0
+  return layout.order.map((id, index) => {
+    const available = isPrimaryNavSlotAvailable(id, gates, layout.hidden, mode)
+    const prefersMore = mode === 'sidebar' && inMoreSet.has(id)
+    let pinned = false
+    if (available && !(mode === 'sidebar' && prefersMore)) {
+      pinned = pinSlotIndex < pinCount
+      pinSlotIndex += 1
+    }
+    const lab = isPrimaryNavId(id) && isPrimaryNavLab(id)
+    const canHide = isPrimaryNavChromeToggleId(id)
+      ? true
+      : isPrimaryNavId(id) && canHidePrimaryNav(id)
+    const canPlace = mode === 'sidebar'
     return {
       id,
       index,
       item: PRIMARY_NAV_ITEMS[id],
       available,
       pinned,
-      lab: isPrimaryNavLab(id),
-      canHide: canHidePrimaryNav(id),
-      hideChecked: isPrimaryNavLab(id) ? !available : hidden.includes(id),
+      prefersMore,
+      overflowToMore: available && !prefersMore && !pinned && mode === 'sidebar',
+      lab,
+      canHide,
+      canPlace,
+      hideChecked: lab
+        ? !available
+        : layout.hidden.includes(id),
+      chromeToggle: isPrimaryNavChromeToggleId(id),
     }
   })
 })
 
-const showingPinCount = computed(() =>
-  resolvePrimaryNavPinCount(prefs.preferredPrimaryNavPinCount, primaryNavFitCapacity.value),
-)
+const showingPinCount = computed(() => {
+  const mode = navChromeMode.value
+  const preferred = preferredPinCountForLayout(editingNavLayout.value, mode)
+  return resolvePrimaryNavPinCount(preferred, primaryNavFitCapacity.value, mode)
+})
+
+const isSidebarNavChrome = computed(() => navChromeMode.value === 'sidebar')
 
 const { onHandlePointerDown, onDragEnter, rowDragClass, listDraggingClass } =
-  useSortableListDrag<PrimaryNavId>({
+  useSortableListDrag<PrimaryNavSlotId>({
     rowSelector: 'li.nav-order-row',
     onReorder: (id, toIndex) => {
-      prefs.movePrimaryNav(id, toIndex)
+      prefs.movePrimaryNav(navChromeMode.value, id, toIndex)
     },
   })
 
-function onNavHideChange(id: PrimaryNavId, hide: boolean): void {
-  if (isPrimaryNavLab(id)) {
+function onNavHideChange(id: PrimaryNavSlotId, hide: boolean): void {
+  if (isPrimaryNavId(id) && isPrimaryNavLab(id)) {
     const on = !hide
     switch (id) {
       case 'library':
@@ -223,13 +256,47 @@ function onNavHideChange(id: PrimaryNavId, hide: boolean): void {
     }
     return
   }
-  prefs.setPrimaryNavHidden(id, hide)
+  prefs.setPrimaryNavHidden(navChromeMode.value, id, hide)
 }
 
-function navSlotLabel(row: { available: boolean; pinned: boolean }): string {
-  if (!row.available) return 'Hidden'
-  return row.pinned ? 'In menu bar' : 'In More'
+function onNavInMoreChange(id: PrimaryNavSlotId, inMore: boolean): void {
+  prefs.setPrimaryNavInMore('sidebar', id, inMore)
 }
+
+function navSlotLabel(row: {
+  available: boolean
+  pinned: boolean
+  prefersMore?: boolean
+  overflowToMore?: boolean
+}): string {
+  if (!row.available) return 'Hidden'
+  if (navChromeMode.value === 'sidebar') {
+    if (row.prefersMore) return 'In More'
+    if (row.overflowToMore) return 'Sidebar → More (no room)'
+    return 'In Sidebar'
+  }
+  if (!row.pinned) return 'In More'
+  return 'In menu bar'
+}
+
+const isNavLayoutDefault = computed(() => {
+  const mode = navChromeMode.value
+  const layout = prefs.primaryNavLayouts[mode]
+  const def = defaultPrimaryNavLayout(mode)
+  if (mode === 'sidebar') {
+    return (
+      layout.order.join() === def.order.join() &&
+      layout.hidden.length === 0 &&
+      layout.inMore.join() === def.inMore.join()
+    )
+  }
+  return (
+    layout.order.join() === def.order.join() &&
+    layout.hidden.length === 0 &&
+    !layout.pinOverride &&
+    layout.pinCount === PRIMARY_NAV_PIN_COUNT
+  )
+})
 
 const confirmClear = ref(false)
 const confirmCullUpgrades = ref(false)
@@ -440,11 +507,25 @@ async function refreshDrivePresence(): Promise<void> {
 }
 
 function onDriveSheetsToggle(event: Event): void {
-  setDriveSheetsCacheEnabled((event.target as HTMLInputElement).checked)
+  const on = (event.target as HTMLInputElement).checked
+  if (on && driveCacheMirrorNeedsConfirm(offlineLib.sheetsTotalBytes)) {
+    if (!window.confirm(DRIVE_CACHE_MIRROR_WARN_MESSAGE)) {
+      ;(event.target as HTMLInputElement).checked = false
+      return
+    }
+  }
+  setDriveSheetsCacheEnabled(on)
 }
 
 function onDriveAudioToggle(event: Event): void {
-  setDriveAudioCacheEnabled((event.target as HTMLInputElement).checked)
+  const on = (event.target as HTMLInputElement).checked
+  if (on && driveCacheMirrorNeedsConfirm(audioDownloadBytes.value)) {
+    if (!window.confirm(DRIVE_CACHE_MIRROR_WARN_MESSAGE)) {
+      ;(event.target as HTMLInputElement).checked = false
+      return
+    }
+  }
+  setDriveAudioCacheEnabled(on)
 }
 
 async function onForceDriveSync(): Promise<void> {
@@ -806,62 +887,134 @@ function cancelCullUpgrades(): void {
       <section class="card" aria-labelledby="nav-h">
         <h2 id="nav-h">Navigation</h2>
         <p class="hint">
-          Drag to reorder. Checked pages appear in the menu bar or More; unchecked pages are hidden
-          (Labs features are turned off). The first {{ showingPinCount }} visible pages sit in the
-          top and bottom bars on this screen. Hiding Downloads &amp; Exports also disables Queue
-          Downloads / zip-export actions across the app.
+          On wide screens, pick a desktop chrome. Phones keep bottom tabs. Settings below apply to
+          the layout you select; each mode keeps its own order.
+          <template v-if="isSidebarNavChrome">
+            Reorder items, then choose In Sidebar or In More. Hidden removes an item entirely
+            (Labs features are turned off). If the window is too short, extra Sidebar items spill
+            into More (about {{ showingPinCount }} fit on this screen).
+          </template>
+          <template v-else>
+            Checked items appear in the menu bar or More; unchecked items are hidden (Labs features
+            are turned off). The first {{ showingPinCount }} visible items sit in the menu bar.
+          </template>
         </p>
-        <label
-          class="theme-option sheet-pref-toggle nav-override"
-          :class="{ on: prefs.primaryNavPinOverride }"
-        >
-          <input
-            type="checkbox"
-            class="theme-radio"
-            role="switch"
-            :checked="prefs.primaryNavPinOverride"
-            :aria-checked="prefs.primaryNavPinOverride"
-            aria-label="Override max menu size"
-            @change="prefs.setPrimaryNavPinOverride(!prefs.primaryNavPinOverride)"
-          />
-          <span class="theme-copy">
-            <span class="theme-label">Override max menu size</span>
-            <span class="theme-hint">
-              Default is {{ PRIMARY_NAV_PIN_COUNT }} buttons (+ More). Raise the preferred count to
-              pin more pages when there is room; extras still spill into More if the screen is too
-              narrow.
-            </span>
-          </span>
-        </label>
         <div
-          v-if="prefs.primaryNavPinOverride"
-          class="scale-row nav-pin-count"
-          role="group"
-          aria-label="Preferred menu size"
+          class="layout-choice-grid"
+          role="radiogroup"
+          aria-label="Desktop navigation layout"
         >
-          <button
-            type="button"
-            class="btn btn-ghost scale-nudge"
-            :disabled="prefs.primaryNavPinCount <= 1"
-            aria-label="Decrease menu size"
-            @click="prefs.nudgePrimaryNavPinCount(-1)"
+          <label
+            class="layout-choice"
+            :class="{ on: !prefs.primaryNavDesktopSidebar }"
           >
-            −
-          </button>
-          <span class="scale-pct" aria-live="polite">{{ prefs.primaryNavPinCount }}</span>
-          <button
-            type="button"
-            class="btn btn-ghost scale-nudge"
-            :disabled="prefs.primaryNavPinCount >= PRIMARY_NAV_PIN_COUNT_MAX"
-            aria-label="Increase menu size"
-            @click="prefs.nudgePrimaryNavPinCount(1)"
+            <input
+              type="radio"
+              name="desktop-nav-layout"
+              class="theme-radio"
+              :checked="!prefs.primaryNavDesktopSidebar"
+              @change="prefs.setPrimaryNavDesktopSidebar(false)"
+            />
+            <span class="layout-preview" aria-hidden="true">
+              <span class="layout-preview-frame layout-preview-topbar">
+                <span class="layout-preview-top">
+                  <span class="layout-preview-brand" />
+                  <span class="layout-preview-pins">
+                    <span /><span /><span />
+                  </span>
+                </span>
+                <span class="layout-preview-body" />
+              </span>
+            </span>
+            <span class="theme-copy">
+              <span class="theme-label">Top bar</span>
+              <span class="theme-hint">Pins across the top, like a classic menu bar.</span>
+            </span>
+          </label>
+          <label
+            class="layout-choice"
+            :class="{ on: prefs.primaryNavDesktopSidebar }"
           >
-            +
-          </button>
-          <span v-if="showingPinCount < prefs.primaryNavPinCount" class="nav-fit-note">
-            Showing {{ showingPinCount }} on this screen
-          </span>
+            <input
+              type="radio"
+              name="desktop-nav-layout"
+              class="theme-radio"
+              :checked="prefs.primaryNavDesktopSidebar"
+              @change="prefs.setPrimaryNavDesktopSidebar(true)"
+            />
+            <span class="layout-preview" aria-hidden="true">
+              <span class="layout-preview-frame layout-preview-sidebar">
+                <span class="layout-preview-row">
+                  <span class="layout-preview-rail">
+                    <span /><span /><span /><span />
+                  </span>
+                  <span class="layout-preview-body" />
+                </span>
+              </span>
+            </span>
+            <span class="theme-copy">
+              <span class="theme-label">Sidebar</span>
+              <span class="theme-hint">
+                Left rail on wide screens (no top title bar). Collapse « / » is remembered on this
+                device.
+              </span>
+            </span>
+          </label>
         </div>
+        <template v-if="!isSidebarNavChrome">
+          <label
+            class="theme-option sheet-pref-toggle nav-override"
+            :class="{ on: editingNavLayout.pinOverride }"
+          >
+            <input
+              type="checkbox"
+              class="theme-radio"
+              role="switch"
+              :checked="editingNavLayout.pinOverride"
+              :aria-checked="editingNavLayout.pinOverride"
+              aria-label="Override max menu size"
+              @change="
+                prefs.setPrimaryNavPinOverride(navChromeMode, !editingNavLayout.pinOverride)
+              "
+            />
+            <span class="theme-copy">
+              <span class="theme-label">Override max menu size</span>
+              <span class="theme-hint">
+                Default is {{ PRIMARY_NAV_PIN_COUNT }} items (+ More). Raise the count to pin more
+                when there is room.
+              </span>
+            </span>
+          </label>
+          <div
+            v-if="editingNavLayout.pinOverride"
+            class="scale-row nav-pin-count"
+            role="group"
+            aria-label="Preferred menu size"
+          >
+            <button
+              type="button"
+              class="btn btn-ghost scale-nudge"
+              :disabled="editingNavLayout.pinCount <= 1"
+              aria-label="Decrease menu size"
+              @click="prefs.nudgePrimaryNavPinCount(navChromeMode, -1)"
+            >
+              −
+            </button>
+            <span class="scale-pct" aria-live="polite">{{ editingNavLayout.pinCount }}</span>
+            <button
+              type="button"
+              class="btn btn-ghost scale-nudge"
+              :disabled="editingNavLayout.pinCount >= PRIMARY_NAV_PIN_COUNT_MAX"
+              aria-label="Increase menu size"
+              @click="prefs.nudgePrimaryNavPinCount(navChromeMode, 1)"
+            >
+              +
+            </button>
+            <span v-if="showingPinCount < editingNavLayout.pinCount" class="nav-fit-note">
+              Showing {{ showingPinCount }} on this screen
+            </span>
+          </div>
+        </template>
         <ol
           class="nav-order-list"
           :class="listDraggingClass"
@@ -873,7 +1026,11 @@ function cancelCullUpgrades(): void {
             class="nav-order-row sortable-row"
             :class="[
               rowDragClass(row.id, row.index),
-              { pinned: row.pinned, hidden: !row.available },
+              {
+                pinned: row.pinned,
+                hidden: !row.available,
+                'prefers-more': isSidebarNavChrome && row.prefersMore,
+              },
             ]"
             :data-id="row.id"
             :data-index="row.index"
@@ -888,8 +1045,47 @@ function cancelCullUpgrades(): void {
             >
               ⠿
             </button>
+            <template v-if="isSidebarNavChrome">
+              <button
+                v-if="row.canPlace"
+                type="button"
+                class="nav-place-btn"
+                :class="{ more: row.prefersMore }"
+                :disabled="row.hideChecked"
+                :aria-pressed="!row.prefersMore"
+                :aria-label="
+                  row.prefersMore
+                    ? `Move ${row.item.label} to sidebar`
+                    : `Move ${row.item.label} to More`
+                "
+                :title="row.prefersMore ? 'In More' : 'In Sidebar'"
+                @click="onNavInMoreChange(row.id, !row.prefersMore)"
+              >
+                {{ row.prefersMore ? 'More' : 'Sidebar' }}
+              </button>
+              <button
+                v-if="row.canHide"
+                type="button"
+                class="nav-hide-btn"
+                :class="{ on: row.hideChecked }"
+                :aria-pressed="row.hideChecked"
+                :aria-label="
+                  row.lab
+                    ? row.hideChecked
+                      ? `Enable ${row.item.label} lab`
+                      : `Disable ${row.item.label} lab`
+                    : row.hideChecked
+                      ? `Show ${row.item.label}`
+                      : `Hide ${row.item.label}`
+                "
+                :title="row.hideChecked ? 'Hidden' : 'Visible'"
+                @click="onNavHideChange(row.id, !row.hideChecked)"
+              >
+                {{ row.hideChecked ? 'Hidden' : 'Hide' }}
+              </button>
+            </template>
             <button
-              v-if="row.canHide"
+              v-else-if="row.canHide"
               type="button"
               class="sel-btn"
               :class="{ on: !row.hideChecked }"
@@ -927,15 +1123,10 @@ function cancelCullUpgrades(): void {
           <button
             type="button"
             class="btn btn-ghost"
-            :disabled="
-              prefs.primaryNavOrder.join() === DEFAULT_NAV_ORDER_JOIN &&
-              prefs.primaryNavHidden.length === 0 &&
-              !prefs.primaryNavPinOverride &&
-              prefs.primaryNavPinCount === PRIMARY_NAV_PIN_COUNT
-            "
-            @click="prefs.resetPrimaryNavOrder()"
+            :disabled="isNavLayoutDefault"
+            @click="prefs.resetPrimaryNavOrder(navChromeMode)"
           >
-            Reset navigation
+            Reset order
           </button>
         </div>
       </section>
@@ -1085,9 +1276,11 @@ function cancelCullUpgrades(): void {
     >
       <h2 id="drive-poll-h">Google Drive sync</h2>
       <p class="hint">
-        Favorites, recents, and settings upload in a short batch after you change them. A separate
-        check pulls newer copies down from Drive. Song cache stays per-device and follows that
-        check. Uses the signed-in tab token — no login popup from the background.
+        Favorites, recents, settings, Tag Studio, My Library, and recordings upload in a short
+        batch after you change them (Labs Drive sync must be on). A separate check pulls newer
+        copies down from Drive. Song-cache mirror toggles below stay on this device only — they
+        do not sync via app-state. Uses the signed-in tab token — no login popup from the
+        background.
       </p>
       <p v-if="googleAuthState.connected" class="hint" role="status">
         Signed in{{ googleAuthState.email ? ` as ${googleAuthState.email}` : '' }}
@@ -1735,8 +1928,46 @@ function cancelCullUpgrades(): void {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background: color-mix(in srgb, var(--accent) 6%, var(--surface));
 }
+.nav-order-row.prefers-more:not(.hidden) {
+  border-style: dashed;
+}
 .nav-order-row.hidden {
   opacity: 0.72;
+}
+.nav-place-btn,
+.nav-hide-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 4.5rem;
+  padding: 0 0.45rem;
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.1;
+  color: var(--text);
+  cursor: pointer;
+}
+.nav-place-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.nav-place-btn:not(.more) {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.nav-hide-btn.on {
+  background: color-mix(in srgb, var(--danger, #b00020) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger, #b00020) 45%, var(--border));
 }
 .nav-order-main {
   display: grid;
@@ -1849,6 +2080,122 @@ function cancelCullUpgrades(): void {
 .theme-list {
   display: grid;
   gap: 0.5rem;
+}
+.layout-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0.15rem 0 0.65rem;
+}
+.layout-choice {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0.7rem 0.75rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  cursor: pointer;
+  min-width: 0;
+}
+.layout-choice.on {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.layout-choice:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.layout-choice .theme-radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.layout-preview {
+  display: block;
+}
+.layout-preview-frame {
+  display: grid;
+  gap: 0.28rem;
+  height: 4.4rem;
+  padding: 0.35rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text));
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  box-sizing: border-box;
+}
+.layout-preview-top {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 0.72rem;
+  padding: 0 0.2rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+}
+.layout-preview-brand {
+  width: 1.15rem;
+  height: 0.32rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 70%, var(--text));
+  flex: 0 0 auto;
+}
+.layout-preview-pins {
+  display: flex;
+  gap: 0.18rem;
+  margin-left: auto;
+}
+.layout-preview-pins > span {
+  width: 0.55rem;
+  height: 0.28rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 28%, transparent);
+}
+.layout-preview-body {
+  display: block;
+  min-height: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 5%, var(--bg));
+}
+.layout-preview-topbar {
+  grid-template-rows: auto 1fr;
+}
+.layout-preview-sidebar {
+  grid-template-rows: 1fr;
+}
+.layout-preview-row {
+  display: grid;
+  grid-template-columns: 0.9rem 1fr;
+  gap: 0.28rem;
+  min-height: 0;
+}
+.layout-preview-rail {
+  display: grid;
+  gap: 0.22rem;
+  align-content: start;
+  padding: 0.2rem 0.12rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+}
+.layout-preview-rail > span {
+  display: block;
+  height: 0.28rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 28%, transparent);
+}
+.layout-preview-sidebar .layout-preview-body {
+  min-height: 100%;
+}
+@media (max-width: 520px) {
+  .layout-choice-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .theme-option {
   display: flex;

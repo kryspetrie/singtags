@@ -39,16 +39,22 @@ import { usePwaAppUpdateRegistration } from './composables/usePwaAppUpdateRegist
 import { browseScrollIntent } from './router'
 import {
   PRIMARY_NAV_ITEMS,
-  availablePrimaryNavOrder,
+  availablePrimaryNavSlots,
   fitNavPinsToWidth,
   DESKTOP_NAV_MQ,
+  desktopSidebarNavWidthCss,
   estimateInitialNavFitCapacity,
+  isPrimaryNavId,
   maxBottomNavPins,
-  pinnedPrimaryNavIds,
+  maxSidebarNavPins,
+  pinnedPrimaryNavSlots,
+  preferredPinCountForLayout,
   primaryNavIdForRouteName,
   resolvePrimaryNavPinCount,
+  type PrimaryNavChromeMode,
   type PrimaryNavGates,
   type PrimaryNavId,
+  type PrimaryNavSlotId,
 } from './lib/primaryNav'
 import { setPrimaryNavFitCapacity } from './lib/primaryNavFit'
 import AboutDialog from './components/AboutDialog.vue'
@@ -56,6 +62,7 @@ import AppAccountControl from './components/AppAccountControl.vue'
 import AppMoreMenu from './components/AppMoreMenu.vue'
 import CollectionPickerSheet from './components/CollectionPickerSheet.vue'
 import LocalGroupPickerSheet from './components/LocalGroupPickerSheet.vue'
+import PrimaryNavIcon from './components/PrimaryNavIcon.vue'
 import { useLocalReceiveUiStore } from './stores/localReceiveUi'
 
 const LocalReceiveDuplicateDialog = defineAsyncComponent(
@@ -111,31 +118,68 @@ const primaryNavGates = computed(
   }),
 )
 
-const navFitCapacity = ref(estimateInitialNavFitCapacity(prefs.preferredPrimaryNavPinCount))
-
-const effectivePinCount = computed(() =>
-  resolvePrimaryNavPinCount(prefs.preferredPrimaryNavPinCount, navFitCapacity.value),
+const desktopNav = ref(
+  typeof window !== 'undefined' && window.matchMedia(DESKTOP_NAV_MQ).matches,
 )
 
-const pinnedNavIds = computed(() =>
-  pinnedPrimaryNavIds(
-    prefs.primaryNavOrder,
-    primaryNavGates.value,
-    prefs.primaryNavHidden,
-    effectivePinCount.value,
+/** Desktop left-rail layout (settings toggle); mobile always uses bottom tabs. */
+const useDesktopSidebar = computed(
+  () => desktopNav.value && prefs.primaryNavDesktopSidebar,
+)
+
+/** Runtime chrome mode: sidebar on desktop when enabled, otherwise top/bottom bars. */
+const chromeMode = computed((): PrimaryNavChromeMode =>
+  useDesktopSidebar.value ? 'sidebar' : 'topbar',
+)
+
+const activeNavLayout = computed(() => prefs.primaryNavLayouts[chromeMode.value])
+
+const preferredActivePinCount = computed(() =>
+  preferredPinCountForLayout(activeNavLayout.value, chromeMode.value),
+)
+
+const navFitCapacity = ref(
+  estimateInitialNavFitCapacity(prefs.preferredPrimaryNavPinCount, {
+    desktopSidebar: prefs.primaryNavDesktopSidebar,
+  }),
+)
+
+const effectivePinCount = computed(() =>
+  resolvePrimaryNavPinCount(
+    preferredActivePinCount.value,
+    navFitCapacity.value,
+    chromeMode.value,
   ),
+)
+
+const pinnedNavSlots = computed(() =>
+  pinnedPrimaryNavSlots(
+    activeNavLayout.value.order,
+    primaryNavGates.value,
+    activeNavLayout.value.hidden,
+    effectivePinCount.value,
+    chromeMode.value,
+    activeNavLayout.value.inMore,
+  ),
+)
+
+/** Route destinations pinned in the active chrome (excludes Sing/Offline toggles). */
+const pinnedNavIds = computed(() =>
+  pinnedNavSlots.value.filter(isPrimaryNavId),
 )
 
 const pinnedNavItems = computed(() => pinnedNavIds.value.map((id) => PRIMARY_NAV_ITEMS[id]))
 
-/** Preferred pins (pre-fit) — used when estimating desktop capacity. */
+/** Preferred pins (pre-fit) — used when estimating desktop topnav capacity. */
 const preferredPinItems = computed(() => {
-  const preferred = prefs.preferredPrimaryNavPinCount
-  return availablePrimaryNavOrder(
-    prefs.primaryNavOrder,
+  const preferred = preferredPinCountForLayout(prefs.primaryNavLayouts.topbar, 'topbar')
+  return availablePrimaryNavSlots(
+    prefs.primaryNavLayouts.topbar.order,
     primaryNavGates.value,
-    prefs.primaryNavHidden,
+    prefs.primaryNavLayouts.topbar.hidden,
+    'topbar',
   )
+    .filter(isPrimaryNavId)
     .slice(0, preferred)
     .map((id) => PRIMARY_NAV_ITEMS[id])
 })
@@ -143,6 +187,7 @@ const preferredPinItems = computed(() => {
 const topnavRef = ref<HTMLElement | null>(null)
 const topnavMeasureRef = ref<HTMLElement | null>(null)
 const bottomNavRef = ref<HTMLElement | null>(null)
+const sideNavRef = ref<HTMLElement | null>(null)
 let navFitMeasuring = false
 let navFitPending = false
 let navFitRaf = 0
@@ -150,6 +195,22 @@ let navFitRaf = 0
 let lastDesktopAvailPx = 0
 /** Force a full recompute on the next desktop measure (prefs/order changed). */
 let desktopFitReset = true
+
+const sidebarCollapsed = computed(() => prefs.primaryNavDesktopSidebarCollapsed)
+
+function publishSidebarWidth(): void {
+  if (typeof document === 'undefined') return
+  document.documentElement.style.setProperty(
+    '--sidebar-nav-w',
+    useDesktopSidebar.value
+      ? desktopSidebarNavWidthCss(prefs.primaryNavDesktopSidebarCollapsed)
+      : '0px',
+  )
+}
+
+function sideLinkTitle(label: string, desc: string): string {
+  return sidebarCollapsed.value ? label : desc
+}
 
 /**
  * Fit preferred pin buttons + More into the visible topnav width using the
@@ -215,12 +276,29 @@ async function remeasurePrimaryNavFit(): Promise<void> {
   }
   navFitMeasuring = true
   try {
-    const preferred = prefs.preferredPrimaryNavPinCount
+    const preferred = preferredActivePinCount.value
     if (!desktopNav.value) {
       const el = bottomNavRef.value
       const width = el?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0)
       const fit = maxBottomNavPins(width)
-      const next = Math.min(preferred, fit)
+      const next = Math.min(
+        preferredPinCountForLayout(prefs.primaryNavLayouts.topbar, 'topbar'),
+        fit,
+      )
+      if (next !== navFitCapacity.value) navFitCapacity.value = next
+      setPrimaryNavFitCapacity(navFitCapacity.value)
+      desktopFitReset = true
+      lastDesktopAvailPx = 0
+      return
+    }
+
+    if (useDesktopSidebar.value) {
+      await nextTick()
+      const el = sideNavRef.value
+      const height =
+        el?.clientHeight ||
+        (typeof window !== 'undefined' ? Math.max(0, window.innerHeight - 56) : 0)
+      const next = Math.min(preferred, maxSidebarNavPins(height))
       if (next !== navFitCapacity.value) navFitCapacity.value = next
       setPrimaryNavFitCapacity(navFitCapacity.value)
       desktopFitReset = true
@@ -230,7 +308,7 @@ async function remeasurePrimaryNavFit(): Promise<void> {
 
     // Let the off-screen probe reflect current labels/order, then fit once.
     await nextTick()
-    applyDesktopNavFit(preferred)
+    applyDesktopNavFit(preferredPinCountForLayout(prefs.primaryNavLayouts.topbar, 'topbar'))
   } finally {
     navFitMeasuring = false
     if (navFitPending) {
@@ -249,14 +327,12 @@ function schedulePrimaryNavFitMeasure(): void {
   })
 }
 
-const desktopNav = ref(
-  typeof window !== 'undefined' && window.matchMedia(DESKTOP_NAV_MQ).matches,
-)
 let desktopNavMq: MediaQueryList | null = null
 let navFitResizeObserver: ResizeObserver | null = null
 
 function onDesktopNavMq(ev: MediaQueryListEvent): void {
   desktopNav.value = ev.matches
+  publishSidebarWidth()
   schedulePrimaryNavFitMeasure()
 }
 
@@ -265,6 +341,43 @@ const moreNavActive = computed(() => {
   if (!id) return false
   return !pinnedNavIds.value.includes(id)
 })
+
+function toggleSidebarSingMode(): void {
+  const next = !prefs.singMode
+  prefs.setSingMode(next)
+  snackbar.show(
+    next ? 'Tags open in the fullscreen sheet' : 'Tags open on the tag page',
+    {
+      title: next ? 'Sing Mode On' : 'Sing Mode Off',
+      tone: 'ok',
+      ms: 2200,
+      placement: 'center',
+    },
+  )
+}
+
+function toggleSidebarOfflineMode(): void {
+  const next = !offlineMode.manualOffline
+  offlineMode.setManualOffline(next)
+  if (next) {
+    snackbar.show('Using cached content only', {
+      title: 'Offline Mode On',
+      tone: 'ok',
+      ms: 2200,
+      placement: 'center',
+    })
+    return
+  }
+  snackbar.show(
+    offlineMode.offline ? 'Still no network connection' : 'Back to live catalog and downloads',
+    {
+      title: 'Offline Mode Off',
+      tone: 'ok',
+      ms: 2200,
+      placement: 'center',
+    },
+  )
+}
 
 function toggleMore(): void {
   moreOpen.value = !moreOpen.value
@@ -301,6 +414,11 @@ const topEl = ref<HTMLElement | null>(null)
 let headerResizeObserver: ResizeObserver | null = null
 
 function publishHeaderHeight(): void {
+  if (typeof document === 'undefined') return
+  if (useDesktopSidebar.value) {
+    document.documentElement.style.setProperty('--header-h', '0px')
+    return
+  }
   const el = topEl.value
   if (!el) return
   // Use layout height (offsetHeight), not getBoundingClientRect — CSS `zoom` on
@@ -331,7 +449,7 @@ onMounted(() => {
   document.addEventListener('pointerdown', blurTextFieldOnOutsidePointer, true)
   publishHeaderHeight()
   if (typeof ResizeObserver !== 'undefined') {
-    if (topEl.value) {
+    if (topEl.value && !useDesktopSidebar.value) {
       headerResizeObserver = new ResizeObserver(() => {
         publishHeaderHeight()
         schedulePrimaryNavFitMeasure()
@@ -342,6 +460,7 @@ onMounted(() => {
     // Bottom bar width only (mobile). Do not observe the live topnav — changing
     // pin count would re-trigger fit and flicker. Desktop uses header RO + window resize.
     if (bottomNavRef.value) navFitResizeObserver.observe(bottomNavRef.value)
+    if (sideNavRef.value) navFitResizeObserver.observe(sideNavRef.value)
   }
   if (typeof window.matchMedia === 'function') {
     desktopNavMq = window.matchMedia(DESKTOP_NAV_MQ)
@@ -351,6 +470,7 @@ onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', schedulePrimaryNavFitMeasure)
   }
+  publishSidebarWidth()
   schedulePrimaryNavFitMeasure()
 })
 
@@ -366,13 +486,19 @@ onUnmounted(() => {
   navFitRaf = 0
   desktopNavMq?.removeEventListener('change', onDesktopNavMq)
   desktopNavMq = null
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--sidebar-nav-w', '0px')
+  }
 })
 
 watch(
   () => [
-    prefs.preferredPrimaryNavPinCount,
-    prefs.primaryNavOrder.join(','),
-    prefs.primaryNavHidden.join(','),
+    preferredActivePinCount.value,
+    activeNavLayout.value.order.join(','),
+    activeNavLayout.value.hidden.join(','),
+    activeNavLayout.value.inMore.join(','),
+    prefs.primaryNavDesktopSidebar,
+    prefs.primaryNavDesktopSidebarCollapsed,
     primaryNavGates.value.localLibraryEnabled,
     primaryNavGates.value.singTogetherEnabled,
     primaryNavGates.value.tagStudioEnabled,
@@ -383,9 +509,33 @@ watch(
   ],
   () => {
     desktopFitReset = true
+    publishSidebarWidth()
     schedulePrimaryNavFitMeasure()
   },
 )
+
+watch(useDesktopSidebar, async (on) => {
+  publishSidebarWidth()
+  await nextTick()
+  if (on) {
+    headerResizeObserver?.disconnect()
+    headerResizeObserver = null
+    publishHeaderHeight()
+    if (sideNavRef.value && navFitResizeObserver) {
+      navFitResizeObserver.observe(sideNavRef.value)
+    }
+  } else {
+    publishHeaderHeight()
+    if (typeof ResizeObserver !== 'undefined' && topEl.value && !headerResizeObserver) {
+      headerResizeObserver = new ResizeObserver(() => {
+        publishHeaderHeight()
+        schedulePrimaryNavFitMeasure()
+      })
+      headerResizeObserver.observe(topEl.value)
+    }
+  }
+  schedulePrimaryNavFitMeasure()
+})
 
 const bottomNavCols = computed(() => pinnedNavItems.value.length + 1)
 
@@ -542,8 +692,8 @@ async function acceptReconnectPrompt(): Promise<void> {
 </script>
 
 <template>
-  <div class="app">
-    <header ref="topEl" class="top">
+  <div class="app" :class="{ 'desktop-sidebar': useDesktopSidebar }">
+    <header v-if="!useDesktopSidebar" ref="topEl" class="top">
       <button
         v-if="onTagPage"
         type="button"
@@ -598,7 +748,12 @@ async function acceptReconnectPrompt(): Promise<void> {
         </div>
       </div>
       <div class="top-end">
-        <nav ref="topnavRef" class="topnav" aria-label="Primary">
+        <nav
+          v-if="!useDesktopSidebar"
+          ref="topnavRef"
+          class="topnav"
+          aria-label="Primary"
+        >
           <RouterLink
             v-for="item in pinnedNavItems"
             :key="item.id"
@@ -627,6 +782,7 @@ async function acceptReconnectPrompt(): Promise<void> {
     </header>
     <!-- Off-screen: full preferred pin set + More for width-budget fitting (outside clipped header). -->
     <nav
+      v-if="!useDesktopSidebar"
       ref="topnavMeasureRef"
       class="topnav-measure"
       aria-hidden="true"
@@ -641,6 +797,152 @@ async function acceptReconnectPrompt(): Promise<void> {
         <span v-if="prefs.zipExportsEnabled && queue.count" class="n">{{ queue.count }}</span>
       </span>
     </nav>
+    <nav
+      v-if="useDesktopSidebar"
+      ref="sideNavRef"
+      class="side-nav"
+      :class="{ collapsed: sidebarCollapsed }"
+      aria-label="Primary"
+    >
+      <div class="side-brand">
+        <RouterLink
+          v-if="!sidebarCollapsed"
+          class="side-brand-link"
+          to="/"
+          title="SingTags — Barbershop tags… fast."
+          aria-label="SingTags home"
+        >
+          <span class="side-brand-copy">
+            <span class="side-brand-name">SingTags</span>
+            <span class="side-brand-tagline">Barbershop tags… fast.</span>
+          </span>
+        </RouterLink>
+        <button
+          type="button"
+          class="about-btn side-about"
+          aria-label="About SingTags"
+          title="About SingTags"
+          @click="aboutOpen = true"
+        >
+          i
+        </button>
+      </div>
+      <div
+        v-if="offlineMode.manualOffline"
+        class="side-offline"
+        role="status"
+      >
+        <button
+          type="button"
+          class="side-offline-btn"
+          title="Offline mode — using cached content only. Click to go back online."
+          aria-label="Go online"
+          @click="offlineMode.setManualOffline(false)"
+        >
+          <span class="side-offline-label">{{ sidebarCollapsed ? 'Off' : 'Offline' }}</span>
+          <span v-if="!sidebarCollapsed" class="side-offline-x" aria-hidden="true">×</span>
+        </button>
+      </div>
+      <template v-for="slotId in pinnedNavSlots" :key="slotId">
+        <label
+          v-if="slotId === 'sing-mode'"
+          class="side-link side-toggle"
+          :class="{ on: prefs.singMode }"
+          :title="sideLinkTitle(PRIMARY_NAV_ITEMS['sing-mode'].label, PRIMARY_NAV_ITEMS['sing-mode'].desc)"
+        >
+          <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS['sing-mode']" icon-class="side-ico" />
+          <span v-if="!sidebarCollapsed" class="side-label">{{
+            PRIMARY_NAV_ITEMS['sing-mode'].label
+          }}</span>
+          <input
+            type="checkbox"
+            class="side-switch"
+            role="switch"
+            :checked="prefs.singMode"
+            :aria-checked="prefs.singMode"
+            aria-label="Sing mode"
+            @change="toggleSidebarSingMode"
+          />
+          <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
+            PRIMARY_NAV_ITEMS['sing-mode'].label
+          }}</span>
+        </label>
+        <label
+          v-else-if="slotId === 'offline-mode'"
+          class="side-link side-toggle"
+          :class="{ on: offlineMode.manualOffline }"
+          :title="
+            sideLinkTitle(
+              PRIMARY_NAV_ITEMS['offline-mode'].label,
+              PRIMARY_NAV_ITEMS['offline-mode'].desc,
+            )
+          "
+        >
+          <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS['offline-mode']" icon-class="side-ico" />
+          <span v-if="!sidebarCollapsed" class="side-label">{{
+            PRIMARY_NAV_ITEMS['offline-mode'].label
+          }}</span>
+          <input
+            type="checkbox"
+            class="side-switch"
+            role="switch"
+            :checked="offlineMode.manualOffline"
+            :aria-checked="offlineMode.manualOffline"
+            aria-label="Offline mode"
+            @change="toggleSidebarOfflineMode"
+          />
+          <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
+            PRIMARY_NAV_ITEMS['offline-mode'].label
+          }}</span>
+        </label>
+        <RouterLink
+          v-else
+          class="side-link"
+          :class="{ 'router-link-active': isPinnedNavActive(slotId) }"
+          :to="PRIMARY_NAV_ITEMS[slotId].path"
+          :title="sideLinkTitle(PRIMARY_NAV_ITEMS[slotId].label, PRIMARY_NAV_ITEMS[slotId].desc)"
+          :aria-label="PRIMARY_NAV_ITEMS[slotId].label"
+          @click="onPinnedNavClick(slotId, $event)"
+        >
+          <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS[slotId]" icon-class="side-ico" />
+          <span v-if="!sidebarCollapsed" class="side-label">{{
+            PRIMARY_NAV_ITEMS[slotId].label
+          }}</span>
+          <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
+            PRIMARY_NAV_ITEMS[slotId].label
+          }}</span>
+        </RouterLink>
+      </template>
+      <button
+        type="button"
+        class="side-link more-btn"
+        :class="{ on: moreOpen || moreNavActive }"
+        aria-haspopup="menu"
+        :aria-expanded="moreOpen"
+        aria-label="More"
+        :title="sideLinkTitle('More', 'More')"
+        @click="toggleMore"
+      >
+        <span class="side-ico" aria-hidden="true">☰</span>
+        <span v-if="!sidebarCollapsed" class="side-label">More</span>
+        <span v-if="prefs.zipExportsEnabled && queue.count" class="n">{{ queue.count }}</span>
+        <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">More</span>
+      </button>
+      <div class="side-account">
+        <AppAccountControl />
+      </div>
+    </nav>
+    <button
+      v-if="useDesktopSidebar"
+      type="button"
+      class="side-collapse"
+      :aria-expanded="!sidebarCollapsed"
+      :aria-label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+      :title="sidebarCollapsed ? 'Show sidebar' : 'Collapse sidebar'"
+      @click="prefs.togglePrimaryNavDesktopSidebarCollapsed()"
+    >
+      <span aria-hidden="true">{{ sidebarCollapsed ? '»' : '«' }}</span>
+    </button>
     <div v-if="!offlineMode.manualOffline && offlineBannerMessage" class="offline-banner" role="status">
       <div class="offline-banner-copy">
         <span>{{ offlineBannerMessage }}</span>
@@ -687,13 +989,7 @@ async function acceptReconnectPrompt(): Promise<void> {
         :class="{ 'router-link-active': isPinnedNavActive(item.id) }"
         @click="onPinnedNavClick(item.id, $event)"
       >
-        <font-awesome-icon
-          v-if="item.faIcon"
-          :icon="item.faIcon"
-          class="ico"
-          aria-hidden="true"
-        />
-        <span v-else class="ico" aria-hidden="true">{{ item.icon }}</span>
+        <PrimaryNavIcon :item="item" icon-class="ico" />
         {{ item.shortLabel }}
       </RouterLink>
       <button
@@ -1232,8 +1528,12 @@ async function acceptReconnectPrompt(): Promise<void> {
   color: var(--accent-hover);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
+.side-nav {
+  display: none;
+}
 .more-btn.on,
-.more-tab.on {
+.more-tab.on,
+.side-link.on {
   color: var(--accent);
 }
 .more-btn {
@@ -1656,6 +1956,271 @@ main {
   }
   .toast-snack-raised {
     bottom: 5.75rem;
+  }
+
+  .app.desktop-sidebar .side-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    position: fixed;
+    z-index: 18;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-nav-w, 13rem);
+    overflow: auto;
+    padding: calc(0.45rem + env(safe-area-inset-top)) 0.45rem 2.75rem;
+    border-right: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-sizing: border-box;
+    transition: width 0.18s ease;
+  }
+  .app.desktop-sidebar .side-brand {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.35rem;
+    margin: 0 0 0.35rem;
+    padding: 0.15rem 0.2rem 0.45rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .app.desktop-sidebar .side-brand-link {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1 1 auto;
+    color: inherit;
+    text-decoration: none;
+  }
+  .app.desktop-sidebar .side-brand-link:hover {
+    color: var(--accent-hover);
+  }
+  .app.desktop-sidebar .side-brand-copy {
+    display: grid;
+    gap: 0.05rem;
+    min-width: 0;
+  }
+  .app.desktop-sidebar .side-brand-name {
+    font-weight: 800;
+    font-size: 0.98rem;
+    line-height: 1.15;
+  }
+  .app.desktop-sidebar .side-brand-tagline {
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1.25;
+  }
+  .app.desktop-sidebar .side-about {
+    margin-top: 0.1rem;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-brand {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .app.desktop-sidebar .side-offline {
+    margin: 0 0 0.25rem;
+  }
+  .app.desktop-sidebar .side-offline-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    width: 100%;
+    min-height: 2rem;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+    color: var(--danger);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-offline-btn {
+    justify-content: center;
+    padding-inline: 0.2rem;
+  }
+  .app.desktop-sidebar .side-account {
+    margin-top: auto;
+    padding-top: 0.75rem;
+  }
+  .app.desktop-sidebar .side-account :deep(.account-chrome) {
+    margin-left: 0;
+    width: 100%;
+  }
+  .app.desktop-sidebar .side-account :deep(.account-btn) {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-start;
+    border-radius: 10px;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-label),
+  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-caret) {
+    display: none;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-btn) {
+    justify-content: center;
+    padding-inline: 0.45rem;
+  }
+  /* Full remaining column under the header (right of the fixed rail). */
+  .app.desktop-sidebar .offline-banner {
+    margin-left: var(--sidebar-nav-w, 13rem);
+    width: calc(100% - var(--sidebar-nav-w, 13rem));
+    box-sizing: border-box;
+    transition: margin-left 0.18s ease, width 0.18s ease;
+  }
+  /* Center the content panel in the space beside the sidebar. */
+  .app.desktop-sidebar main {
+    width: min(960px, calc(100% - var(--sidebar-nav-w, 13rem)));
+    margin-left: calc(
+      var(--sidebar-nav-w, 13rem) +
+        max(
+          0px,
+          (
+              100% - var(--sidebar-nav-w, 13rem) -
+                min(960px, calc(100% - var(--sidebar-nav-w, 13rem)))
+            ) / 2
+        )
+    );
+    margin-right: auto;
+    transition: width 0.18s ease, margin-left 0.18s ease;
+  }
+  .app.desktop-sidebar .top-end {
+    flex: 0 0 auto;
+  }
+  /* Float on the rail’s right edge at the bottom of the window. */
+  .app.desktop-sidebar .side-collapse {
+    position: fixed;
+    z-index: 19;
+    left: calc(var(--sidebar-nav-w, 13rem) - 0.9rem);
+    bottom: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.8rem;
+    height: 1.8rem;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    box-shadow: 0 2px 10px color-mix(in srgb, #000 12%, transparent);
+    font: inherit;
+    font-size: 0.85rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: left 0.18s ease, color 0.12s ease, background 0.12s ease;
+  }
+  .app.desktop-sidebar .side-collapse:hover {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+    background: color-mix(in srgb, var(--surface) 88%, var(--accent, #0b6e4f));
+  }
+  .app.desktop-sidebar .side-collapse:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .app.desktop-sidebar .side-link {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    text-decoration: none;
+    font: inherit;
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-link {
+    justify-content: center;
+    padding: 0.4rem 0.35rem;
+  }
+  .app.desktop-sidebar .side-toggle {
+    cursor: pointer;
+  }
+  .app.desktop-sidebar .side-toggle .side-switch {
+    margin-left: auto;
+    flex: 0 0 auto;
+    width: 2.4rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-toggle .side-switch {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+  }
+  .app.desktop-sidebar .side-link:hover {
+    background: color-mix(in srgb, var(--border) 35%, transparent);
+    text-decoration: none;
+  }
+  .app.desktop-sidebar .side-link.router-link-active,
+  .app.desktop-sidebar .side-link.on {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+    color: var(--accent-hover);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  }
+  .app.desktop-sidebar .side-ico {
+    flex: 0 0 auto;
+    width: 1.15rem;
+    text-align: center;
+    font-size: 1rem;
+    line-height: 1;
+    opacity: 0.9;
+  }
+  .app.desktop-sidebar .side-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .app.desktop-sidebar .side-link .n {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-link .n {
+    position: absolute;
+    top: 0.15rem;
+    right: 0.1rem;
+    margin-left: 0;
+    min-width: 1rem;
+    height: 1rem;
+    font-size: 0.62rem;
+  }
+  .app.desktop-sidebar .side-tip {
+    display: none;
+    position: absolute;
+    left: calc(100% + 0.45rem);
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 30;
+    padding: 0.35rem 0.55rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 8px 20px color-mix(in srgb, #000 14%, transparent);
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-link:hover .side-tip,
+  .app.desktop-sidebar .side-nav.collapsed .side-link:focus-visible .side-tip {
+    display: block;
   }
 }
 @media (max-width: 767px) {

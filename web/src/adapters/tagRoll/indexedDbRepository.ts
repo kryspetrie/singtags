@@ -1,8 +1,13 @@
 import {
+  deleteTagRollCheckpoint,
   deleteTagRollProject,
+  getTagRollCheckpoint,
   getTagRollHistory,
   getTagRollProject,
+  listAllTagRollCheckpoints,
+  listTagRollCheckpoints,
   listTagRollProjects,
+  putTagRollCheckpoint,
   putTagRollHistory,
   putTagRollProject,
 } from '../../offline/tagRollDb'
@@ -17,5 +22,10 @@ export function createIndexedDbTagRollRepository(): TagRollRepository {
     remove: deleteTagRollProject,
     getHistory: getTagRollHistory,
     putHistory: putTagRollHistory,
+    listCheckpoints: listTagRollCheckpoints,
+    listAllCheckpoints: listAllTagRollCheckpoints,
+    getCheckpoint: getTagRollCheckpoint,
+    putCheckpoint: putTagRollCheckpoint,
+    removeCheckpoint: deleteTagRollCheckpoint,
   }
 }

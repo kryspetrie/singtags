@@ -66,6 +66,17 @@ describe('ensurePolecatPitchReviewProjects', () => {
         return { projectId: '', entries: [], cursor: -1 }
       },
       async putHistory() {},
+      async listCheckpoints() {
+        return []
+      },
+      async listAllCheckpoints() {
+        return []
+      },
+      async getCheckpoint() {
+        return null
+      },
+      async putCheckpoint() {},
+      async removeCheckpoint() {},
     }
     const result = await ensurePolecatPitchReviewProjects(repo, clock)
     expect(result.removed).toBe(1)
@@ -90,6 +101,17 @@ describe('ensurePolecatPitchReviewProjects', () => {
         return { projectId: '', entries: [], cursor: -1 }
       },
       async putHistory() {},
+      async listCheckpoints() {
+        return []
+      },
+      async listAllCheckpoints() {
+        return []
+      },
+      async getCheckpoint() {
+        return null
+      },
+      async putCheckpoint() {},
+      async removeCheckpoint() {},
     }
     const result = await ensurePolecatPitchReviewProjects(repo, clock)
     expect(result.imported).toBe(0)

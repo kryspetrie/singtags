@@ -1,8 +1,12 @@
 /**
- * IndexedDB for Tag Studio projects + undo/redo history.
+ * IndexedDB for Tag Studio projects + undo/redo history + named checkpoints.
  */
 import { idbReq } from './offlineIndexedDb'
 import { markUserDataMutated } from '../lib/userDataDirty'
+import {
+  normalizeCheckpoint,
+  type TagRollCheckpointRecord,
+} from '../lib/tagRoll/checkpoints'
 import {
   type TagRollDocumentSnapshot,
   type TagRollHistoryRecord,
@@ -15,12 +19,13 @@ import { normalizeTagRollProject } from '../lib/tagRoll/normalize'
 import { TAG_ROLL_SCHEMA, type TagRollProject } from '../lib/tagRoll/types'
 
 export { normalizeTagRollProject }
-export type { TagRollProject }
+export type { TagRollProject, TagRollCheckpointRecord }
 
 export const TAG_ROLL_DB_NAME = 'singtags-tag-roll'
-export const TAG_ROLL_DB_VERSION = 2
+export const TAG_ROLL_DB_VERSION = 3
 export const TAG_ROLL_PROJECTS_STORE = 'projects'
 export const TAG_ROLL_HISTORY_STORE = 'history'
+export const TAG_ROLL_CHECKPOINTS_STORE = 'checkpoints'
 
 function openTagRollDbRaw(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -43,15 +48,20 @@ function openTagRollDbRaw(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(TAG_ROLL_HISTORY_STORE)) {
         db.createObjectStore(TAG_ROLL_HISTORY_STORE, { keyPath: 'projectId' })
       }
+      if (!db.objectStoreNames.contains(TAG_ROLL_CHECKPOINTS_STORE)) {
+        const store = db.createObjectStore(TAG_ROLL_CHECKPOINTS_STORE, { keyPath: 'id' })
+        store.createIndex('byProject', 'projectId', { unique: false })
+      }
     }
   })
 }
 
 async function migrateLegacyProjectIds(db: IDBDatabase): Promise<void> {
-  const readTx = db.transaction(
-    [TAG_ROLL_PROJECTS_STORE, TAG_ROLL_HISTORY_STORE],
-    'readonly',
-  )
+  const stores = [TAG_ROLL_PROJECTS_STORE, TAG_ROLL_HISTORY_STORE] as string[]
+  if (db.objectStoreNames.contains(TAG_ROLL_CHECKPOINTS_STORE)) {
+    stores.push(TAG_ROLL_CHECKPOINTS_STORE)
+  }
+  const readTx = db.transaction(stores, 'readonly')
   const rows = (await idbReq(
     readTx.objectStore(TAG_ROLL_PROJECTS_STORE).getAll(),
   )) as unknown[]
@@ -75,11 +85,21 @@ async function migrateLegacyProjectIds(db: IDBDatabase): Promise<void> {
         .objectStore(TAG_ROLL_HISTORY_STORE)
         .get(project.id),
     )
+    const checkpointRows = db.objectStoreNames.contains(TAG_ROLL_CHECKPOINTS_STORE)
+      ? ((await idbReq(
+          db
+            .transaction(TAG_ROLL_CHECKPOINTS_STORE, 'readonly')
+            .objectStore(TAG_ROLL_CHECKPOINTS_STORE)
+            .index('byProject')
+            .getAll(project.id),
+        )) as unknown[])
+      : []
 
-    const writeTx = db.transaction(
-      [TAG_ROLL_PROJECTS_STORE, TAG_ROLL_HISTORY_STORE],
-      'readwrite',
-    )
+    const writeStores = [TAG_ROLL_PROJECTS_STORE, TAG_ROLL_HISTORY_STORE]
+    if (db.objectStoreNames.contains(TAG_ROLL_CHECKPOINTS_STORE)) {
+      writeStores.push(TAG_ROLL_CHECKPOINTS_STORE)
+    }
+    const writeTx = db.transaction(writeStores, 'readwrite')
     const projectStore = writeTx.objectStore(TAG_ROLL_PROJECTS_STORE)
     const historyStore = writeTx.objectStore(TAG_ROLL_HISTORY_STORE)
     const nextProject = normalizeTagRollProject({
@@ -99,6 +119,14 @@ async function migrateLegacyProjectIds(db: IDBDatabase): Promise<void> {
       await idbReq(historyStore.delete(project.id))
     } else {
       await idbReq(historyStore.delete(project.id))
+    }
+    if (db.objectStoreNames.contains(TAG_ROLL_CHECKPOINTS_STORE)) {
+      const checkpointStore = writeTx.objectStore(TAG_ROLL_CHECKPOINTS_STORE)
+      for (const raw of checkpointRows) {
+        const cp = normalizeCheckpoint(raw)
+        if (!cp) continue
+        await idbReq(checkpointStore.put({ ...cp, projectId: nextId }))
+      }
     }
   }
 }
@@ -180,11 +208,18 @@ export async function deleteTagRollProject(id: string): Promise<void> {
   const db = await openTagRollDb()
   try {
     const tx = db.transaction(
-      [TAG_ROLL_PROJECTS_STORE, TAG_ROLL_HISTORY_STORE],
+      [TAG_ROLL_PROJECTS_STORE, TAG_ROLL_HISTORY_STORE, TAG_ROLL_CHECKPOINTS_STORE],
       'readwrite',
     )
     await idbReq(tx.objectStore(TAG_ROLL_PROJECTS_STORE).delete(id))
     await idbReq(tx.objectStore(TAG_ROLL_HISTORY_STORE).delete(id))
+    const checkpointStore = tx.objectStore(TAG_ROLL_CHECKPOINTS_STORE)
+    const rows = (await idbReq(checkpointStore.index('byProject').getAll(id))) as Array<{
+      id?: string
+    }>
+    for (const row of rows) {
+      if (row.id) await idbReq(checkpointStore.delete(row.id))
+    }
   } finally {
     db.close()
   }
@@ -227,4 +262,75 @@ export async function putTagRollHistory(record: TagRollHistoryRecord): Promise<v
   } finally {
     db.close()
   }
+}
+
+export async function listTagRollCheckpoints(
+  projectId: string,
+): Promise<TagRollCheckpointRecord[]> {
+  const db = await openTagRollDb()
+  try {
+    const tx = db.transaction(TAG_ROLL_CHECKPOINTS_STORE, 'readonly')
+    const rows = (await idbReq(
+      tx.objectStore(TAG_ROLL_CHECKPOINTS_STORE).index('byProject').getAll(projectId),
+    )) as unknown[]
+    return rows
+      .map(normalizeCheckpoint)
+      .filter((c): c is TagRollCheckpointRecord => !!c)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  } finally {
+    db.close()
+  }
+}
+
+export async function listAllTagRollCheckpoints(): Promise<TagRollCheckpointRecord[]> {
+  const db = await openTagRollDb()
+  try {
+    const tx = db.transaction(TAG_ROLL_CHECKPOINTS_STORE, 'readonly')
+    const rows = (await idbReq(tx.objectStore(TAG_ROLL_CHECKPOINTS_STORE).getAll())) as unknown[]
+    return rows
+      .map(normalizeCheckpoint)
+      .filter((c): c is TagRollCheckpointRecord => !!c)
+      .sort((a, b) => b.createdAt - a.createdAt)
+  } finally {
+    db.close()
+  }
+}
+
+export async function getTagRollCheckpoint(
+  id: string,
+): Promise<TagRollCheckpointRecord | null> {
+  const db = await openTagRollDb()
+  try {
+    const tx = db.transaction(TAG_ROLL_CHECKPOINTS_STORE, 'readonly')
+    const row = await idbReq(tx.objectStore(TAG_ROLL_CHECKPOINTS_STORE).get(id))
+    return normalizeCheckpoint(row)
+  } finally {
+    db.close()
+  }
+}
+
+export async function putTagRollCheckpoint(
+  record: TagRollCheckpointRecord,
+): Promise<void> {
+  const normalized = normalizeCheckpoint(record)
+  if (!normalized) throw new Error('Invalid Tag Studio checkpoint')
+  const db = await openTagRollDb()
+  try {
+    const tx = db.transaction(TAG_ROLL_CHECKPOINTS_STORE, 'readwrite')
+    await idbReq(tx.objectStore(TAG_ROLL_CHECKPOINTS_STORE).put(normalized))
+  } finally {
+    db.close()
+  }
+  markUserDataMutated()
+}
+
+export async function deleteTagRollCheckpoint(id: string): Promise<void> {
+  const db = await openTagRollDb()
+  try {
+    const tx = db.transaction(TAG_ROLL_CHECKPOINTS_STORE, 'readwrite')
+    await idbReq(tx.objectStore(TAG_ROLL_CHECKPOINTS_STORE).delete(id))
+  } finally {
+    db.close()
+  }
+  markUserDataMutated()
 }

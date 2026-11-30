@@ -118,6 +118,11 @@ export function createTagRollLifecycleActions(deps: StoreDeps) {
         redoStack.value = hist.redo
       }
       error.value = null
+      try {
+        await deps.refreshCheckpoints?.()
+      } catch {
+        /* checkpoints are optional chrome */
+      }
       return current.value
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Failed to open project'
@@ -393,6 +398,11 @@ export function createTagRollLifecycleActions(deps: StoreDeps) {
     transportPlaying.value = false
     undoStack.value = []
     redoStack.value = []
+    try {
+      await deps.refreshCheckpoints?.()
+    } catch {
+      /* ignore */
+    }
   }
 
   function setLocalEntryId(id: string | null): void {

@@ -5,7 +5,14 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PRIMARY_NAV_ORDER,
   PRIMARY_NAV_PIN_COUNT,
+  PRIMARY_NAV_SIDEBAR_SLOT_MAX,
+  desktopSidebarNavWidthCss,
+  defaultPrimaryNavOrderFor,
+  maxSidebarNavPins,
+  normalizePrimaryNavLayouts,
+  pinnedPrimaryNavSlots,
   availablePrimaryNavOrder,
+  availablePrimaryNavSlots,
   fitNavPinsToWidth,
   estimateInitialNavFitCapacity,
   isLegacyDefaultPrimaryNavOrder,
@@ -148,11 +155,68 @@ describe('primaryNav', () => {
     expect(resolvePrimaryNavPinCount(3, 8)).toBe(3)
   })
 
+  it('clamps sidebar pin capacity by height without the top-bar max of 12', () => {
+    expect(maxSidebarNavPins(440)).toBe(9) // 440/44 - 1 = 9
+    expect(maxSidebarNavPins(176)).toBe(3)
+    expect(maxSidebarNavPins(44)).toBe(1)
+    expect(maxSidebarNavPins(880)).toBeGreaterThan(12) // 880/44 - 1 = 19 → slot max
+    expect(maxSidebarNavPins(880)).toBe(PRIMARY_NAV_SIDEBAR_SLOT_MAX)
+  })
+
+  it('sizes desktop sidebar for expanded vs collapsed', () => {
+    expect(desktopSidebarNavWidthCss(false)).toBe('208px')
+    expect(desktopSidebarNavWidthCss(true)).toBe('56px')
+  })
+
+  it('includes Sing/Offline chrome toggles only in sidebar layout order', () => {
+    expect(defaultPrimaryNavOrderFor('topbar')).not.toContain('sing-mode')
+    expect(defaultPrimaryNavOrderFor('sidebar')).toEqual(
+      expect.arrayContaining(['sing-mode', 'offline-mode']),
+    )
+    const layouts = normalizePrimaryNavLayouts({})
+    expect(layouts.sidebar.order).toContain('sing-mode')
+    expect(layouts.sidebar.inMore).toEqual(['sing-mode', 'offline-mode'])
+    expect(layouts.topbar.order).not.toContain('offline-mode')
+    expect(layouts.topbar.inMore).toEqual([])
+    // Default inMore keeps Sing out of the rail until explicitly moved.
+    expect(
+      pinnedPrimaryNavSlots(
+        ['sing-mode', 'browse', 'recent'],
+        ALL_OFF,
+        [],
+        2,
+        'sidebar',
+        ['sing-mode', 'offline-mode'],
+      ),
+    ).toEqual(['browse', 'recent'])
+    expect(
+      pinnedPrimaryNavSlots(
+        ['sing-mode', 'browse', 'recent'],
+        ALL_OFF,
+        [],
+        2,
+        'sidebar',
+        [],
+      ),
+    ).toEqual(['sing-mode', 'browse'])
+    expect(
+      availablePrimaryNavSlots(['sing-mode', 'browse'], ALL_OFF, [], 'topbar'),
+    ).toEqual(['browse'])
+  })
+
   it('estimates initial nav fit without overshooting a narrow phone', () => {
     expect(estimateInitialNavFitCapacity(8, { innerWidth: 390, isDesktop: false })).toBe(maxBottomNavPins(390))
     expect(estimateInitialNavFitCapacity(8, { innerWidth: 390, isDesktop: false })).toBeLessThanOrEqual(7)
     expect(estimateInitialNavFitCapacity(8, { innerWidth: 1200, isDesktop: true })).toBeLessThanOrEqual(8)
     expect(estimateInitialNavFitCapacity(8, { innerWidth: 700, isDesktop: true })).toBeLessThan(8)
+    expect(
+      estimateInitialNavFitCapacity(12, {
+        innerWidth: 1200,
+        innerHeight: 900,
+        isDesktop: true,
+        desktopSidebar: true,
+      }),
+    ).toBe(maxSidebarNavPins(900 - 56))
   })
 
   it('fits pin widths beside More', () => {

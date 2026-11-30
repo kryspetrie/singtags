@@ -3,7 +3,7 @@
  * Dirty flags, decisions, and the sync loop stay in driveAppStateSync.ts.
  */
 import { applyLocalStorageSnapshot, buildAppStateBackup, parseAppStateBackup, type AppStateBackupFile } from '../appStateBackup'
-import { applyUserDocuments } from '../userDocuments'
+import { applyUserDocuments, documentConflictCopyNote } from '../userDocuments'
 import { downloadUserBlob, ensureUserBlobsUploaded } from './driveUserBlobs'
 import { downloadJsonFile, ensureAppDataPath, findChildByName, upsertTextFile } from './driveAppData'
 import {
@@ -131,6 +131,7 @@ export async function uploadMergingRemoteIfNeeded(local: AppStateBackupFile): Pr
     const remote = await readCloudAppState()
     if (remote && (await hashAppState(remote)) !== localHash) {
       const merged = mergeAppStates(local, remote)
+      const conflictNote = documentConflictCopyNote()
       setSuppressDrivePush(true)
       try {
         await applyCloudState(merged, 'merge')
@@ -140,7 +141,9 @@ export async function uploadMergingRemoteIfNeeded(local: AppStateBackupFile): Pr
       // Re-snapshot after apply so IDB/prefs match what we upload.
       const after = await buildLocalState()
       const toWrite = mergeAppStates(after, remote)
-      return writeCloudAppState(toWrite)
+      const meta = await writeCloudAppState(toWrite)
+      if (conflictNote) driveSyncState.message = `Merged with Drive.${conflictNote}`
+      return meta
     }
   }
   return writeCloudAppState(local)
@@ -166,12 +169,10 @@ export async function restoreFirstCloudCopy(
     driveSyncState.message = 'Uploaded app state to Drive'
     return
   }
-  const merged: AppStateBackupFile = {
-    ...remote,
-    exportedAt: new Date().toISOString(),
-    includeCache: false,
-    favorites: mergeFavoritesByUnion(local.favorites, remote.favorites),
-  }
+  // Union favorites + documents (Tag Studio / library / …). Spreading remote alone
+  // used to drop local-only projects on first Connect.
+  const merged = mergeAppStates(local, remote)
+  const conflictNote = documentConflictCopyNote()
   setSuppressDrivePush(true)
   try {
     await applyCloudState(merged, 'replace')
@@ -185,8 +186,8 @@ export async function restoreFirstCloudCopy(
   driveSyncState.status = 'idle'
   driveSyncState.message =
     (await hashAppState(applied)) === (await hashAppState(remote))
-      ? 'Restored app state from Drive'
-      : 'Merged with Drive and uploaded'
+      ? `Restored app state from Drive${conflictNote}`
+      : `Merged with Drive and uploaded.${conflictNote}`
   clearRetry()
   window.setTimeout(() => window.location.reload(), 250)
 }
@@ -199,6 +200,7 @@ export async function applyMergedRemote(local: AppStateBackupFile): Promise<void
     return
   }
   const merged = mergeAppStates(local, remote)
+  const conflictNote = documentConflictCopyNote()
   setSuppressDrivePush(true)
   try {
     await applyCloudState(merged, 'merge')
@@ -207,7 +209,7 @@ export async function applyMergedRemote(local: AppStateBackupFile): Promise<void
   }
   const after = await buildLocalState()
   await writeCloudAppState(mergeAppStates(after, remote))
-  driveSyncState.message = 'Merged with Drive and uploaded'
+  driveSyncState.message = `Merged with Drive and uploaded.${conflictNote}`
   // Prefs may have changed — reload so Pinia picks up localStorage.
   window.setTimeout(() => window.location.reload(), 250)
 }

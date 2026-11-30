@@ -384,7 +384,7 @@ function onPanelAfterLeave(): void {
     position: absolute;
     top: var(--dock-top, calc(var(--header-h, 3.5rem) + 0.35rem));
     right: var(--dock-right, 0.75rem);
-    left: auto;
+    left: var(--dock-left, auto);
     width: min(22rem, calc(100vw - 1.5rem));
     max-height: min(80vh, 36rem);
     margin: 0;

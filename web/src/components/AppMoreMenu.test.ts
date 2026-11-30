@@ -159,7 +159,7 @@ describe('AppMoreMenu', () => {
   it('lists Roulette in More after it is moved out of the primary pins', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
-    usePreferencesStore().setPrimaryNavOrder([
+    usePreferencesStore().setPrimaryNavOrder('topbar', [
       'browse',
       'recent',
       'favorites',
@@ -522,5 +522,68 @@ describe('AppMoreMenu', () => {
     expect(useSnackbarStore().title).toBe('Google Drive')
     expect(useSnackbarStore().message).toMatch(/Turn on Google Drive sync in Labs/)
     w.unmount()
+  })
+
+  it('docks the More panel beside the desktop sidebar More button', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('min-width: 768px'),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    })
+
+    const rail = document.createElement('nav')
+    rail.className = 'side-nav'
+    const moreBtn = document.createElement('button')
+    moreBtn.className = 'side-link more-btn'
+    moreBtn.getBoundingClientRect = () =>
+      ({
+        x: 8,
+        y: 120,
+        top: 120,
+        right: 64,
+        bottom: 160,
+        left: 8,
+        width: 48,
+        height: 40,
+        toJSON: () => ({}),
+      }) as DOMRect
+    rail.appendChild(moreBtn)
+    document.body.appendChild(rail)
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/', component: { template: '<div />' } }],
+    })
+    await router.push('/')
+
+    const w = mount(AppMoreMenu, {
+      props: { open: false },
+      attachTo: document.body,
+      global: { plugins: [pinia, router] },
+    })
+    await flushPromises()
+    await w.setProps({ open: true })
+    await flushPromises()
+    await new Promise((r) => setTimeout(r, 80))
+    await flushPromises()
+
+    const docked = document.body.querySelector('.sheet-root.docked') as HTMLElement | null
+    expect(docked).toBeTruthy()
+    expect(docked!.style.getPropertyValue('--dock-left')).toBe('70px')
+    expect(docked!.style.getPropertyValue('--dock-right')).toBe('auto')
+    expect(docked!.style.getPropertyValue('--dock-top')).toBe('120px')
+
+    w.unmount()
+    rail.remove()
   })
 })

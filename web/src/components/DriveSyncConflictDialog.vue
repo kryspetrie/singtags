@@ -15,7 +15,7 @@ import {
   <ConfirmDialog
     :open="driveConflictUi.open"
     title="Drive sync conflict"
-    message="Google Drive and this device both have changes that have not been synced together. Choose what to keep."
+    message="Google Drive and this device both have changes that have not been synced together. Merge keeps favorites and settings from both sides, and keeps conflicting Tag Studio or arranging projects as “(conflict copy)” instead of dropping either."
     :danger="false"
     wide
     @close="dismissDriveConflict"
@@ -26,7 +26,7 @@ import {
           Keep this device
         </button>
         <button type="button" class="btn" @click="resolveDriveConflict('merge')">
-          Merge favorites
+          Merge both
         </button>
         <button type="button" class="btn btn-primary" @click="resolveDriveConflict('keep-cloud')">
           Use Drive

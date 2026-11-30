@@ -14,10 +14,43 @@ import { useCatalogStore } from './stores/catalog'
 import { usePreferencesStore } from './stores/preferences'
 import { resetPwaInstallStateForTests } from './composables/usePwaInstall'
 
+function stubMatchMedia(desktop: boolean): void {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: query.includes('min-width: 768px') ? desktop : false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  })
+}
+
+const SHELL_ROUTES = [
+  { path: '/', component: { template: '<div>home</div>' } },
+  { path: '/favorites', component: { template: '<div />' } },
+  { path: '/recent', component: { template: '<div />' } },
+  { path: '/pitch-pipe', component: { template: '<div />' } },
+  { path: '/roulette', name: 'roulette', component: { template: '<div />' } },
+  { path: '/help', name: 'help', component: { template: '<div />' } },
+  { path: '/settings', name: 'settings', component: { template: '<div />' } },
+  { path: '/queue', name: 'queue', component: { template: '<div />' } },
+  { path: '/tx', name: 'tx', component: { template: '<div />' } },
+  { path: '/rx', name: 'rx', component: { template: '<div />' } },
+  { path: '/labs', name: 'labs', component: { template: '<div />' } },
+  { path: '/recorder', name: 'recorder', component: { template: '<div />' } },
+]
+
 describe('App shell', () => {
   beforeEach(() => {
     localStorage.clear()
     resetPwaInstallStateForTests()
+    stubMatchMedia(false)
     setActivePinia(createPinia())
   })
 
@@ -263,6 +296,142 @@ describe('App shell', () => {
     offlineLib.sheetsProgress = null
     await flushPromises()
     expect(w.text()).toMatch(/Offline library updated/)
+    w.unmount()
+  })
+
+  it('uses a desktop sidebar instead of topnav when enabled', async () => {
+    stubMatchMedia(true)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    vi.spyOn(useFavoritesStore(), 'ensureLoaded').mockResolvedValue()
+    vi.spyOn(useOfflineLibraryStore(), 'loadManifests').mockResolvedValue()
+    const prefs = usePreferencesStore()
+    prefs.setPrimaryNavDesktopSidebar(true)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: SHELL_ROUTES,
+    })
+    await router.push('/')
+    const w = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+
+    expect(w.find('.app.desktop-sidebar').exists()).toBe(true)
+    expect(w.find('.topnav').exists()).toBe(false)
+    expect(w.find('.side-nav').exists()).toBe(true)
+    expect(w.find('.side-nav a[href="/"]').exists()).toBe(true)
+    expect(w.find('.side-collapse').exists()).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--sidebar-nav-w')).toBe('208px')
+    expect(w.find('.side-nav.collapsed').exists()).toBe(false)
+    expect(w.find('.side-nav a[href="/"] .side-ico').exists()).toBe(true)
+    expect(w.find('.side-nav a[href="/"] .side-label').text()).toBe('Browse')
+
+    w.unmount()
+  })
+
+  it('collapses the desktop sidebar to icons with hover tips and persists state', async () => {
+    stubMatchMedia(true)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    vi.spyOn(useFavoritesStore(), 'ensureLoaded').mockResolvedValue()
+    vi.spyOn(useOfflineLibraryStore(), 'loadManifests').mockResolvedValue()
+    const prefs = usePreferencesStore()
+    prefs.setPrimaryNavDesktopSidebar(true)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: SHELL_ROUTES,
+    })
+    await router.push('/')
+    const w = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+
+    await w.find('.side-collapse').trigger('click')
+    await flushPromises()
+
+    expect(prefs.primaryNavDesktopSidebarCollapsed).toBe(true)
+    expect(localStorage.getItem('singtags.primaryNav.desktopSidebar.collapsed.v1')).toBe('1')
+    expect(w.find('.side-nav.collapsed').exists()).toBe(true)
+    expect(w.find('.side-nav a[href="/"] .side-label').exists()).toBe(false)
+    expect(w.find('.side-nav a[href="/"] .side-tip').text()).toBe('Browse')
+    expect(document.documentElement.style.getPropertyValue('--sidebar-nav-w')).toBe('56px')
+
+    w.unmount()
+  })
+
+  it('pins Sing mode into the desktop sidebar when configured', async () => {
+    stubMatchMedia(true)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    vi.spyOn(useFavoritesStore(), 'ensureLoaded').mockResolvedValue()
+    vi.spyOn(useOfflineLibraryStore(), 'loadManifests').mockResolvedValue()
+    const prefs = usePreferencesStore()
+    prefs.setPrimaryNavDesktopSidebar(true)
+    prefs.setPrimaryNavInMore('sidebar', 'sing-mode', false)
+    prefs.movePrimaryNav('sidebar', 'sing-mode', 0)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: SHELL_ROUTES,
+    })
+    await router.push('/')
+    const w = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+
+    expect(w.find('.side-nav input[aria-label="Sing mode"]').exists()).toBe(true)
+    expect(w.find('.side-nav .side-label').text()).toMatch(/Sing mode|Browse/)
+
+    w.unmount()
+  })
+
+  it('restores a collapsed desktop sidebar from localStorage', async () => {
+    stubMatchMedia(true)
+    localStorage.setItem('singtags.primaryNav.desktopSidebar.v1', '1')
+    localStorage.setItem('singtags.primaryNav.desktopSidebar.collapsed.v1', '1')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    vi.spyOn(useFavoritesStore(), 'ensureLoaded').mockResolvedValue()
+    vi.spyOn(useOfflineLibraryStore(), 'loadManifests').mockResolvedValue()
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: SHELL_ROUTES,
+    })
+    await router.push('/')
+    const w = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+
+    expect(w.find('.side-nav.collapsed').exists()).toBe(true)
+    expect(w.find('.side-nav a[href="/"] .side-label').exists()).toBe(false)
+    expect(document.documentElement.style.getPropertyValue('--sidebar-nav-w')).toBe('56px')
+
+    w.unmount()
+  })
+
+  it('uses a title-bar-less desktop sidebar with brand chrome in the rail', async () => {
+    stubMatchMedia(true)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    vi.spyOn(useFavoritesStore(), 'ensureLoaded').mockResolvedValue()
+    vi.spyOn(useOfflineLibraryStore(), 'loadManifests').mockResolvedValue()
+    const prefs = usePreferencesStore()
+    prefs.setPrimaryNavDesktopSidebar(true)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: SHELL_ROUTES,
+    })
+    await router.push('/')
+    const w = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+
+    expect(w.find('.app.desktop-sidebar').exists()).toBe(true)
+    expect(w.find('header.top').exists()).toBe(false)
+    expect(w.find('.side-brand-name').text()).toBe('SingTags')
+    expect(w.find('.side-brand-mark').exists()).toBe(false)
+    expect(w.find('.side-account').exists()).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--header-h')).toBe('0px')
+
     w.unmount()
   })
 

@@ -57,6 +57,13 @@ export const PRIMARY_NAV_HIDDEN_KEY = 'singtags.primaryNav.hidden.v1'
 export const PRIMARY_NAV_PIN_OVERRIDE_KEY = 'singtags.primaryNav.pinOverride.v1'
 /** Preferred pin-slot count when override is on. */
 export const PRIMARY_NAV_PIN_COUNT_KEY = 'singtags.primaryNav.pinCount.v1'
+/** Desktop: persistent left sidebar instead of top pin bar. */
+export const PRIMARY_NAV_DESKTOP_SIDEBAR_KEY = 'singtags.primaryNav.desktopSidebar.v1'
+/** Desktop sidebar collapsed to a narrow icon strip. */
+export const PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY =
+  'singtags.primaryNav.desktopSidebar.collapsed.v1'
+/** Per-chrome-mode nav layouts (topbar vs sidebar). */
+export const PRIMARY_NAV_LAYOUTS_KEY = 'singtags.primaryNav.layouts.v1'
 export const RECORDER_CAPTURE_KEY = 'singtags.recorder.capture.v1'
 export const QUICK_RECORD_KEY = 'singtags.recorder.quick.v1'
 export const OPTICAL_FRAME_BYTES_KEY = 'singtags.opticalTransfer.frameBytes.v1'

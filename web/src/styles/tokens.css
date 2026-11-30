@@ -13,6 +13,7 @@
   --font-display: "IBM Plex Serif", "IBM Plex Serif Fallback", Georgia, serif;
   --header-h: 3.5rem; /* fallback; App overwrites with measured sticky header height */
   --bottom-nav-h: 3.75rem;
+  --sidebar-nav-w: 0px; /* desktop left nav; App sets when sidebar layout is on */
   --touch: 44px;
   /* Display size (user): 1 = 100%. Set by applyUiScale() as html zoom. */
   --ui-scale: 1;

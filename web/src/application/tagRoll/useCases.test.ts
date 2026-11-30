@@ -62,6 +62,11 @@ describe('tagRoll application use-cases', () => {
       remove: vi.fn(),
       getHistory: vi.fn(),
       putHistory: vi.fn(),
+      listCheckpoints: vi.fn(),
+      listAllCheckpoints: vi.fn(),
+      getCheckpoint: vi.fn(),
+      putCheckpoint: vi.fn(),
+      removeCheckpoint: vi.fn(),
     }
     const p = createEmptyTagRollProject({ title: 'Persist' })
     const clock = createFixedClock(1_700_000_000_000)
@@ -82,6 +87,11 @@ describe('tagRoll application use-cases', () => {
       remove,
       getHistory: vi.fn(),
       putHistory,
+      listCheckpoints: vi.fn(),
+      listAllCheckpoints: vi.fn(),
+      getCheckpoint: vi.fn(),
+      putCheckpoint: vi.fn(),
+      removeCheckpoint: vi.fn(),
     }
     const clock = createFixedClock(42)
     const p = createEmptyTagRollProject({ title: 'New' })

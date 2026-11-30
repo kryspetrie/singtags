@@ -38,6 +38,17 @@ function memoryRepo(): TagRollRepository & { projects: Map<string, TagRollProjec
       return { projectId, undo: [], redo: [], updatedAt: 0 }
     },
     async putHistory() {},
+    async listCheckpoints() {
+      return []
+    },
+    async listAllCheckpoints() {
+      return []
+    },
+    async getCheckpoint() {
+      return null
+    },
+    async putCheckpoint() {},
+    async removeCheckpoint() {},
   }
 }
 

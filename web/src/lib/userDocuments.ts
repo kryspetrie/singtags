@@ -58,9 +58,20 @@ import {
   openTagRollDb,
   TAG_ROLL_PROJECTS_STORE,
 } from '../offline/tagRollDb'
+import { newId } from '../domain/arranging/types'
+import {
+  normalizeCheckpoint,
+  type TagRollCheckpointRecord,
+} from '../lib/tagRoll/checkpoints'
 import { normalizeTagRollProject } from '../lib/tagRoll/normalize'
+import { newTagRollProjectId } from '../lib/tagRoll/ids'
 import type { TagRollProject } from '../lib/tagRoll/types'
 import { sha256Bytes } from './google/driveAppData'
+import {
+  deleteTagRollCheckpoint,
+  listAllTagRollCheckpoints,
+  putTagRollCheckpoint,
+} from '../offline/tagRollDb'
 
 export type UserBlobRef = {
   id: string
@@ -73,7 +84,11 @@ export type UserBlobRef = {
 }
 
 export type UserDocumentsFile = {
-  tagStudio: { projects: TagRollProject[] }
+  tagStudio: {
+    projects: TagRollProject[]
+    /** Named arrangement checkpoints (synced with projects). */
+    checkpoints: TagRollCheckpointRecord[]
+  }
   arranging: { projects: ArrangementProject[] }
   library: {
     prefs: LocalLibraryPrefs | null
@@ -93,7 +108,7 @@ export type UserDocumentsFile = {
 
 function emptyDocuments(): UserDocumentsFile {
   return {
-    tagStudio: { projects: [] },
+    tagStudio: { projects: [], checkpoints: [] },
     arranging: { projects: [] },
     library: {
       prefs: null,
@@ -148,18 +163,131 @@ export function mergeById<T extends { id: string }>(local: T[], cloud: T[]): T[]
   return [...byId.values()]
 }
 
+/** Side channel for sync UI — reset at the start of each {@link mergeUserDocuments}. */
+export const documentMergeStats = {
+  conflictCopies: 0,
+}
+
+type TitledProject = { id: string; title: string; updatedAt?: number | string; createdAt?: number | string }
+
+/** Compare project bodies without timestamps so stamp-only drift does not fork. */
+export function stableProjectJson(project: object): string {
+  const copy = { ...(project as Record<string, unknown>) }
+  delete copy.updatedAt
+  delete copy.createdAt
+  return JSON.stringify(copy)
+}
+
+/** Body fingerprint ignoring id/title — used to detect an existing conflict copy of the loser. */
+function projectBodyFingerprint(project: object): string {
+  const copy = { ...(project as Record<string, unknown>) }
+  delete copy.updatedAt
+  delete copy.createdAt
+  delete copy.id
+  delete copy.title
+  return JSON.stringify(copy)
+}
+
+function forkProjectCopy<T extends TitledProject>(loser: T, id: string): T {
+  const now = Date.now()
+  const titleBase =
+    (loser.title || 'Untitled').replace(/\s*\(conflict copy\)\s*$/i, '').trim() || 'Untitled'
+  const next: TitledProject = {
+    ...loser,
+    id,
+    title: `${titleBase} (conflict copy)`,
+  }
+  if (typeof loser.updatedAt === 'number') next.updatedAt = now
+  if (typeof loser.createdAt === 'number') next.createdAt = now
+  return next as T
+}
+
+/**
+ * Same id on both devices with different content → keep the newer stamp and
+ * preserve the older as a new project titled “(conflict copy)” so sync never
+ * silently drops creative work (M2.3).
+ */
+export function mergeProjectsKeepingConflictCopies<T extends TitledProject>(
+  local: T[],
+  cloud: T[],
+  newId: () => string,
+): T[] {
+  const byId = new Map<string, T>()
+  const forks: T[] = []
+  for (const item of cloud) byId.set(item.id, item)
+  for (const item of local) {
+    const prev = byId.get(item.id)
+    if (!prev) {
+      byId.set(item.id, item)
+      continue
+    }
+    if (stableProjectJson(prev) === stableProjectJson(item)) {
+      if (stampOf(item) >= stampOf(prev)) byId.set(item.id, item)
+      continue
+    }
+    const localWins = stampOf(item) >= stampOf(prev)
+    const winner = localWins ? item : prev
+    const loser = localWins ? prev : item
+    byId.set(item.id, winner)
+    const loserBody = projectBodyFingerprint(loser)
+    // Include the full local list so a prior conflict copy on this device is recognized
+    // before we iterate to that row (avoids double-fork on rematch with Drive).
+    const alreadyKept = [...byId.values(), ...forks, ...local].some(
+      (p) => p.id !== winner.id && projectBodyFingerprint(p) === loserBody,
+    )
+    if (alreadyKept) continue
+    forks.push(forkProjectCopy(loser, newId()))
+    documentMergeStats.conflictCopies += 1
+  }
+  return [...byId.values(), ...forks]
+}
+
+export function documentConflictCopyNote(count = documentMergeStats.conflictCopies): string {
+  if (count <= 0) return ''
+  return count === 1
+    ? ' Kept a conflict copy of one project.'
+    : ` Kept conflict copies of ${count} projects.`
+}
+
 export function mergeUserDocuments(
   local: UserDocumentsFile | undefined,
   cloud: UserDocumentsFile | undefined,
 ): UserDocumentsFile | undefined {
+  documentMergeStats.conflictCopies = 0
   if (!local && !cloud) return undefined
   if (!local) return cloud
   if (!cloud) return local
   return {
-    tagStudio: { projects: mergeById(local.tagStudio.projects, cloud.tagStudio.projects) },
-    arranging: { projects: mergeById(local.arranging.projects, cloud.arranging.projects) },
+    tagStudio: {
+      projects: mergeProjectsKeepingConflictCopies(
+        local.tagStudio.projects,
+        cloud.tagStudio.projects,
+        newTagRollProjectId,
+      ),
+      checkpoints: mergeById(
+        local.tagStudio.checkpoints ?? [],
+        cloud.tagStudio.checkpoints ?? [],
+      ),
+    },
+    arranging: {
+      projects: mergeProjectsKeepingConflictCopies(
+        local.arranging.projects,
+        cloud.arranging.projects,
+        () => newId('arr'),
+      ),
+    },
     library: {
-      prefs: local.library.prefs ?? cloud.library.prefs,
+      prefs: (() => {
+        const a = local.library.prefs
+        const b = cloud.library.prefs
+        if (!a) return b
+        if (!b) return a
+        // Union entry order (cloud order first, then local-only ids) — prefs have no stamp.
+        return {
+          id: 'prefs' as const,
+          entryOrder: [...new Set([...b.entryOrder, ...a.entryOrder])],
+        }
+      })(),
       entries: mergeById(local.library.entries, cloud.library.entries),
       assets: mergeById(local.library.assets, cloud.library.assets),
       groups: mergeById(local.library.groups, cloud.library.groups),
@@ -248,8 +376,9 @@ export async function snapshotUserDocuments(): Promise<UserDocumentsFile> {
         })
       }
     }
+    const checkpoints = await listAllTagRollCheckpoints()
     return {
-      tagStudio: { projects },
+      tagStudio: { projects, checkpoints },
       arranging: { projects: arranging },
       library: { prefs, entries, assets, groups, playlists, blobs },
       recordings: { sessions, takes, blobs: recordingBlobs, originals },
@@ -294,7 +423,12 @@ export function parseUserDocuments(raw: unknown): UserDocumentsFile | undefined 
   const library = o.library ?? empty.library
   const recordings = o.recordings ?? empty.recordings
   return {
-    tagStudio: { projects: asArray(o.tagStudio?.projects) },
+    tagStudio: {
+      projects: asArray(o.tagStudio?.projects),
+      checkpoints: asArray(o.tagStudio?.checkpoints)
+        .map(normalizeCheckpoint)
+        .filter((c): c is TagRollCheckpointRecord => !!c),
+    },
     arranging: { projects: asArray(o.arranging?.projects) },
     library: {
       prefs: library.prefs ?? null,
@@ -336,10 +470,22 @@ export async function applyUserDocuments(
       db.close()
     }
   }
+  const projectIds = new Set(docs.tagStudio.projects.map((p) => p.id))
+  const checkpoints = (docs.tagStudio.checkpoints ?? [])
+    .map(normalizeCheckpoint)
+    .filter((c): c is TagRollCheckpointRecord => !!c && projectIds.has(c.projectId))
+  for (const checkpoint of checkpoints) await putTagRollCheckpoint(checkpoint)
+  const localCheckpoints = await listAllTagRollCheckpoints()
+  await deleteMissing(
+    localCheckpoints.map((c) => c.id),
+    new Set(checkpoints.map((c) => c.id)),
+    deleteTagRollCheckpoint,
+  )
+
   const localProjects = await listTagRollProjects()
   await deleteMissing(
     localProjects.map((p) => p.id),
-    new Set(docs.tagStudio.projects.map((p) => p.id)),
+    projectIds,
     deleteTagRollProject,
   )
 

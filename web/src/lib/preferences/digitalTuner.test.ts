@@ -34,14 +34,23 @@ describe('digitalTuner prefs', () => {
   it('round-trips through localStorage', () => {
     const prefs = defaultDigitalTunerPrefs()
     prefs.inTuneWindowCents = 8
+    prefs.moodMehCents = 22
     prefs.tuneDisplay = 'scope'
     prefs.detectionThreshold = 0.7
     saveDigitalTunerPrefs(prefs)
     expect(localStorage.getItem(DIGITAL_TUNER_PREFS_KEY)).toBeTruthy()
     const loaded = loadDigitalTunerPrefs()
     expect(loaded.inTuneWindowCents).toBe(8)
+    expect(loaded.moodMehCents).toBe(22)
     expect(loaded.tuneDisplay).toBe('scope')
     expect(loaded.detectionThreshold).toBe(0.7)
+  })
+
+  it('keeps mood meh ceiling at least the in-tune window', () => {
+    expect(normalizeDigitalTunerPrefs({ inTuneWindowCents: 20, moodMehCents: 5 }).moodMehCents).toBe(
+      20,
+    )
+    expect(defaultDigitalTunerPrefs().moodMehCents).toBe(30)
   })
 
   it('clamps detection threshold', () => {
@@ -68,6 +77,21 @@ describe('digitalTuner prefs', () => {
     expect(n.strobeStyle).toBe('radial')
     expect(n.sessionStripEnabled).toBe(false)
     expect(n.analyzeSurface).toBe('spectrogram')
+  })
+
+  it('accepts octaves and off scale guide modes', () => {
+    expect(normalizeDigitalTunerPrefs({ scaleMode: 'octaves' }).scaleMode).toBe('octaves')
+    expect(normalizeDigitalTunerPrefs({ scaleMode: 'off' }).scaleMode).toBe('off')
+  })
+
+  it('normalizes pitch hold and smoothing windows', () => {
+    expect(normalizeDigitalTunerPrefs({}).pitchHoldMs).toBe(2000)
+    expect(normalizeDigitalTunerPrefs({}).pitchSmoothMs).toBe(1000)
+    expect(normalizeDigitalTunerPrefs({ pitchHoldMs: 50 }).pitchHoldMs).toBe(200)
+    expect(normalizeDigitalTunerPrefs({ pitchHoldMs: 9000 }).pitchHoldMs).toBe(5000)
+    expect(normalizeDigitalTunerPrefs({ pitchSmoothMs: -1 }).pitchSmoothMs).toBe(100)
+    expect(normalizeDigitalTunerPrefs({ pitchSmoothMs: 0 }).pitchSmoothMs).toBe(100)
+    expect(normalizeDigitalTunerPrefs({ pitchSmoothMs: 4000 }).pitchSmoothMs).toBe(3000)
   })
 
   it('migrates legacy Analyze surfaces', () => {

@@ -96,9 +96,9 @@ New module e.g. `web/src/lib/google/googleAuth.ts`:
 
 ## Feature 4 — Drive as configuration datastore (+ optional tag cache)
 
-**SSOT:** [google-drive-sync-and-cache.md](google-drive-sync-and-cache.md) (OAuth without client secret in the SPA, background hydrate, Tag Studio, optional content-addressed offline cache mirror, format vs incremental invalidation).
+**SSOT:** [google-drive-sync-and-cache.md](google-drive-sync-and-cache.md) (as-built). Residual live matrix / promotion: [google-drive-sync-finalize.md](google-drive-sync-finalize.md). ADR: [google-drive-sync.md](../decisions/google-drive-sync.md).
 
-This Labs doc keeps WebRTC / OS Share / Drive Link; do not expand Feature 4 here—execute phases in the dedicated plan.
+This Labs doc keeps WebRTC / OS Share / Drive Link; do not expand Feature 4 here—Drive sync is implemented on the dedicated track.
 
 ---
 

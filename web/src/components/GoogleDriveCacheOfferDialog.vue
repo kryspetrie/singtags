@@ -8,6 +8,10 @@ import {
   probeDriveCachePresence,
   type DriveCachePresence,
 } from '../lib/google/driveCacheSync'
+import {
+  DRIVE_CACHE_MIRROR_WARN_MESSAGE,
+  driveCacheMirrorNeedsConfirm,
+} from '../lib/google/driveStorageEstimates'
 import { OFFLINE_LOFI_AUDIO_BALLPARK_LABEL } from '../lib/offlineAudioBallpark'
 import { formatBytes } from '../offline/storageEstimate'
 import { useOfflineLibraryStore } from '../stores/offlineLibrary'
@@ -99,6 +103,11 @@ function onSync(): void {
   if (applying.value || probing.value) return
   const sheets = enableSheets.value
   const audio = enableAudio.value
+  const estimate =
+    (sheets ? offlineLib.sheetsTotalBytes : 0) + (audio ? offlineLib.audioTotalBytes || 0 : 0)
+  if ((sheets || audio) && driveCacheMirrorNeedsConfirm(estimate)) {
+    if (!window.confirm(DRIVE_CACHE_MIRROR_WARN_MESSAGE)) return
+  }
   // Close immediately — Drive/SingTags progress shows on the snackbar.
   emit('decided', { sheets, audio })
   emit('close')

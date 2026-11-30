@@ -18,12 +18,14 @@ import type { TunerDspClient } from '../audio/tuner/tunerDspClient'
 import type { TunerDspConfig, TunerDspResult } from '../audio/tuner/tunerDspProtocol'
 import {
   createSmoothLivePitchState,
+  pitchSmoothOptsFromMs,
   resetSmoothLivePitch,
   smoothLivePitch,
+  type SmoothLivePitchOpts,
 } from '../domain/tuner/smoothLivePitch'
 
 /** How often Hz / cents / note publish to the UI (smoothing still runs every result). */
-const UI_PUBLISH_MS = 180
+const UI_PUBLISH_MS = 50
 /** Reject laptop-fan / rumble energy below singing fundamentals. */
 const CAPTURE_HIGHPASS_HZ = 90
 
@@ -51,8 +53,13 @@ export type TunerCaptureAnalysisOpts = {
   noiseGateDb?: number | null
   /** Minimum clarity to accept a new pitch (else hold-last-good). */
   clarityMin?: number
-  /** ms to keep last good pitch after clarity drops. */
+  /** ms to keep last good pitch after clarity drops / lost frames. */
   holdMs?: number
+  /**
+   * Running-average / median window for pitch-center smoothing (ms).
+   * Mapped to median + EMA via pitchSmoothOptsFromMs.
+   */
+  smoothMs?: number
   /** Analysis pitch band (from prefs pitch range). */
   fMinHz?: number
   fMaxHz?: number
@@ -90,7 +97,8 @@ export function useTunerCapture() {
   let keepalive: AudioKeepalive | null = null
   let analysis: TunerCaptureAnalysisOpts = {
     clarityMin: 0.62,
-    holdMs: 700,
+    holdMs: 2000,
+    smoothMs: 1000,
     fMinHz: 70,
     fMaxHz: 700,
     noiseGateDb: -40,
@@ -100,6 +108,10 @@ export function useTunerCapture() {
   let lastPublishMs = 0
   let smooth = createSmoothLivePitchState()
   let a4ForSmooth = 440
+  let smoothOpts: SmoothLivePitchOpts = {
+    ...pitchSmoothOptsFromMs(1000),
+    a4Hz: 440,
+  }
   let onVisibility: (() => void) | null = null
   let onStateChange: (() => void) | null = null
   let dsp: TunerDspClient | null = null
@@ -170,13 +182,20 @@ export function useTunerCapture() {
     })
   }
 
+  function refreshSmoothOpts(): void {
+    const fromMs = pitchSmoothOptsFromMs(analysis.smoothMs ?? 1000)
+    smoothOpts = { ...fromMs, a4Hz: a4ForSmooth }
+  }
+
   function setAnalysisOpts(opts: TunerCaptureAnalysisOpts): void {
     analysis = { ...analysis, ...opts }
+    if (opts.smoothMs != null) refreshSmoothOpts()
     syncDspAnalysisConfig()
   }
 
   function setSmoothA4Hz(hz: number): void {
     if (Number.isFinite(hz) && hz > 0) a4ForSmooth = hz
+    refreshSmoothOpts()
     dsp?.setConfig({ a4Hz: a4ForSmooth })
   }
 
@@ -198,22 +217,34 @@ export function useTunerCapture() {
     }
   }
 
+  function publishHeldOrClear(level: number, now: number): void {
+    if (lastGood && now < holdUntilMs) {
+      publishReading({ ...lastGood, level }, false)
+      return
+    }
+    resetSmoothLivePitch(smooth)
+    lastGood = null
+    holdUntilMs = 0
+    publishReading({ hz: null, clarity: 0, level, displayMidi: null }, true)
+  }
+
   function applyMonoResult(result: TunerDspResult): void {
     const level = result.level
+    const holdMs = analysis.holdMs ?? 2000
+    const now = performance.now()
+    // Lost frame / gate — keep last good pitch until hold expires (no flicker to "—").
     if (result.mono == null) {
-      publishReading({ hz: null, clarity: 0, level, displayMidi: null }, true)
+      publishHeldOrClear(level, now)
       return
     }
     const { hz, clarity } = result.mono
     const clarityMin = analysis.clarityMin ?? 0.42
-    const holdMs = analysis.holdMs ?? 400
-    const now = performance.now()
     // Prefs pitch-range gate — brief out-of-band locks don't steal the note.
     const fMin = analysis.fMinHz ?? 55
     const fMax = analysis.fMaxHz ?? 1200
     const inBand = hz != null && hz >= fMin && hz <= fMax
     if (hz != null && inBand && clarity >= clarityMin) {
-      const smoothed = smoothLivePitch(smooth, { hz, clarity }, { a4Hz: a4ForSmooth })
+      const smoothed = smoothLivePitch(smooth, { hz, clarity }, smoothOpts)
       lastGood = {
         hz: smoothed.hz,
         clarity: smoothed.clarity,
@@ -224,13 +255,7 @@ export function useTunerCapture() {
       publishReading(lastGood, false)
       return
     }
-    if (lastGood && now < holdUntilMs) {
-      publishReading({ ...lastGood, level }, false)
-      return
-    }
-    resetSmoothLivePitch(smooth)
-    lastGood = null
-    publishReading({ hz: null, clarity: 0, level, displayMidi: null }, true)
+    publishHeldOrClear(level, now)
   }
 
   function onDspResult(result: TunerDspResult): void {
