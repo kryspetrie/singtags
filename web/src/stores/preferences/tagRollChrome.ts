@@ -372,10 +372,10 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     inMore: boolean,
   ): void {
     if (mode !== 'sidebar') return
-    const next = new Set(primaryNavLayouts.value.sidebar.inMore)
+    const next = new Set<PrimaryNavSlotId>(primaryNavLayouts.value.sidebar.inMore)
     if (inMore) next.add(id)
     else next.delete(id)
-    patchNavLayout('sidebar', { inMore: [...next] })
+    patchNavLayout('sidebar', { inMore: Array.from(next) })
   }
 
   function setPrimaryNavPinOverride(mode: PrimaryNavChromeMode, on: boolean): void {

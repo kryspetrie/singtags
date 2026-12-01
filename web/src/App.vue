@@ -54,7 +54,6 @@ import {
   resolvePrimaryNavPinCount,
   type PrimaryNavChromeMode,
   type PrimaryNavGates,
-  type PrimaryNavId,
   type PrimaryNavSlotId,
 } from './lib/primaryNav'
 import { setPrimaryNavFitCapacity } from './lib/primaryNavFit'
@@ -392,12 +391,13 @@ function closeMore(): void {
   moreOpen.value = false
 }
 
-function isPinnedNavActive(id: PrimaryNavId): boolean {
+function isPinnedNavActive(id: PrimaryNavSlotId): boolean {
+  if (!isPrimaryNavId(id)) return false
   if (id === 'browse') return route.name === 'home' || route.name === 'tag'
   return primaryNavIdForRouteName(route.name) === id
 }
 
-function onPinnedNavClick(id: PrimaryNavId, e: Event): void {
+function onPinnedNavClick(id: PrimaryNavSlotId, e: Event): void {
   if (id === 'browse') onBrowseNavClick(e)
 }
 

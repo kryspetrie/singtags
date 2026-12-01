@@ -135,7 +135,7 @@ function rebuildSweep(): void {
     lastTriggered = false
     return
   }
-  sweepSamples = sweep.samples
+  sweepSamples = new Float32Array(sweep.samples)
   zcHz = sweep.zcHz
   peakAbs = sweep.peakAbs
   lastTriggered = sweep.triggered
