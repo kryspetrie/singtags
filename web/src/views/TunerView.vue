@@ -42,8 +42,11 @@ import {
   SPEC_RESOLUTION_BINS,
   SPEC_SCROLL_HOP_EVERY,
   clampPitchSmoothMs,
+  prefsForPitchRange,
   type DigitalTunerPrefs,
+  type PitchRangeId,
 } from '../lib/preferences/digitalTuner'
+import { PITCH_RANGE_PRESETS } from '../domain/tuner/pitchRange'
 import TunerStageCanvas from '../components/tuner/TunerStageCanvas.vue'
 
 /** Analyze / settings surfaces — separate chunks; Tune stage stays eager. */
@@ -447,6 +450,35 @@ function onTuneWindowInput(ev: Event): void {
   })
 }
 
+function onTuneDisplayChange(ev: Event): void {
+  const v = (ev.target as HTMLSelectElement).value
+  if (v !== 'needle' && v !== 'strobe' && v !== 'scope') return
+  void onSettingsPatch({ tuneDisplay: v })
+}
+
+function onTuneStrobeStyleChange(ev: Event): void {
+  const v = (ev.target as HTMLSelectElement).value
+  if (v !== 'horizontal' && v !== 'radial') return
+  void onSettingsPatch({ strobeStyle: v })
+}
+
+function onTuneRangeChange(ev: Event): void {
+  const v = (ev.target as HTMLSelectElement).value as PitchRangeId
+  if (!PITCH_RANGE_PRESETS.some((p) => p.id === v)) return
+  void onSettingsPatch(prefsForPitchRange(v))
+}
+
+function onTuneSessionStripChange(ev: Event): void {
+  void onSettingsPatch({
+    sessionStripEnabled: (ev.target as HTMLInputElement).checked,
+  })
+}
+
+const tuneRangeId = computed((): PitchRangeId => {
+  const id = tunerPrefs.value.pitchRangeId
+  return id === 'custom' ? 'voice' : id
+})
+
 /** Mic is on for the lifetime of this route — no in-app enable/disable. */
 let listeningTask: Promise<void> | null = null
 async function ensureListening(): Promise<void> {
@@ -714,6 +746,37 @@ onUnmounted(() => {
       <template v-if="surface === 'hidden'">
         <div class="tune-chrome" role="group" aria-label="Tune options">
           <label class="tune-ctrl">
+            <span class="tune-ctrl-label">Display</span>
+            <select
+              class="tune-select"
+              :value="tunerPrefs.tuneDisplay"
+              @change="onTuneDisplayChange"
+            >
+              <option value="needle">Meter</option>
+              <option value="strobe">Strobe</option>
+              <option value="scope">Scope</option>
+            </select>
+          </label>
+          <label v-if="tunerPrefs.tuneDisplay === 'strobe'" class="tune-ctrl">
+            <span class="tune-ctrl-label">Strobe</span>
+            <select
+              class="tune-select"
+              :value="tunerPrefs.strobeStyle"
+              @change="onTuneStrobeStyleChange"
+            >
+              <option value="horizontal">Horizontal</option>
+              <option value="radial">Radial</option>
+            </select>
+          </label>
+          <label class="tune-ctrl">
+            <span class="tune-ctrl-label">Range</span>
+            <select class="tune-select" :value="tuneRangeId" @change="onTuneRangeChange">
+              <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
+                {{ p.label }}
+              </option>
+            </select>
+          </label>
+          <label class="tune-ctrl">
             <span class="tune-ctrl-label">
               Smoothing
               <span class="tune-ctrl-val">{{
@@ -746,6 +809,14 @@ onUnmounted(() => {
               :aria-valuetext="`plus or minus ${tunerPrefs.inTuneWindowCents} cents`"
               @input="onTuneWindowInput"
             />
+          </label>
+          <label class="tune-check">
+            <input
+              type="checkbox"
+              :checked="tunerPrefs.sessionStripEnabled"
+              @change="onTuneSessionStripChange"
+            />
+            Phrase graph
           </label>
         </div>
         <TunerStageCanvas

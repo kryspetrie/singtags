@@ -947,25 +947,6 @@ onUnmounted(() => {
           <option v-for="(n, i) in PC_NAMES" :key="`fft-root-${n}`" :value="i">{{ n }}</option>
         </select>
       </label>
-      <label class="ctrl range">
-        <span>
-          Averaging
-          <span class="ctrl-val">{{ `${(prefs.pitchSmoothMs / 1000).toFixed(1)}s` }}</span>
-        </span>
-        <input
-          type="range"
-          min="100"
-          max="3000"
-          step="100"
-          :value="prefs.pitchSmoothMs"
-          :aria-valuetext="`${(prefs.pitchSmoothMs / 1000).toFixed(1)} seconds`"
-          @input="
-            $emit('patch', {
-              pitchSmoothMs: Number(($event.target as HTMLInputElement).value),
-            })
-          "
-        />
-      </label>
       <label class="check" :class="{ inert: prefs.scaleMode === 'off' }">
         <input
           type="checkbox"
@@ -989,7 +970,7 @@ onUnmounted(() => {
             })
           "
         />
-        Smooth
+        Smooth bars
       </label>
       <label class="check">
         <input
@@ -1001,7 +982,7 @@ onUnmounted(() => {
             })
           "
         />
-        Avg envelope
+        Peak hold
       </label>
     </div>
 
@@ -1153,20 +1134,6 @@ onUnmounted(() => {
 }
 .ctrl.inert {
   opacity: 0.45;
-}
-.ctrl.range {
-  min-width: 9rem;
-  flex: 1 1 9rem;
-}
-.ctrl-val {
-  margin-left: 0.35rem;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.ctrl.range input[type='range'] {
-  width: 100%;
-  min-height: 36px;
-  accent-color: var(--accent);
 }
 .ctrl select {
   min-height: 36px;

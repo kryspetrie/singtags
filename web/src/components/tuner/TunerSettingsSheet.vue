@@ -1,16 +1,11 @@
 /**
- * Digital Tuner settings — essentials only (A4, mic, display, pitch band).
- * Day-to-day knobs (smoothing / in-tune window) live on the Tune panel.
+ * Digital Tuner settings — cross-cutting capture prefs only (A4 + mic).
+ * Tune display / range / smoothing live on the Tune panel; Analyze knobs stay on FFT/Spec/Scope.
  */
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import FilterSheet from '../FilterSheet.vue'
-import {
-  prefsForPitchRange,
-  type DigitalTunerPrefs,
-  type PitchRangeId,
-} from '../../lib/preferences/digitalTuner'
-import { PITCH_RANGE_PRESETS } from '../../domain/tuner/pitchRange'
+import type { DigitalTunerPrefs } from '../../lib/preferences/digitalTuner'
 
 const props = defineProps<{
   open: boolean
@@ -27,10 +22,6 @@ const emit = defineEmits<{
 const followPipe = ref(true)
 const a4Draft = ref(440)
 const deviceDraft = ref<string>('')
-const displayDraft = ref<'needle' | 'strobe' | 'scope'>('needle')
-const strobeStyleDraft = ref<'horizontal' | 'radial'>('horizontal')
-const sessionStripDraft = ref(true)
-const pitchRangeDraft = ref<PitchRangeId>('voice')
 
 watch(
   () => [props.open, props.prefs] as const,
@@ -40,10 +31,6 @@ watch(
     followPipe.value = p.a4Hz === 'followPitchPipe'
     a4Draft.value = typeof p.a4Hz === 'number' ? p.a4Hz : Math.round(props.resolvedA4)
     deviceDraft.value = p.inputDeviceId ?? ''
-    displayDraft.value = p.tuneDisplay
-    strobeStyleDraft.value = p.strobeStyle
-    sessionStripDraft.value = p.sessionStripEnabled
-    pitchRangeDraft.value = p.pitchRangeId === 'custom' ? 'voice' : p.pitchRangeId
   },
   { immediate: true },
 )
@@ -60,14 +47,9 @@ const deviceOptions = computed(() => {
 })
 
 function apply(): void {
-  const pitch = prefsForPitchRange(pitchRangeDraft.value)
   emit('patch', {
     a4Hz: followPipe.value ? 'followPitchPipe' : a4Draft.value,
     inputDeviceId: deviceDraft.value || null,
-    ...pitch,
-    tuneDisplay: displayDraft.value,
-    strobeStyle: strobeStyleDraft.value,
-    sessionStripEnabled: sessionStripDraft.value,
   })
   emit('close')
 }
@@ -76,39 +58,6 @@ function apply(): void {
 <template>
   <FilterSheet :open="open" title="Tuner settings" fit-content @close="$emit('close')">
     <div class="form">
-      <label class="row">
-        <span class="label">Display</span>
-        <select v-model="displayDraft" class="ctrl">
-          <option value="needle">Meter</option>
-          <option value="strobe">Strobe</option>
-          <option value="scope">Scope</option>
-        </select>
-      </label>
-      <label v-if="displayDraft === 'strobe'" class="row">
-        <span class="label">Strobe style</span>
-        <select v-model="strobeStyleDraft" class="ctrl">
-          <option value="horizontal">Horizontal</option>
-          <option value="radial">Radial</option>
-        </select>
-      </label>
-
-      <label class="row check">
-        <input v-model="sessionStripDraft" type="checkbox" />
-        <span>Show phrase pitch graph under Tune</span>
-      </label>
-
-      <label class="row">
-        <span class="label">
-          Voice range
-          <span class="hint">What pitches the tuner listens for</span>
-        </span>
-        <select v-model="pitchRangeDraft" class="ctrl">
-          <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
-            {{ p.label }}
-          </option>
-        </select>
-      </label>
-
       <label class="row check">
         <input v-model="followPipe" type="checkbox" />
         <span>A4 follows Pitch Pipe ({{ Math.round(resolvedA4) }} Hz)</span>
@@ -134,7 +83,8 @@ function apply(): void {
       </label>
 
       <p class="note">
-        Smoothing and the in-tune window are on the Tune panel — adjust them while you sing.
+        Display, range, and smoothing are on the Tune panel. FFT / Spectrogram / Oscilloscope keep
+        their own controls.
       </p>
 
       <div class="actions">
@@ -164,12 +114,6 @@ function apply(): void {
   font-size: 0.85rem;
   color: var(--muted);
   font-weight: 600;
-}
-.hint {
-  display: block;
-  font-weight: 500;
-  font-size: 0.75rem;
-  opacity: 0.85;
 }
 .note {
   margin: 0;
