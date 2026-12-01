@@ -14,11 +14,12 @@ import {
   pitchPipePcKeyOctave,
   pitchPipePcKeyWindowNotes,
   pitchPipePianoSlots,
-  SHEET_PIANO_HEIGHT_DEFAULT_PX,
-  SHEET_PIANO_HEIGHT_TALL_PX,
+  SHEET_PIANO_HEIGHT_PRESETS,
   SHEET_PIANO_SCALE_MAX,
   SHEET_PIANO_SCALE_STEP,
   clampSheetPianoHeightPx,
+  cycleSheetPianoHeightPx,
+  nearestSheetPianoHeightPreset,
   sheetPianoWhiteKeyPx,
   minSheetPianoKeyScaleForViewport,
 } from '../audio/pitchPlayer'
@@ -38,7 +39,7 @@ const props = withDefaults(
     centerNote?: string | null
     /**
      * `dock` — stubby fullscreen sheet chrome (default).
-     * `page` — embedded Pitch Pipe stage (no close; fills available height).
+     * `page` — embedded Pitch Pipe stage (no close; shared key-height pref).
      */
     variant?: 'dock' | 'page'
   }>(),
@@ -80,9 +81,10 @@ function togglePianoLock(): void {
   prefs.setPitchPipePianoLockPosition(!pianoLockPosition.value)
 }
 
-/** True when the dock is at (or above) the tall snap — toggle goes compact. */
+const heightPreset = computed(() => nearestSheetPianoHeightPreset(pianoHeightPx.value))
+/** True when taller than compact — used to style the cycle control. */
 const pianoExpanded = computed(
-  () => pianoHeightPx.value >= (SHEET_PIANO_HEIGHT_DEFAULT_PX + SHEET_PIANO_HEIGHT_TALL_PX) / 2,
+  () => heightPreset.value.id !== SHEET_PIANO_HEIGHT_PRESETS[0]!.id,
 )
 
 function syncSounding(): void {
@@ -333,9 +335,8 @@ function setPianoHeight(px: number): void {
 }
 
 function togglePianoHeight(): void {
-  setPianoHeight(
-    pianoExpanded.value ? SHEET_PIANO_HEIGHT_DEFAULT_PX : SHEET_PIANO_HEIGHT_TALL_PX,
-  )
+  // Cycle Compact → Medium → Tall → XL → Compact.
+  setPianoHeight(cycleSheetPianoHeightPx(pianoHeightPx.value, 1))
 }
 
 /** Drag the top handle to resize key-strip height (drag up = taller). */
@@ -363,7 +364,8 @@ function onHeightHandleMove(e: PointerEvent): void {
 function onHeightHandleUp(e: PointerEvent): void {
   if (!heightDrag || e.pointerId !== heightDrag.pointerId) return
   heightDrag = null
-  emit('resize')
+  // Snap to a named height when the drag ends.
+  setPianoHeight(nearestSheetPianoHeightPreset(pianoHeightPx.value).px)
 }
 
 function centerOn(note: string, smooth = false): void {
@@ -467,7 +469,7 @@ watch(
     :class="{ 'sheet-piano-dock--page': isPage }"
     role="region"
     aria-label="Pitch piano"
-    :style="isPage ? undefined : { '--piano-h': `${pianoHeightPx}px` }"
+    :style="{ '--piano-h': `${pianoHeightPx}px` }"
   >
     <div class="dock-chrome">
       <button
@@ -490,7 +492,6 @@ watch(
         <span v-if="sampleStatus" class="dock-err">{{ sampleStatus }}</span>
       </div>
       <button
-        v-if="!isPage"
         type="button"
         class="dock-height-handle"
         aria-label="Drag to resize piano height"
@@ -526,16 +527,14 @@ watch(
         </button>
       </div>
       <button
-        v-if="!isPage"
         type="button"
         class="dock-btn dock-height-toggle"
         :class="{ 'is-on': pianoExpanded }"
-        :aria-pressed="pianoExpanded"
-        :aria-label="pianoExpanded ? 'Compact piano height' : 'Expand piano height'"
-        :title="pianoExpanded ? 'Compact piano' : 'Expand piano'"
+        :aria-label="`Key height ${heightPreset.label}. Cycle height`"
+        :title="`Key height: ${heightPreset.label} (tap to cycle)`"
         @click="togglePianoHeight"
       >
-        {{ pianoExpanded ? '▾' : '▴' }}
+        {{ heightPreset.label }}
       </button>
       <button
         v-if="!isPage"
@@ -630,35 +629,33 @@ watch(
   z-index: 70;
   user-select: none;
   -webkit-user-select: none;
-  --piano-h: 94px;
+  --piano-h: 280px;
 }
-/* Pitch Pipe page embed — fill the stage; no vertical resize chrome. */
+/* Pitch Pipe page embed — full width; preferred height, but shrinks if space is tight. */
 .sheet-piano-dock--page {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
-  height: 100%;
+  max-height: 100%;
+  height: auto;
   border-top: 0;
   border-radius: 12px;
   overflow: hidden;
   z-index: 1;
   padding-bottom: 0.35rem;
-  --piano-h: 100%;
 }
 .sheet-piano-dock--page :deep(.piano-h-scroller) {
   flex: 1 1 auto;
   min-height: 0;
+  max-height: var(--piano-h, 280px);
   display: flex;
-  align-items: stretch;
+  flex-direction: column;
 }
-.sheet-piano-dock--page .piano {
-  height: auto;
-  align-self: stretch;
-  min-height: 10rem;
-  max-height: none;
-}
-.sheet-piano-dock--page .dock-title {
-  /* No centered height grip on the page embed. */
-  padding-right: 0;
+.sheet-piano-dock--page .piano-stubby {
+  flex: 1 1 auto;
+  width: max-content;
+  height: var(--piano-h, 280px);
+  max-height: 100%;
+  min-height: 0;
 }
 .dock-chrome {
   position: relative;
@@ -797,9 +794,9 @@ watch(
   background: color-mix(in srgb, #000 40%, #333);
 }
 .piano-stubby {
-  height: var(--piano-h, 94px);
-  min-height: 64px;
-  max-height: min(320px, 45vh);
+  height: var(--piano-h, 280px);
+  min-height: 280px;
+  max-height: min(560px, 70vh);
 }
 .piano-whites {
   display: flex;

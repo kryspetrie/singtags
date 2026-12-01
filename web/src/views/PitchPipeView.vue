@@ -12,7 +12,12 @@ import {
   PITCH_PIPE_LAYOUT_OPTIONS,
   PITCH_PIPE_PIANO_DEFAULT_OCTAVE_OPTIONS,
   PITCH_PIPE_RANGE_OPTIONS,
+  SHEET_PIANO_HEIGHT_PRESETS,
+  clampSheetPianoHeightPx,
   isPitchPipePianoLayout,
+  nearestSheetPianoHeightPreset,
+  sheetPianoHeightPxForPreset,
+  type SheetPianoHeightPresetId,
   pitchPipeAriaLabel,
   pitchPipeDisplay,
   pitchPipeNotes,
@@ -108,6 +113,17 @@ const pianoDefaultOctave = computed({
   get: (): PitchPipePianoDefaultOctave => prefs.pitchPipePianoDefaultOctave,
   set: (v: PitchPipePianoDefaultOctave) => prefs.setPitchPipePianoDefaultOctave(v),
 })
+
+const pianoHeightPreset = computed({
+  get: (): SheetPianoHeightPresetId => sheetPianoHeightPresetIdSafe(prefs.sheetPianoHeightPx),
+  set: (id: SheetPianoHeightPresetId) => {
+    prefs.setSheetPianoHeightPx(clampSheetPianoHeightPx(sheetPianoHeightPxForPreset(id)))
+  },
+})
+
+function sheetPianoHeightPresetIdSafe(px: number): SheetPianoHeightPresetId {
+  return nearestSheetPianoHeightPreset(px).id
+}
 
 const pipeLayout = computed({
   get: (): PitchPipeLayout => prefs.pitchPipeLayout,
@@ -403,6 +419,15 @@ function focusNeighbor(e: KeyboardEvent, note: string): void {
           </button>
         </div>
 
+        <label v-if="isPianoLayout" class="range-ref">
+          <span class="lbl">Key height</span>
+          <select v-model="pianoHeightPreset" aria-label="Piano key height">
+            <option v-for="p in SHEET_PIANO_HEIGHT_PRESETS" :key="p.id" :value="p.id">
+              {{ p.label }}
+            </option>
+          </select>
+        </label>
+
         <label
           v-if="isPianoLayout"
           class="setting-row"
@@ -548,14 +573,27 @@ function focusNeighbor(e: KeyboardEvent, note: string): void {
   box-sizing: border-box;
 }
 .pipe-wide {
-  max-width: min(100%, 72rem);
+  /* Span the full main column; fill App main without forcing 100dvh (avoids phantom scroll). */
+  max-width: none;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - var(--header-h, 3.5rem));
   box-sizing: border-box;
+  padding: 0 0.35rem;
+  overflow: hidden;
 }
 .pipe-wide .settings {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  margin: 0 0 0.5rem;
+  position: relative;
+  z-index: 2;
+  background: var(--bg, var(--surface));
+  /* Keep Settings above the piano; scroll inside if the panel is tall. */
+  max-height: min(42vh, 100%);
+  overflow: auto;
+  min-height: 0;
 }
 .settings {
   margin: 0 0 1.25rem;
@@ -717,10 +755,15 @@ function focusNeighbor(e: KeyboardEvent, note: string): void {
   gap: 0.75rem;
 }
 .stage-piano {
+  /* Remaining space under Settings — piano docks to the bottom of this region. */
   flex: 1 1 auto;
   align-items: stretch;
+  justify-content: flex-end;
   min-height: 0;
   width: 100%;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
 }
 
 .keys-grid {

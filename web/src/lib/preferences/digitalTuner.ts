@@ -16,18 +16,27 @@ import {
 import type { SpectrogramColormap } from '../../audio/tuner/spectrogramColormap'
 import type { SpectrogramFreqScale } from '../../audio/tuner/spectrogramRing'
 import { normalizeMoodMehCents } from '../../domain/tuner/tuneMood'
+import {
+  clampOscTriggerLevel,
+  isOscTriggerEdge,
+  isOscTriggerMode,
+  type OscTriggerEdge,
+  type OscTriggerMode,
+} from '../../domain/tuner/oscilloscopeWaveform'
 
 export type { PitchRangeId } from '../../domain/tuner/pitchRange'
+export type { OscTriggerEdge, OscTriggerMode }
 
 export type DigitalTunerA4 = number | 'followPitchPipe'
 export type DigitalTunerTuneDisplay = 'needle' | 'strobe' | 'scope'
 /** Strobe paint family when tuneDisplay is strobe. */
 export type DigitalTunerStrobeStyle = 'horizontal' | 'radial'
 /** Live Analyze surfaces — Tune is `hidden`. Legacy chord/harmonics/staff remap in normalize. */
-export type DigitalTunerAnalyzeSurface = 'hidden' | 'fft' | 'spectrogram'
+export type DigitalTunerAnalyzeSurface = 'hidden' | 'fft' | 'spectrogram' | 'oscilloscope'
 /** Musical guide lines on FFT / Spec (not the Spec log/linear freq axis). */
 export type DigitalTunerScaleMode = 'off' | 'octaves' | 'major' | 'minor' | 'chromatic'
 export type SpectrogramResolution = 'coarse' | 'medium' | 'fine' | 'ultra'
+export type SpectrogramScrollSpeed = 'slow' | 'medium' | 'fast'
 
 export type DigitalTunerPrefs = {
   schema: 'singtags.digitalTuner.v1'
@@ -91,8 +100,17 @@ export type DigitalTunerPrefs = {
   fftSmoothing: boolean
   /** Peak-hold trail on FFT display bars. */
   fftPeakHold: boolean
+  /** Draw vertical frequency guide lines on FFT. */
+  fftGuideLines: boolean
   /** Spectrogram Analyze controls */
   specGridlines: boolean
+  /** Draw horizontal note guide lines when Guides ≠ Off. */
+  specGuideLines: boolean
+  /**
+   * How often Spec pushes a new column (scroll speed).
+   * slow ≈ every 4 hops, medium ≈ 2, fast ≈ every hop.
+   */
+  specScrollSpeed: SpectrogramScrollSpeed
   specFreqScale: SpectrogramFreqScale
   /** Spec display band — kept in sync with pitchF* when choosing a preset. */
   specFMinHz: number
@@ -100,6 +118,28 @@ export type DigitalTunerPrefs = {
   specResolution: SpectrogramResolution
   specColormap: SpectrogramColormap
   specShowTracks: boolean
+  /** Oscilloscope Analyze — time axis width (ms). */
+  oscTimeWindowMs: number
+  /** Vertical full-scale fraction shown (0.1…1). Physics Toolbox default 0.5. */
+  oscAmplitudeRange: number
+  /**
+   * Oscilloscope trigger mode:
+   * - off: free-run
+   * - auto: edge trigger when found, else free-run
+   * - normal: edge trigger only (hold last sweep on miss)
+   */
+  oscTriggerMode: OscTriggerMode
+  /** Rising or falling edge through the threshold cursor. */
+  oscTriggerEdge: OscTriggerEdge
+  /** Threshold cursor level (−1…1 full-scale). */
+  oscTriggerLevel: number
+}
+
+/** DSP hop modulus for Spec column publish rate. */
+export const SPEC_SCROLL_HOP_EVERY: Record<SpectrogramScrollSpeed, number> = {
+  slow: 4,
+  medium: 2,
+  fast: 1,
 }
 
 /** Sliding FFT window length (samples, power-of-two) per resolution. */
@@ -149,14 +189,17 @@ export function defaultDigitalTunerPrefs(): DigitalTunerPrefs {
     // Pitch-center bias for wobbly voices (0.1s–3s range).
     pitchSmoothMs: 1000,
     multiF0SalienceFloor: 0.4,
-    // Quartet F0 band — rejects chassis rumble below ~70 Hz.
-    pitchRangeId: 'quartet',
+    // Voice band — rejects chassis rumble below ~70 Hz.
+    pitchRangeId: 'voice',
     pitchFMinHz: 70,
     pitchFMaxHz: 700,
     fftSize: 4096,
     fftSmoothing: true,
     fftPeakHold: true,
+    fftGuideLines: true,
     specGridlines: true,
+    specGuideLines: true,
+    specScrollSpeed: 'medium',
     specFreqScale: 'log',
     // Mirrors pitch band (singer-centric default).
     specFMinHz: 70,
@@ -164,7 +207,35 @@ export function defaultDigitalTunerPrefs(): DigitalTunerPrefs {
     specResolution: 'fine',
     specColormap: 'viridis',
     specShowTracks: true,
+    oscTimeWindowMs: 20,
+    oscAmplitudeRange: 0.5,
+    oscTriggerMode: 'auto',
+    oscTriggerEdge: 'rising',
+    oscTriggerLevel: 0,
   }
+}
+
+function normalizeOscTriggerMode(raw: unknown, legacyEnabled: unknown): OscTriggerMode {
+  if (isOscTriggerMode(raw)) return raw
+  // Legacy checkbox: false → off, otherwise auto (PT-like “trigger on”).
+  if (legacyEnabled === false) return 'off'
+  return 'auto'
+}
+
+function clampOscTimeWindowMs(n: unknown, fallback: number): number {
+  const v = typeof n === 'number' ? n : Number(n)
+  if (!Number.isFinite(v)) return fallback
+  return Math.max(5, Math.min(200, Math.round(v)))
+}
+
+function clampOscAmplitudeRange(n: unknown, fallback: number): number {
+  const v = typeof n === 'number' ? n : Number(n)
+  if (!Number.isFinite(v)) return fallback
+  return Math.max(0.1, Math.min(1, Math.round(v * 100) / 100))
+}
+
+function isSpectrogramScrollSpeed(raw: unknown): raw is SpectrogramScrollSpeed {
+  return raw === 'slow' || raw === 'medium' || raw === 'fast'
 }
 
 /** Apply a named pitch preset (or keep custom Hz) and sync Spec display band. */
@@ -240,6 +311,7 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
         ? 'hidden'
         : o.analyzeSurface === 'fft' ||
             o.analyzeSurface === 'spectrogram' ||
+            o.analyzeSurface === 'oscilloscope' ||
             o.analyzeSurface === 'hidden'
           ? o.analyzeSurface
           : d.analyzeSurface
@@ -291,12 +363,18 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
       specResolution = 'fine'
     }
   }
-  // Prior default Voice (55–1200) → Quartet F0 (rejects laptop-fan rumble).
-  if (band.minHz === 55 && band.maxHz === 1200 && (o.pitchRangeId == null || o.pitchRangeId === 'voice')) {
+  // Legacy wide Voice (55–1200) → current Voice band (70–700, rejects fan rumble).
+  if (
+    band.minHz === 55 &&
+    band.maxHz === 1200 &&
+    (o.pitchRangeId == null || o.pitchRangeId === 'voice' || o.pitchRangeId === 'quartet')
+  ) {
     band = { minHz: d.pitchFMinHz, maxHz: d.pitchFMaxHz }
   }
-  let pitchRangeId: PitchRangeId = isPitchRangeId(o.pitchRangeId)
-    ? o.pitchRangeId
+  // Legacy "quartet" preset id → voice (same singer band).
+  const rawRangeId = o.pitchRangeId === 'quartet' ? 'voice' : o.pitchRangeId
+  let pitchRangeId: PitchRangeId = isPitchRangeId(rawRangeId)
+    ? rawRangeId
     : matchPitchRangeId(band.minHz, band.maxHz)
   if (pitchRangeId !== 'custom') {
     const resolved = resolvePitchRange(pitchRangeId)
@@ -351,13 +429,21 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
     fftSize,
     fftSmoothing: o.fftSmoothing !== false,
     fftPeakHold: o.fftPeakHold !== false,
+    fftGuideLines: o.fftGuideLines !== false,
     specGridlines: o.specGridlines !== false,
+    specGuideLines: o.specGuideLines !== false,
+    specScrollSpeed: isSpectrogramScrollSpeed(o.specScrollSpeed) ? o.specScrollSpeed : 'medium',
     specFreqScale: o.specFreqScale === 'linear' ? 'linear' : 'log',
     specFMinHz: band.minHz,
     specFMaxHz: band.maxHz,
     specResolution,
     specColormap,
     specShowTracks: o.specShowTracks !== false,
+    oscTimeWindowMs: clampOscTimeWindowMs(o.oscTimeWindowMs, d.oscTimeWindowMs),
+    oscAmplitudeRange: clampOscAmplitudeRange(o.oscAmplitudeRange, d.oscAmplitudeRange),
+    oscTriggerMode: normalizeOscTriggerMode(o.oscTriggerMode, o.oscTriggerEnabled),
+    oscTriggerEdge: isOscTriggerEdge(o.oscTriggerEdge) ? o.oscTriggerEdge : d.oscTriggerEdge,
+    oscTriggerLevel: clampOscTriggerLevel(o.oscTriggerLevel, d.oscTriggerLevel),
   }
 }
 

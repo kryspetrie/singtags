@@ -1,12 +1,17 @@
 /**
  * Spectrogram ring + pitch-track session for Digital Tuner Analyze.
  * FFT / multi-F0 columns come from the DSP worker; ring + track state stay on main.
+ *
+ * History is captured on a fixed wide frequency band. The prefs window
+ * (specFMin/Max / scale) is only a view — zoom/pan must not clear columns.
  */
 import { shallowRef, watch, type Ref } from 'vue'
 import {
   clearSpectrogramRing,
   createSpectrogramRing,
   pushSpectrogramColumn,
+  SPEC_CAPTURE_FMAX_HZ,
+  SPEC_CAPTURE_FMIN_HZ,
   type SpectrogramRing,
 } from '../audio/tuner/spectrogramRing'
 import {
@@ -33,10 +38,12 @@ export function useTunerSpectrogram(opts: {
 
   function buildRing(): SpectrogramRing {
     const p = opts.prefs.value
+    // Always capture the full hearing band on a log axis — view window/scale
+    // are applied at paint time so zoom/pan never wipe history.
     return createSpectrogramRing(SPEC_RESOLUTION_BINS[p.specResolution], 240, {
-      fMinHz: p.specFMinHz,
-      fMaxHz: p.specFMaxHz,
-      scale: p.specFreqScale,
+      fMinHz: SPEC_CAPTURE_FMIN_HZ,
+      fMaxHz: SPEC_CAPTURE_FMAX_HZ,
+      scale: 'log',
     })
   }
 
@@ -79,14 +86,9 @@ export function useTunerSpectrogram(opts: {
     paintGen.value++
   }
 
+  // Only rebuild when bin count changes. Window/scale are paint-time views.
   watch(
-    () =>
-      [
-        opts.prefs.value.specResolution,
-        opts.prefs.value.specFMinHz,
-        opts.prefs.value.specFMaxHz,
-        opts.prefs.value.specFreqScale,
-      ] as const,
+    () => opts.prefs.value.specResolution,
     () => reset(),
   )
 

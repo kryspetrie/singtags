@@ -85,7 +85,9 @@ export function useTunerCapture() {
   const suppressDetection = ref(false)
 
   type DspListener = (result: TunerDspResult) => void
+  type WaveformListener = (samples: Float32Array, sampleRate: number) => void
   const dspListeners = new Set<DspListener>()
+  const waveformListeners = new Set<WaveformListener>()
 
   let ctx: AudioContext | null = null
   let stream: MediaStream | null = null
@@ -446,6 +448,9 @@ export function useTunerCapture() {
         if (data?.type !== 'frame' || !data.samples) return
         const sr = data.sampleRate || ctx?.sampleRate || 48000
         dsp?.pushFrame(data.samples, sr)
+        if (waveformListeners.size) {
+          for (const fn of waveformListeners) fn(data.samples, sr)
+        }
       }
       source.connect(highpass)
       highpass.connect(compressor)
@@ -547,6 +552,14 @@ export function useTunerCapture() {
     }
   }
 
+  /** Raw capture hops for Oscilloscope (and similar time-domain surfaces). */
+  function addWaveformListener(fn: WaveformListener): () => void {
+    waveformListeners.add(fn)
+    return () => {
+      waveformListeners.delete(fn)
+    }
+  }
+
   return {
     running,
     errorKind,
@@ -566,5 +579,6 @@ export function useTunerCapture() {
     warmupDsp,
     resumeIfNeeded,
     addDspListener,
+    addWaveformListener,
   }
 }

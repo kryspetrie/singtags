@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  layoutGuideAxisLabels,
   layoutNonOverlappingLabels,
   scaleGuideLinesInBand,
   scalePitchClasses,
@@ -60,5 +61,24 @@ describe('layoutNonOverlappingLabels', () => {
     expect(out).toHaveLength(2)
     expect(out[0]!.text).toBe('A4')
     expect(out[1]!.drawX - out[0]!.drawX).toBeGreaterThanOrEqual(24)
+  })
+})
+
+describe('layoutGuideAxisLabels', () => {
+  it('prefers tonics and packs short labels into gaps', () => {
+    const lines = scaleGuideLinesInBand({
+      fMinHz: 100,
+      fMaxHz: 900,
+      a4Hz: 440,
+      keyPc: 0,
+      scaleMode: 'chromatic',
+    })
+    const placed = layoutGuideAxisLabels(lines, {
+      xForHz: (hz) => 100 * Math.log2(hz / 100),
+      width: 320,
+      minGapPx: 16,
+    })
+    expect(placed.length).toBeGreaterThan(4)
+    expect(placed.some((p) => p.tonic)).toBe(true)
   })
 })

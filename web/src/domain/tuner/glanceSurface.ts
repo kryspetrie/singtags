@@ -1,5 +1,5 @@
 /**
- * Glance-safe Analyze surfaces — Tune · FFT · Spec only.
+ * Glance-safe Analyze surfaces — Tune · FFT · Spectrogram · Oscilloscope.
  */
 
 import type { DigitalTunerAnalyzeSurface } from '../../lib/preferences/digitalTuner'
@@ -8,6 +8,7 @@ export const GLANCE_SURFACES = [
   'hidden',
   'fft',
   'spectrogram',
+  'oscilloscope',
 ] as const satisfies readonly DigitalTunerAnalyzeSurface[]
 
 export type GlanceSurface = (typeof GLANCE_SURFACES)[number]

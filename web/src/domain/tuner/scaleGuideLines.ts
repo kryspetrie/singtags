@@ -12,8 +12,10 @@ export type ScaleGuideLine = {
   hz: number
   midi: number
   pc: number
-  /** Compact label (e.g. A4) — null when too dense to label every line. */
+  /** Full label (e.g. A4) — null for unlabeled ticks (octaves in-between). */
   label: string | null
+  /** Letter + accidental only (e.g. A / A♯) for dense axes. */
+  shortLabel: string | null
   tonic: boolean
 }
 
@@ -57,19 +59,105 @@ export function scaleGuideLinesInBand(opts: {
     const isTonic = pc === tonic
     const parts = noteDisplayPartsFromMidi(midi, preferFlats)
     // Octaves mode: label only the root’s octave lines; ticks stay unlabeled.
-    const label =
-      parts && (!octavesOnlyLabels || isTonic)
-        ? `${parts.letter}${parts.accidentalGlyph}${parts.octave}`
-        : null
+    const labeled = parts && (!octavesOnlyLabels || isTonic)
+    const label = labeled
+      ? `${parts!.letter}${parts!.accidentalGlyph}${parts!.octave}`
+      : null
+    const shortLabel = labeled
+      ? `${parts!.letter}${parts!.accidentalGlyph}`
+      : null
     out.push({
       hz,
       midi,
       pc,
       label,
+      shortLabel,
       tonic: isTonic,
     })
   }
   return out
+}
+
+/**
+ * Pack guide axis labels along a 1-D axis, preferring tonics, then filling gaps.
+ * Uses full labels when they fit; falls back to short (no octave) labels.
+ * `posForHz` / `length` work for horizontal (FFT x) or vertical (Spec y) axes.
+ */
+export function layoutGuideAxisLabels(
+  guides: readonly ScaleGuideLine[],
+  opts: {
+    /** Map Hz → position along the axis (pixels). */
+    xForHz: (hz: number) => number
+    /** Axis length in pixels. */
+    width: number
+    minGapPx?: number
+    /**
+     * Footprint of a label along the axis.
+     * Default ≈ glyph width (horizontal axes). Vertical Spec axes should
+     * pass ~font height so packing is by row spacing, not string length.
+     */
+    measureAlongAxis?: (text: string) => number
+  },
+): Array<{ x: number; text: string; tonic: boolean }> {
+  const minGap = Math.max(10, opts.minGapPx ?? 16)
+  const width = Math.max(1, opts.width)
+  const measure =
+    opts.measureAlongAxis ??
+    ((text: string) => Math.max(minGap, text.length * (minGap * 0.4)))
+  const candidates = guides
+    .filter((g) => g.label || g.shortLabel)
+    .map((g) => ({
+      g,
+      x: Math.max(0, Math.min(width, opts.xForHz(g.hz))),
+    }))
+    .sort((a, b) => a.x - b.x)
+
+  const placed: Array<{ x: number; text: string; tonic: boolean; left: number; right: number }> =
+    []
+
+  const fits = (x: number, text: string) => {
+    const w = measure(text)
+    const left = x - w / 2
+    const right = x + w / 2
+    for (const p of placed) {
+      if (right > p.left && left < p.right) return null
+    }
+    if (left < -6 || right > width + 6) return null
+    return { left, right }
+  }
+
+  const tryPlace = (item: (typeof candidates)[number], preferShort: boolean) => {
+    const full = item.g.label
+    const short = item.g.shortLabel
+    const texts = preferShort
+      ? [short, full].filter(Boolean)
+      : [full, short].filter(Boolean)
+    for (const text of texts as string[]) {
+      const box = fits(item.x, text)
+      if (!box) continue
+      placed.push({
+        x: item.x,
+        text,
+        tonic: item.g.tonic,
+        left: box.left,
+        right: box.right,
+      })
+      return true
+    }
+    return false
+  }
+
+  // Pass 1: tonics with full names.
+  for (const item of candidates) {
+    if (item.g.tonic) tryPlace(item, false)
+  }
+  // Pass 2: fill remaining with short labels when needed.
+  for (const item of candidates) {
+    if (item.g.tonic) continue
+    tryPlace(item, true)
+  }
+
+  return placed.map(({ x, text, tonic }) => ({ x, text, tonic }))
 }
 
 /**

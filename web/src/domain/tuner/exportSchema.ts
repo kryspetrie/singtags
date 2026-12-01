@@ -11,7 +11,7 @@ export type TunerExportSnapshotV1 = {
   keyGridTemperament: string
   chordLockEnabled: boolean
   chordNatureId: string | null
-  surface: 'tune' | 'fft' | 'spectrogram'
+  surface: 'tune' | 'fft' | 'spectrogram' | 'oscilloscope'
   /** Optional peak / tone rows for CSV/JSON. */
   rows: Array<{
     hz: number

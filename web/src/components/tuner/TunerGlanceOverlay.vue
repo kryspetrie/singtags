@@ -1,5 +1,6 @@
 /**
- * 10-foot / Rehearsal — same Tune · FFT · Spec surfaces as Detail, larger, no control chrome.
+ * 10-foot / Rehearsal — same Tune · FFT · Spectrogram surfaces as Detail, larger.
+ * Interaction (cursor, hold-to-hear, Hear stack) stays live; ✕ exits fullscreen.
  */
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
@@ -12,8 +13,13 @@ import type { DigitalTunerPrefs } from '../../lib/preferences/digitalTuner'
 import { acquireWakeLock, releaseWakeLock } from '../../lib/wakeLock'
 import TunerStageCanvas from './TunerStageCanvas.vue'
 import TunerSessionStrip from './TunerSessionStrip.vue'
+import {
+  TUNER_SURFACE_LABELS,
+  TUNER_SURFACE_TAB_LABELS,
+} from '../../domain/tuner/surfaceLabels'
 import TunerFftView from './TunerFftView.vue'
 import TunerSpectrogramView from './TunerSpectrogramView.vue'
+import TunerOscilloscopeView from './TunerOscilloscopeView.vue'
 
 const props = defineProps<{
   surface: DigitalTunerPrefs['analyzeSurface']
@@ -44,6 +50,11 @@ const props = defineProps<{
   specTracks: SpectrogramTrack[]
   specPaintGen: number
   specPaused: boolean
+  oscHop: Float32Array | null
+  oscSampleRate: number
+  oscPaused: boolean
+  /** Drop behind Export / Settings sheets while they are open. */
+  sheetOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -53,29 +64,60 @@ const emit = defineEmits<{
   clearSpec: []
   patch: [Partial<DigitalTunerPrefs>]
   resetSession: []
+  holdPeakStart: [hz: number[]]
+  holdPeakMove: [hz: number]
+  holdPeakEnd: []
+  openExport: []
 }>()
 
 const showFreeze = computed(
-  () => props.surface === 'fft' || props.surface === 'spectrogram',
+  () =>
+    props.surface === 'fft' ||
+    props.surface === 'spectrogram' ||
+    props.surface === 'oscilloscope',
 )
-const frozen = computed(() =>
-  props.surface === 'spectrogram' ? props.specPaused : props.surface === 'fft' ? props.fftPaused : false,
-)
+const frozen = computed(() => {
+  if (props.surface === 'spectrogram') return props.specPaused
+  if (props.surface === 'fft') return props.fftPaused
+  if (props.surface === 'oscilloscope') return props.oscPaused
+  return false
+})
 
 const TABS = [
-  { id: 'hidden' as const, label: 'Tune' },
-  { id: 'fft' as const, label: 'FFT' },
-  { id: 'spectrogram' as const, label: 'Spec' },
+  {
+    id: 'hidden' as const,
+    label: TUNER_SURFACE_TAB_LABELS.hidden,
+    title: TUNER_SURFACE_LABELS.hidden,
+  },
+  {
+    id: 'fft' as const,
+    label: TUNER_SURFACE_TAB_LABELS.fft,
+    title: TUNER_SURFACE_LABELS.fft,
+  },
+  {
+    id: 'spectrogram' as const,
+    label: TUNER_SURFACE_TAB_LABELS.spectrogram,
+    title: TUNER_SURFACE_LABELS.spectrogram,
+  },
+  {
+    id: 'oscilloscope' as const,
+    label: TUNER_SURFACE_TAB_LABELS.oscilloscope,
+    title: TUNER_SURFACE_LABELS.oscilloscope,
+  },
 ]
 
-const exitBtnRef = ref<HTMLButtonElement | null>(null)
+const closeBtnRef = ref<HTMLButtonElement | null>(null)
 let priorFocus: HTMLElement | null = null
+
+function exit(): void {
+  emit('exit')
+}
 
 function onOverlayKeydown(ev: KeyboardEvent): void {
   if (ev.key === 'Escape') {
     ev.preventDefault()
     ev.stopPropagation()
-    emit('exit')
+    exit()
   }
 }
 
@@ -84,7 +126,7 @@ onMounted(() => {
   priorFocus = active instanceof HTMLElement ? active : null
   void acquireWakeLock('tuner')
   window.addEventListener('keydown', onOverlayKeydown, true)
-  void nextTick(() => exitBtnRef.value?.focus())
+  void nextTick(() => closeBtnRef.value?.focus())
 })
 
 onUnmounted(() => {
@@ -98,17 +140,27 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="glance" role="dialog" aria-modal="true" aria-label="Tuner 10-foot view">
+  <div
+    class="glance"
+    :class="{ behind: sheetOpen }"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Tuner 10-foot view"
+  >
+    <!-- Always-on exit — fixed so tabs / Freeze never crowd it off-screen. -->
+    <button
+      ref="closeBtnRef"
+      type="button"
+      class="exit"
+      title="Close 10-foot view (Esc)"
+      aria-label="Close 10-foot view"
+      @click="exit"
+    >
+      <span class="exit-x" aria-hidden="true">✕</span>
+      <span class="exit-label">Close</span>
+    </button>
+
     <header class="bar">
-      <button
-        ref="exitBtnRef"
-        type="button"
-        class="exit"
-        title="Back to normal tuner (Esc)"
-        @click="emit('exit')"
-      >
-        ← Exit 10-ft
-      </button>
       <div class="tabs" role="tablist" aria-label="Tuner surface">
         <button
           v-for="t in TABS"
@@ -117,6 +169,8 @@ onUnmounted(() => {
           role="tab"
           class="tab"
           :class="{ on: surface === t.id }"
+          :title="t.title"
+          :aria-label="t.title"
           :aria-selected="surface === t.id"
           @click="emit('setSurface', t.id)"
         >
@@ -125,16 +179,23 @@ onUnmounted(() => {
       </div>
       <div class="bar-end">
         <button
+          type="button"
+          class="tool"
+          title="Export PNG, CSV, or JSON"
+          @click="emit('openExport')"
+        >
+          Export
+        </button>
+        <button
           v-if="showFreeze"
           type="button"
-          class="freeze"
+          class="tool"
           :class="{ on: frozen }"
           :title="frozen ? 'Resume Analyze display' : 'Freeze Analyze display'"
           @click="emit('toggleFreeze')"
         >
           {{ frozen ? 'Frozen' : 'Freeze' }}
         </button>
-        <button type="button" class="exit exit-secondary" @click="emit('exit')">Esc</button>
       </div>
     </header>
 
@@ -181,6 +242,9 @@ onUnmounted(() => {
         :chord-score="score"
         :chord-status-label="chordStatusLabel"
         @patch="emit('patch', $event)"
+        @hold-peak-start="emit('holdPeakStart', $event)"
+        @hold-peak-move="emit('holdPeakMove', $event)"
+        @hold-peak-end="emit('holdPeakEnd')"
       />
 
       <TunerSpectrogramView
@@ -196,6 +260,23 @@ onUnmounted(() => {
         :chord-score="score"
         :chord-status-label="chordStatusLabel"
         @clear="emit('clearSpec')"
+        @patch="emit('patch', $event)"
+        @hold-peak-start="emit('holdPeakStart', $event)"
+        @hold-peak-move="emit('holdPeakMove', $event)"
+        @hold-peak-end="emit('holdPeakEnd')"
+      />
+
+      <TunerOscilloscopeView
+        v-else-if="surface === 'oscilloscope'"
+        glance
+        :hop="oscHop"
+        :sample-rate="oscSampleRate"
+        :paused="oscPaused"
+        :prefs="prefs"
+        :a4-hz="a4Hz"
+        :hz="hz"
+        :clarity="clarity"
+        :window-cents="windowCents"
         @patch="emit('patch', $event)"
       />
     </div>
@@ -219,6 +300,10 @@ onUnmounted(() => {
   color: var(--text);
   background: var(--bg);
 }
+.glance.behind {
+  z-index: 40;
+  pointer-events: none;
+}
 @supports (height: 100svh) {
   .glance {
     height: 100svh;
@@ -226,20 +311,18 @@ onUnmounted(() => {
   }
 }
 
-.bar {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(10px);
-}
 .exit {
-  min-height: 52px;
-  min-width: 7.5rem;
-  padding: 0.45rem 1rem;
+  position: absolute;
+  top: calc(0.45rem + env(safe-area-inset-top));
+  right: calc(0.55rem + env(safe-area-inset-right));
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0.4rem 0.85rem;
   border-radius: 12px;
   border: 2px solid var(--accent);
   background: var(--accent);
@@ -247,54 +330,60 @@ onUnmounted(() => {
   font: inherit;
   font-weight: 800;
   font-size: 1.05rem;
+  line-height: 1;
   cursor: pointer;
-  box-shadow: 0 2px 0 color-mix(in srgb, var(--accent-hover, var(--accent)) 55%, transparent);
+  box-shadow: 0 2px 10px color-mix(in srgb, #000 28%, transparent);
+}
+.exit-x {
+  font-size: 1.2rem;
+  font-weight: 500;
 }
 .exit:hover,
 .exit:focus-visible {
   background: var(--accent-hover, var(--accent));
   border-color: var(--accent-hover, var(--accent));
+  outline: 2px solid var(--on-accent);
+  outline-offset: 2px;
+}
+
+.bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  /* Leave room for the fixed Close control. */
+  padding: 0.55rem 7.5rem 0.55rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
 }
 .bar-end {
   display: flex;
   align-items: center;
   gap: 0.35rem;
+  justify-self: end;
 }
-.freeze {
+.tool {
   min-height: 44px;
   min-width: 4.75rem;
   padding: 0.35rem 0.75rem;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 2px solid color-mix(in srgb, var(--text) 28%, transparent);
   background: color-mix(in srgb, var(--surface) 88%, transparent);
   color: var(--text);
   font: inherit;
   font-weight: 750;
-  font-size: 0.95rem;
+  font-size: 1rem;
   cursor: pointer;
 }
-.freeze.on {
+.tool.on {
   border-color: var(--accent);
   color: var(--accent);
-}
-.exit-secondary {
-  min-width: 3.5rem;
-  border-color: color-mix(in srgb, var(--text) 35%, transparent);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  color: var(--text);
-  font-size: 0.9rem;
-  font-weight: 700;
-  box-shadow: none;
-}
-.exit-secondary:hover,
-.exit-secondary:focus-visible {
-  background: var(--surface);
-  border-color: var(--text);
 }
 .tabs {
   display: flex;
   flex-wrap: nowrap;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0.3rem;
   min-width: 0;
   overflow-x: auto;
@@ -341,29 +430,41 @@ onUnmounted(() => {
   min-height: 0;
 }
 .body :deep(.fft),
-.body :deep(.spec) {
+.body :deep(.spec),
+.body :deep(.osc) {
   min-height: 0;
   height: 100%;
 }
 
-@media (max-width: 640px) and (orientation: portrait) {
-  .bar {
-    grid-template-columns: auto minmax(0, 1fr);
+@media (max-width: 520px) {
+  .exit-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
   }
-  .exit-secondary {
-    display: none;
+  .exit {
+    padding: 0;
+    width: 48px;
+  }
+  .bar {
+    padding-right: 4rem;
   }
 }
 
 @media (max-height: 520px) {
   .bar {
-    padding: 0.28rem 0.45rem;
+    padding: 0.28rem 4.5rem 0.28rem 0.45rem;
   }
   .exit {
     min-height: 40px;
-    min-width: 5.5rem;
-    padding: 0.25rem 0.65rem;
-    font-size: 0.9rem;
+    min-width: 40px;
+    font-size: 0.95rem;
+  }
+  .tool {
+    min-height: 40px;
+    font-size: 0.95rem;
   }
   .body {
     padding: 0.35rem 0.5rem 0.5rem;

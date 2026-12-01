@@ -221,17 +221,26 @@ describe('pitchPlayer helpers', () => {
     const {
       normalizeSheetPianoHeightPx,
       clampSheetPianoHeightPx,
+      cycleSheetPianoHeightPx,
+      nearestSheetPianoHeightPreset,
       SHEET_PIANO_HEIGHT_DEFAULT_PX,
       SHEET_PIANO_HEIGHT_MIN_PX,
       SHEET_PIANO_HEIGHT_MAX_PX,
+      SHEET_PIANO_HEIGHT_PRESETS,
     } = await import('./pitchPlayer')
     expect(normalizeSheetPianoHeightPx(null)).toBe(SHEET_PIANO_HEIGHT_DEFAULT_PX)
     expect(normalizeSheetPianoHeightPx(0)).toBe(SHEET_PIANO_HEIGHT_DEFAULT_PX)
     expect(normalizeSheetPianoHeightPx(40)).toBe(SHEET_PIANO_HEIGHT_MIN_PX)
-    expect(normalizeSheetPianoHeightPx(400)).toBe(SHEET_PIANO_HEIGHT_MAX_PX)
-    expect(normalizeSheetPianoHeightPx(120)).toBe(120)
-    expect(clampSheetPianoHeightPx(400, 400)).toBeLessThanOrEqual(SHEET_PIANO_HEIGHT_MAX_PX)
-    expect(clampSheetPianoHeightPx(400, 400)).toBe(180) // 45% of 400
+    expect(normalizeSheetPianoHeightPx(900)).toBe(SHEET_PIANO_HEIGHT_MAX_PX)
+    expect(normalizeSheetPianoHeightPx(340)).toBe(340)
+    expect(clampSheetPianoHeightPx(900, 400)).toBe(280) // 70% of 400, floored by MIN 280
+    expect(nearestSheetPianoHeightPreset(350).id).toBe('medium')
+    expect(cycleSheetPianoHeightPx(SHEET_PIANO_HEIGHT_PRESETS[0]!.px, 1)).toBe(
+      SHEET_PIANO_HEIGHT_PRESETS[1]!.px,
+    )
+    expect(cycleSheetPianoHeightPx(SHEET_PIANO_HEIGHT_PRESETS[3]!.px, 1)).toBe(
+      SHEET_PIANO_HEIGHT_PRESETS[0]!.px,
+    )
   })
 })
 

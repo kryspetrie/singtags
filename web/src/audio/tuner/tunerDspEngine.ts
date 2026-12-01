@@ -164,9 +164,10 @@ export class TunerDspEngine {
     const b = this.ensureBuf('spec', need)
     this.slide(b, 'spec', hop)
     if (this.specFilled < need) return undefined
-    // Publish every other hop once filled — Spec paint is expensive.
+    // Throttle Spec columns — scroll speed maps to hop modulus (1…8).
     this.specHop++
-    if (this.specHop % 2 !== 0) return undefined
+    const every = Math.max(1, Math.min(8, Math.round(this.config.specScrollHopEvery || 2)))
+    if (this.specHop % every !== 0) return undefined
 
     const bins = frameMagnitudeBins(b, sampleRate, {
       binCount: this.config.specBinCount,
@@ -178,12 +179,9 @@ export class TunerDspEngine {
     if (this.config.specShowTracks) {
       this.trackHop++
       if (this.trackHop % 3 === 0) {
-        const trackMin = Math.max(this.config.analysisFMinHz, this.config.specFMinHz)
-        const trackMax = Math.min(
-          this.config.analysisFMaxHz,
-          this.config.specFMaxHz,
-          sampleRate * 0.49,
-        )
+        // Pitch tracks follow the analysis band, not the Spec view window.
+        const trackMin = this.config.analysisFMinHz
+        const trackMax = Math.min(this.config.analysisFMaxHz, sampleRate * 0.49)
         const { peaks } = multiF0(b, sampleRate, {
           a4Hz: this.config.a4Hz,
           maxPeaks: 2,

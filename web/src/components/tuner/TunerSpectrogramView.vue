@@ -4,7 +4,11 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { SpectrogramRing } from '../../audio/tuner/spectrogramRing'
-import { fractionAtHz } from '../../audio/tuner/spectrogramRing'
+import {
+  fractionAtHz,
+  hzAtFraction,
+  resampleSpectrogramColumn,
+} from '../../audio/tuner/spectrogramRing'
 import {
   SPECTROGRAM_COLORMAPS,
   spectrogramColorRgb,
@@ -17,17 +21,28 @@ import {
   type DigitalTunerPrefs,
   type PitchRangeId,
   type SpectrogramResolution,
+  type SpectrogramScrollSpeed,
 } from '../../lib/preferences/digitalTuner'
 import type { SpectrogramFreqScale } from '../../audio/tuner/spectrogramRing'
-import { matchPitchRangeId, PITCH_RANGE_PRESETS } from '../../domain/tuner/pitchRange'
+import {
+  matchPitchRangeId,
+  panPitchBand,
+  PITCH_RANGE_PRESETS,
+  zoomPitchBand,
+} from '../../domain/tuner/pitchRange'
 import { formatDisplayCents } from '../../domain/tuner/displayCents'
+import { formatFundamentalHz } from '../../domain/tuner/noteDisplayParts'
 import { noteFromHz } from '../../domain/tuner/noteFromHz'
-import { scaleGuideLinesInBand } from '../../domain/tuner/scaleGuideLines'
+import {
+  layoutGuideAxisLabels,
+  scaleGuideLinesInBand,
+} from '../../domain/tuner/scaleGuideLines'
 import {
   cancelScheduledTunerPaint,
   scheduleTunerPaint,
   sizeTunerCanvas,
 } from '../../lib/tuner/canvasPaint'
+import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
 import TunerChordStatusStrip from './TunerChordStatusStrip.vue'
 
 const props = withDefaults(
@@ -54,6 +69,10 @@ const props = withDefaults(
 const emit = defineEmits<{
   clear: []
   patch: [Partial<DigitalTunerPrefs>]
+  /** Sustain reference tone while the pointer is down (readout mode). */
+  holdPeakStart: [hz: number[]]
+  holdPeakMove: [hz: number]
+  holdPeakEnd: []
 }>()
 
 const PC_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
@@ -70,12 +89,69 @@ let lastHeatGen = -1
 let lastHeatCols = -1
 let lastHeatBins = -1
 let lastHeatMap: SpectrogramColormap | null = null
+let lastHeatViewMin = -1
+let lastHeatViewMax = -1
+let lastHeatViewScale: string | null = null
+/** Reused buffer when resampling capture columns into the view window. */
+let viewColBuf: Float32Array | null = null
+/** Vertical pan — pointer-down origin + band at press (any preset → Custom). */
+let panDrag: { startY: number; minHz: number; maxHz: number; pointerId: number } | null = null
+/**
+ * Edit Window mode — drag/scroll pans & zooms the frequency band.
+ * When off, press-hold sounds the pitch under the cursor (FFT parity).
+ */
+const editWindow = ref(false)
+/** True while press-hold is sustaining a reference tone. */
+const holdingTone = ref(false)
+/** Readout cursor — CSS y in the canvas (null when pointer left). */
+const cursorY = ref<number | null>(null)
+
+function viewAxis() {
+  return {
+    fMinHz: props.prefs.specFMinHz,
+    fMaxHz: props.prefs.specFMaxHz,
+    scale: props.prefs.specFreqScale === 'linear' ? ('linear' as const) : ('log' as const),
+  }
+}
 
 function requestPaint(): void {
   scheduleTunerPaint(paintKey, paint)
 }
 
-const freqPreset = computed(() => matchPitchRangeId(props.prefs.specFMinHz, props.prefs.specFMaxHz))
+function clearReadoutCursor(): void {
+  if (cursorY.value == null) return
+  cursorY.value = null
+  requestPaint()
+}
+
+function setReadoutCursorFromClientY(clientY: number): void {
+  const canvas = canvasRef.value
+  if (!canvas) return
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.height > 0)) return
+  cursorY.value = Math.max(0, Math.min(rect.height, clientY - rect.top))
+  requestPaint()
+}
+
+const freqPreset = computed(() =>
+  props.prefs.pitchRangeId === 'custom'
+    ? 'custom'
+    : matchPitchRangeId(props.prefs.specFMinHz, props.prefs.specFMaxHz),
+)
+
+/** Footer range — note names when guides are on, else Hz. */
+const bandHint = computed(() => {
+  const lo = props.prefs.specFMinHz
+  const hi = props.prefs.specFMaxHz
+  if (props.prefs.scaleMode === 'off') {
+    return `${Math.round(lo)}–${Math.round(hi)} Hz`
+  }
+  const a4 = props.a4Hz ?? 440
+  const nLo = noteFromHz(lo, a4)?.name
+  const nHi = noteFromHz(hi, a4)?.name
+  if (nLo && nHi) return `${nLo}–${nHi}`
+  return `${Math.round(lo)}–${Math.round(hi)} Hz`
+})
 
 const trackChips = computed(() => {
   const win = props.windowCents
@@ -106,8 +182,20 @@ function setScale(scale: SpectrogramFreqScale): void {
 function setGrid(on: boolean): void {
   emit('patch', { specGridlines: on })
 }
+function setGuideLines(on: boolean): void {
+  emit('patch', { specGuideLines: on })
+}
 function setTracks(on: boolean): void {
   emit('patch', { specShowTracks: on })
+}
+function setScrollSpeed(speed: SpectrogramScrollSpeed): void {
+  emit('patch', { specScrollSpeed: speed })
+}
+
+function endHoldTone(): void {
+  if (!holdingTone.value) return
+  holdingTone.value = false
+  emit('holdPeakEnd')
 }
 function setColormap(map: SpectrogramColormap): void {
   emit('patch', { specColormap: map })
@@ -116,8 +204,195 @@ function setResolution(res: SpectrogramResolution): void {
   emit('patch', { specResolution: res })
 }
 function setFreqPreset(id: string): void {
-  if (id === 'custom') return
+  if (id === 'custom') {
+    emit(
+      'patch',
+      prefsForPitchRange('custom', props.prefs.specFMinHz, props.prefs.specFMaxHz),
+    )
+    return
+  }
   emit('patch', prefsForPitchRange(id as PitchRangeId))
+}
+
+function applyCustomBand(minHz: number, maxHz: number): void {
+  emit('patch', prefsForPitchRange('custom', minHz, maxHz))
+}
+
+function bandScale(): SpectrogramFreqScale {
+  return props.prefs.specFreqScale === 'linear' ? 'linear' : 'log'
+}
+
+function hzAtClientY(clientY: number): number | null {
+  const canvas = canvasRef.value
+  if (!canvas) return null
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.height > 0)) return null
+  const t = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+  return hzAtFraction(viewAxis(), t)
+}
+
+function onCanvasWheel(ev: WheelEvent): void {
+  if (!editWindow.value) return
+  ev.preventDefault()
+  const anchor = hzAtClientY(ev.clientY) ?? undefined
+  // Wheel up → zoom in (narrower band); wheel down → widen toward full hearing.
+  const factor = Math.exp(ev.deltaY * 0.0018)
+  const next = zoomPitchBand(props.prefs.specFMinHz, props.prefs.specFMaxHz, {
+    factor,
+    anchorHz: anchor,
+    scale: bandScale(),
+  })
+  applyCustomBand(next.minHz, next.maxHz)
+}
+
+function onCanvasPointerDown(ev: PointerEvent): void {
+  if (ev.button !== 0) return
+  setReadoutCursorFromClientY(ev.clientY)
+  const canvas = canvasRef.value
+  if (!canvas) return
+
+  if (editWindow.value) {
+    panDrag = {
+      startY: ev.clientY,
+      minHz: props.prefs.specFMinHz,
+      maxHz: props.prefs.specFMaxHz,
+      pointerId: ev.pointerId,
+    }
+    try {
+      canvas.setPointerCapture(ev.pointerId)
+    } catch {
+      /* ignore */
+    }
+    return
+  }
+
+  const hz = hzAtClientY(ev.clientY)
+  if (hz == null) return
+  holdingTone.value = true
+  try {
+    canvas.setPointerCapture(ev.pointerId)
+  } catch {
+    /* ignore */
+  }
+  emit('holdPeakStart', [hz])
+  ev.preventDefault()
+}
+
+function onCanvasPointerMove(ev: PointerEvent): void {
+  setReadoutCursorFromClientY(ev.clientY)
+  if (editWindow.value) {
+    if (!panDrag || panDrag.pointerId !== ev.pointerId) return
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    if (!(rect.height > 0)) return
+    // Drag down → window moves toward higher frequencies (top of plot).
+    const deltaFraction = (ev.clientY - panDrag.startY) / rect.height
+    const next = panPitchBand(panDrag.minHz, panDrag.maxHz, {
+      deltaFraction,
+      scale: bandScale(),
+    })
+    applyCustomBand(next.minHz, next.maxHz)
+    return
+  }
+  if (!holdingTone.value || !(ev.buttons & 1)) return
+  const hz = hzAtClientY(ev.clientY)
+  if (hz != null) emit('holdPeakMove', hz)
+}
+
+function onCanvasPointerUp(ev: PointerEvent): void {
+  if (editWindow.value) {
+    if (panDrag && panDrag.pointerId === ev.pointerId) panDrag = null
+  } else {
+    endHoldTone()
+  }
+  try {
+    canvasRef.value?.releasePointerCapture?.(ev.pointerId)
+  } catch {
+    /* ignore */
+  }
+}
+
+function onCanvasPointerLeave(ev: PointerEvent): void {
+  if (editWindow.value) {
+    if (panDrag) return
+    clearReadoutCursor()
+    return
+  }
+  if (holdingTone.value) {
+    if (canvasRef.value?.hasPointerCapture?.(ev.pointerId)) return
+    endHoldTone()
+  }
+  if (!holdingTone.value) clearReadoutCursor()
+}
+
+function paintReadoutCursor(
+  ctx: CanvasRenderingContext2D,
+  opts: { cssW: number; cssH: number; fontPx: number },
+): void {
+  const y = cursorY.value
+  if (y == null) return
+  const view = viewAxis()
+  const t = 1 - Math.max(0, Math.min(1, opts.cssH > 0 ? y / opts.cssH : 0))
+  const useHz = hzAtFraction(view, t)
+  if (!(useHz > 0)) return
+
+  const nf = noteFromHz(useHz, props.a4Hz)
+  const note = nf?.name ?? '—'
+  const cents = nf != null ? formatDisplayCents(nf.cents, { clarity: 0.95 }) : '—'
+  const hzText = formatFundamentalHz(useHz)
+  const line1 = `${note}  ${cents}`
+  const line2 = hzText
+
+  ctx.save()
+  ctx.strokeStyle = 'rgba(94,234,212,0.9)'
+  ctx.globalAlpha = 0.9
+  ctx.lineWidth = 1.5
+  ctx.setLineDash([5, 4])
+  ctx.beginPath()
+  ctx.moveTo(0, Math.round(y) + 0.5)
+  ctx.lineTo(opts.cssW, Math.round(y) + 0.5)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.globalAlpha = 1
+  ctx.fillStyle = 'rgba(94,234,212,0.95)'
+  ctx.beginPath()
+  ctx.arc(opts.cssW - 10, y, opts.cssH < 160 ? 3 : 4, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.font = `700 ${opts.fontPx}px system-ui, sans-serif`
+  const w1 = ctx.measureText(line1).width
+  ctx.font = `600 ${Math.max(9, opts.fontPx - 1)}px system-ui, sans-serif`
+  const w2 = ctx.measureText(line2).width
+  const boxW = Math.max(w1, w2) + 14
+  const boxH = opts.fontPx * 2 + 14
+  let boxX = opts.cssW - boxW - 12
+  boxX = Math.max(4, boxX)
+  let boxY = y - boxH - 8
+  if (boxY < 4) boxY = y + 8
+  if (boxY + boxH > opts.cssH - 4) boxY = Math.max(4, opts.cssH - boxH - 4)
+
+  ctx.fillStyle = 'rgba(0,0,0,0.72)'
+  ctx.strokeStyle = 'rgba(94,234,212,0.85)'
+  ctx.lineWidth = 1.25
+  ctx.beginPath()
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(boxX, boxY, boxW, boxH, 6)
+  } else {
+    ctx.rect(boxX, boxY, boxW, boxH)
+  }
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = '#fff'
+  ctx.font = `700 ${opts.fontPx}px system-ui, sans-serif`
+  ctx.fillText(line1, boxX + 7, boxY + 5)
+  ctx.font = `600 ${Math.max(9, opts.fontPx - 1)}px system-ui, sans-serif`
+  ctx.fillStyle = 'rgba(94,234,212,0.95)'
+  ctx.fillText(line2, boxX + 7, boxY + 5 + opts.fontPx + 3)
+  ctx.restore()
 }
 
 function ensureHeatCanvas(iw: number, ih: number): OffscreenCanvas | HTMLCanvasElement {
@@ -156,6 +431,7 @@ function paint(): void {
   const ring = props.ring
   const cols = ring.columns
   const map = props.prefs.specColormap
+  const view = viewAxis()
   const visible = Math.min(cols.length, ring.maxColumns)
   const start = Math.max(0, cols.length - visible)
   const paintGen = props.paintGen ?? 0
@@ -165,6 +441,9 @@ function paint(): void {
       visible !== lastHeatCols ||
       ring.binCount !== lastHeatBins ||
       map !== lastHeatMap ||
+      view.fMinHz !== lastHeatViewMin ||
+      view.fMaxHz !== lastHeatViewMax ||
+      view.scale !== lastHeatViewScale ||
       !heat)
 
   if (visible > 0) {
@@ -174,11 +453,21 @@ function paint(): void {
       if (!heat || heat.width !== iw || heat.height !== ih) {
         heat = new ImageData(iw, ih)
       }
+      if (!viewColBuf || viewColBuf.length !== ih) {
+        viewColBuf = new Float32Array(ih)
+      }
       const data = heat.data
+      const capture = {
+        binCount: ring.binCount,
+        fMinHz: ring.fMinHz,
+        fMaxHz: ring.fMaxHz,
+        scale: ring.scale,
+      }
       for (let i = 0; i < visible; i++) {
         const col = cols[start + i]!
+        resampleSpectrogramColumn(col, capture, view, viewColBuf)
         for (let b = 0; b < ih; b++) {
-          const [r, g, bl] = spectrogramColorRgb(col[b] ?? 0, map)
+          const [r, g, bl] = spectrogramColorRgb(viewColBuf[b] ?? 0, map)
           // ImageData y=0 is top; spectrogram low freq at bottom.
           const y = ih - 1 - b
           const o = (y * iw + i) * 4
@@ -195,6 +484,9 @@ function paint(): void {
       lastHeatCols = visible
       lastHeatBins = ih
       lastHeatMap = map
+      lastHeatViewMin = view.fMinHz
+      lastHeatViewMax = view.fMaxHz
+      lastHeatViewScale = view.scale
     }
     if (heatCanvas) {
       // Always scroll: fixed column pitch; paint from the right (no stretch-at-start).
@@ -214,22 +506,46 @@ function paint(): void {
   const win = Math.max(1, props.windowCents)
   const a4 = props.a4Hz
 
-  // Scale-note bars across the full width
+  // Scale-note bars across the full width (+ note-name axis when guides are on)
+  const guidesOn = props.prefs.scaleMode !== 'off'
   const guides = scaleGuideLinesInBand({
-    fMinHz: ring.fMinHz,
-    fMaxHz: ring.fMaxHz,
+    fMinHz: view.fMinHz,
+    fMaxHz: view.fMaxHz,
     a4Hz: a4,
     keyPc: props.prefs.keyPc,
     scaleMode: props.prefs.scaleMode,
   })
-  for (const g of guides) {
-    const y = cssH - fractionAtHz(ring, g.hz) * cssH
-    ctx.strokeStyle = g.tonic ? 'rgba(94,234,212,0.45)' : 'rgba(255,255,255,0.16)'
-    ctx.lineWidth = g.tonic ? 1.4 : 1
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.lineTo(cssW, y)
-    ctx.stroke()
+  if (guidesOn && props.prefs.specGuideLines) {
+    for (const g of guides) {
+      const y = cssH - fractionAtHz(view, g.hz) * cssH
+      ctx.strokeStyle = g.tonic ? 'rgba(94,234,212,0.45)' : 'rgba(255,255,255,0.16)'
+      ctx.lineWidth = g.tonic ? 1.4 : 1
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(cssW, y)
+      ctx.stroke()
+    }
+  }
+  if (guidesOn && cssH >= 100 && !(props.glance && cssH < 160)) {
+    const axisFont = Math.max(9, fontPx - 1)
+    ctx.font = `600 ${axisFont}px system-ui, sans-serif`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    const placed = layoutGuideAxisLabels(guides, {
+      xForHz: (hz) => cssH - fractionAtHz(view, hz) * cssH,
+      width: cssH,
+      minGapPx: axisFont + 1,
+      // Vertical axis — pack by row height, not string width.
+      measureAlongAxis: () => axisFont + 2,
+    })
+    for (const { x: y, text, tonic } of placed) {
+      const tw = ctx.measureText(text).width
+      ctx.fillStyle = 'rgba(0,0,0,0.45)'
+      ctx.fillRect(2, y - axisFont / 2 - 1, tw + 6, axisFont + 2)
+      ctx.fillStyle = tonic ? 'rgba(94,234,212,0.95)' : 'rgba(255,255,255,0.72)'
+      ctx.font = `${tonic ? 700 : 600} ${axisFont}px system-ui, sans-serif`
+      ctx.fillText(text, 5, y)
+    }
   }
 
   if (props.prefs.specShowTracks && props.tracks.length) {
@@ -254,8 +570,13 @@ function paint(): void {
       let started = false
       for (const p of track.points) {
         if (p.col < start) continue
+        const frac = fractionAtHz(view, p.hz)
+        if (frac < 0 || frac > 1) {
+          started = false
+          continue
+        }
         const x = offsetX + (p.col - start) * cssColW + cssColW * 0.5
-        const y = cssH - fractionAtHz(ring, p.hz) * cssH
+        const y = cssH - frac * cssH
         if (!started) {
           ctx.moveTo(x, y)
           started = true
@@ -264,9 +585,16 @@ function paint(): void {
       if (started) ctx.stroke()
 
       const label = track.label ?? nf?.name ?? null
-      if (label && last.col >= start && !(props.glance && cssH < 200)) {
+      const lastFrac = fractionAtHz(view, last.hz)
+      if (
+        label &&
+        last.col >= start &&
+        lastFrac >= 0 &&
+        lastFrac <= 1 &&
+        !(props.glance && cssH < 200)
+      ) {
         const x = offsetX + (last.col - start) * cssColW + 4
-        const y = cssH - fractionAtHz(ring, last.hz) * cssH
+        const y = cssH - lastFrac * cssH
         ctx.font = `bold ${fontPx}px system-ui, sans-serif`
         ctx.fillStyle = 'rgba(0,0,0,0.55)'
         const tw = ctx.measureText(label).width
@@ -283,14 +611,17 @@ function paint(): void {
     }
   }
 
-  if (props.prefs.specGridlines && cssH >= 100) {
+  // Hz grid only when note guides are off — otherwise the axis is note names.
+  if (props.prefs.specGridlines && !guidesOn && cssH >= 100) {
     ctx.strokeStyle = 'rgba(255,255,255,0.12)'
     ctx.fillStyle = 'rgba(255,255,255,0.5)'
     ctx.lineWidth = 1
     ctx.font = `${Math.max(9, fontPx - 2)}px system-ui, sans-serif`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
     const dense = cssH >= 220 && cssW >= 420
     const marks =
-      ring.scale === 'log'
+      view.scale === 'log'
         ? dense
           ? [100, 200, 300, 400, 600, 800, 1000, 1500, 2000]
           : [100, 200, 400, 800, 1600]
@@ -298,8 +629,8 @@ function paint(): void {
           ? [100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000]
           : [100, 200, 400, 800, 1200]
     for (const hz of marks) {
-      if (hz < ring.fMinHz || hz > ring.fMaxHz) continue
-      const y = cssH - fractionAtHz(ring, hz) * cssH
+      if (hz < view.fMinHz || hz > view.fMaxHz) continue
+      const y = cssH - fractionAtHz(view, hz) * cssH
       ctx.beginPath()
       ctx.moveTo(0, y)
       ctx.lineTo(cssW, y)
@@ -308,6 +639,8 @@ function paint(): void {
       ctx.fillText(label, 4, y - 2)
     }
   }
+
+  paintReadoutCursor(ctx, { cssW, cssH, fontPx })
 }
 
 onMounted(() => {
@@ -318,26 +651,62 @@ onMounted(() => {
   }
 })
 onUnmounted(() => {
+  panDrag = null
+  endHoldTone()
   cancelScheduledTunerPaint(paintKey)
   ro?.disconnect()
   ro = null
   cachedCtx = null
 })
 watch(
-  () => [props.paintGen, props.ring.columns.length, props.tracks, props.prefs, props.paused] as const,
+  () =>
+    [
+      props.paintGen,
+      props.ring.columns.length,
+      props.tracks,
+      props.prefs,
+      props.paused,
+      cursorY.value,
+      editWindow.value,
+    ] as const,
   () => requestPaint(),
   { deep: true },
 )
+
+watch(editWindow, (on) => {
+  panDrag = null
+  if (on) endHoldTone()
+})
 </script>
 
 <template>
-  <section class="spec" :class="{ glance }" aria-label="Spectrogram">
+  <section class="spec" :class="{ glance }" :aria-label="TUNER_SURFACE_LABELS.spectrogram">
     <div v-if="!glance" class="head">
-      <h2 class="title">Analyze · Spectrogram</h2>
-      <button type="button" class="btn" @click="$emit('clear')">Clear</button>
+      <h2 class="title">{{ tunerAnalyzeHeading('spectrogram') }}</h2>
     </div>
 
-    <div v-if="!glance" class="controls" role="group" aria-label="Spectrogram options">
+    <div
+      v-if="!glance"
+      class="controls"
+      role="group"
+      :aria-label="`${TUNER_SURFACE_LABELS.spectrogram} options`"
+    >
+      <button
+        type="button"
+        class="btn edit-win"
+        :class="{ on: editWindow }"
+        :title="
+          editWindow
+            ? 'Done editing — move to read note + Hz'
+            : 'Edit frequency window — drag to pan, scroll to zoom'
+        "
+        :aria-pressed="editWindow"
+        @click="editWindow = !editWindow"
+      >
+        <span class="edit-win-sizer" aria-hidden="true">Edit window</span>
+        <span class="edit-win-label">{{ editWindow ? 'Done' : 'Edit window' }}</span>
+      </button>
+      <button type="button" class="btn" @click="$emit('clear')">Clear</button>
       <label class="ctrl">
         <span>Freq axis</span>
         <select
@@ -367,6 +736,19 @@ watch(
           <option value="medium">Medium</option>
           <option value="fine">Fine</option>
           <option value="ultra">Ultra</option>
+        </select>
+      </label>
+      <label class="ctrl">
+        <span>Scroll</span>
+        <select
+          :value="prefs.specScrollSpeed"
+          @change="
+            setScrollSpeed(($event.target as HTMLSelectElement).value as SpectrogramScrollSpeed)
+          "
+        >
+          <option value="slow">Slow</option>
+          <option value="medium">Medium</option>
+          <option value="fast">Fast</option>
         </select>
       </label>
       <label class="ctrl">
@@ -405,6 +787,15 @@ watch(
           <option v-for="(n, i) in PC_NAMES" :key="`root-${n}`" :value="i">{{ n }}</option>
         </select>
       </label>
+      <label class="check" :class="{ inert: prefs.scaleMode === 'off' }">
+        <input
+          type="checkbox"
+          :checked="prefs.specGuideLines"
+          :disabled="prefs.scaleMode === 'off'"
+          @change="setGuideLines(($event.target as HTMLInputElement).checked)"
+        />
+        Guide lines
+      </label>
       <label class="check">
         <input
           type="checkbox"
@@ -423,7 +814,27 @@ watch(
       </label>
     </div>
 
-    <canvas ref="canvasRef" class="canvas" />
+    <canvas
+      ref="canvasRef"
+      class="canvas"
+      :class="{ editing: editWindow }"
+      :title="
+        editWindow
+          ? 'Drag to pan · scroll to zoom (switches Window to Custom)'
+          : 'Press and hold to sound the pitch under the cursor'
+      "
+      :aria-label="
+        editWindow
+          ? 'Spectrogram — editing frequency window'
+          : 'Spectrogram — press and hold to sound pitch under the cursor'
+      "
+      @wheel="onCanvasWheel"
+      @pointerdown="onCanvasPointerDown"
+      @pointermove="onCanvasPointerMove"
+      @pointerup="onCanvasPointerUp"
+      @pointercancel="onCanvasPointerUp"
+      @pointerleave="onCanvasPointerLeave"
+    />
 
     <ul
       class="track-strip"
@@ -454,7 +865,11 @@ watch(
     />
     <p v-if="!glance" class="hint">
       Green = in tune · Teal = held · Amber = tracking ·
-      {{ Math.round(prefs.specFMinHz) }}–{{ Math.round(prefs.specFMaxHz) }} Hz
+      {{ bandHint }}
+      <template v-if="editWindow"> · Editing: drag to pan · scroll to zoom</template>
+      <template v-else>
+        · Hold canvas to sound pitch · Edit window to pan/zoom
+      </template>
     </p>
   </section>
 </template>
@@ -488,6 +903,18 @@ watch(
 .btn.on {
   border-color: var(--accent);
   color: var(--accent);
+}
+.edit-win {
+  display: inline-grid;
+  place-items: center;
+}
+.edit-win-sizer,
+.edit-win-label {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+.edit-win-sizer {
+  visibility: hidden;
 }
 .controls {
   display: flex;
@@ -585,6 +1012,9 @@ watch(
   min-height: 36px;
   color: var(--text);
 }
+.check.inert {
+  opacity: 0.45;
+}
 .canvas {
   display: block;
   box-sizing: border-box;
@@ -593,6 +1023,12 @@ watch(
   border-radius: 8px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, #0b0b0c 82%, var(--surface));
+  touch-action: none;
+  cursor: crosshair;
+}
+.canvas.editing {
+  cursor: ns-resize;
+  outline: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 @supports not (height: 1svh) {
   .canvas {

@@ -2,7 +2,16 @@
 /**
  * Digital Tuner shell (Labs) — Tune | Analyze + canvas stages.
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+} from 'vue'
 import { usePreferencesStore } from '../stores/preferences'
 import { useTunerCapture } from '../composables/useTunerCapture'
 import { useTunerLayout } from '../composables/useTunerLayout'
@@ -12,6 +21,10 @@ import { isInTuneCents } from '../domain/tuner/displayCents'
 import { tuneReadingFromHz } from '../domain/tuner/tuneTarget'
 import { tunerLegendLabel } from '../domain/tuner/legendLabel'
 import { displayBinsForFftSize, type TunerDspResult } from '../audio/tuner/tunerDspProtocol'
+import {
+  SPEC_CAPTURE_FMAX_HZ,
+  SPEC_CAPTURE_FMIN_HZ,
+} from '../audio/tuner/spectrogramRing'
 import { useTunerSpectrogram } from '../composables/useTunerSpectrogram'
 import { useTunerFftSession } from '../composables/useTunerFftSession'
 import { useTunerSessionStats } from '../composables/useTunerSessionStats'
@@ -21,8 +34,13 @@ import {
 } from '../composables/useTunerAnalyzeSurface'
 import { toGlanceSurface } from '../domain/tuner/glanceSurface'
 import {
+  TUNER_SURFACE_LABELS,
+  TUNER_SURFACE_TAB_LABELS,
+} from '../domain/tuner/surfaceLabels'
+import {
   SPEC_ANALYSIS_SAMPLES,
   SPEC_RESOLUTION_BINS,
+  SPEC_SCROLL_HOP_EVERY,
   clampPitchSmoothMs,
   type DigitalTunerPrefs,
 } from '../lib/preferences/digitalTuner'
@@ -33,11 +51,17 @@ const TunerFftView = defineAsyncComponent(() => import('../components/tuner/Tune
 const TunerSpectrogramView = defineAsyncComponent(
   () => import('../components/tuner/TunerSpectrogramView.vue'),
 )
+const TunerOscilloscopeView = defineAsyncComponent(
+  () => import('../components/tuner/TunerOscilloscopeView.vue'),
+)
 const TunerSessionStrip = defineAsyncComponent(
   () => import('../components/tuner/TunerSessionStrip.vue'),
 )
 const TunerSettingsSheet = defineAsyncComponent(
   () => import('../components/tuner/TunerSettingsSheet.vue'),
+)
+const TunerExportSheet = defineAsyncComponent(
+  () => import('../components/tuner/TunerExportSheet.vue'),
 )
 const TunerGlanceOverlay = defineAsyncComponent(
   () => import('../components/tuner/TunerGlanceOverlay.vue'),
@@ -51,11 +75,17 @@ const refTone = useTunerReferenceTone({
 })
 
 const settingsOpen = ref(false)
+const exportOpen = ref(false)
 const glanceOpen = ref(false)
 const reducedMotion = ref(false)
-/** Freeze = pause the live Analyze canvas (FFT / Spec only). */
+/** Freeze = pause the live Analyze canvas (FFT / Spec / Oscilloscope). */
 const fftPaused = ref(false)
 const specPaused = ref(false)
+const oscPaused = ref(false)
+/** Latest mic hop for Oscilloscope (copied off the worklet message). */
+const oscHop = shallowRef<Float32Array | null>(null)
+const oscSampleRate = ref(48_000)
+let removeWaveformListener: (() => void) | null = null
 let removeDspListener: (() => void) | null = null
 let forceNextFftSmooth = false
 
@@ -79,8 +109,17 @@ const PRIMARY_TABS = [
   { id: 'analyze' as const, label: 'Analyze' },
 ]
 const ANALYZE_TABS = [
-  { id: 'fft' as const, label: 'FFT' },
-  { id: 'spectrogram' as const, label: 'Spec' },
+  { id: 'fft' as const, label: TUNER_SURFACE_TAB_LABELS.fft, title: TUNER_SURFACE_LABELS.fft },
+  {
+    id: 'spectrogram' as const,
+    label: TUNER_SURFACE_TAB_LABELS.spectrogram,
+    title: TUNER_SURFACE_LABELS.spectrogram,
+  },
+  {
+    id: 'oscilloscope' as const,
+    label: TUNER_SURFACE_TAB_LABELS.oscilloscope,
+    title: TUNER_SURFACE_LABELS.oscilloscope,
+  },
 ]
 
 const live = computed(() => ({
@@ -166,11 +205,18 @@ const fftEnabled = computed(() => surface.value === 'fft' && capture.running.val
 const specEnabled = computed(() => surface.value === 'spectrogram' && capture.running.value)
 /** Freeze only applies to Analyze canvases. */
 const analyzeCanFreeze = computed(
-  () => capture.running.value && (surface.value === 'fft' || surface.value === 'spectrogram'),
+  () =>
+    capture.running.value &&
+    (surface.value === 'fft' ||
+      surface.value === 'spectrogram' ||
+      surface.value === 'oscilloscope'),
 )
-const analyzeFrozen = computed(() =>
-  surface.value === 'spectrogram' ? specPaused.value : surface.value === 'fft' ? fftPaused.value : false,
-)
+const analyzeFrozen = computed(() => {
+  if (surface.value === 'spectrogram') return specPaused.value
+  if (surface.value === 'fft') return fftPaused.value
+  if (surface.value === 'oscilloscope') return oscPaused.value
+  return false
+})
 /** Accumulate whenever mic runs — including 10-ft so the phrase graph stays live. */
 const sessionEnabled = computed(() => capture.running.value)
 const sessionStats = useTunerSessionStats({
@@ -185,6 +231,7 @@ const { spectrum: fftSpectrum, applyDsp: applyFftDsp } = useTunerFftSession({
   prefs: tunerPrefs,
   enabled: fftEnabled,
   paused: fftPaused,
+  a4Hz,
 })
 
 const fftPeaksForChord = computed(() =>
@@ -240,8 +287,8 @@ function syncDspConfig(): void {
       fftPaused: fftPaused.value,
       specPaused: specPaused.value,
     }),
-    // Mono for Tune + session strip; skip on FFT/Spec to save worker budget.
-    monoEnabled: surf === 'hidden',
+    // Mono for Tune + Oscilloscope note readout; skip on FFT/Spec to save budget.
+    monoEnabled: surf === 'hidden' || surf === 'oscilloscope',
     salienceFloor: p.multiF0SalienceFloor,
     fftSize: p.fftSize,
     fftDisplayBins: displayBinsForFftSize(p.fftSize),
@@ -252,10 +299,12 @@ function syncDspConfig(): void {
     analysisFMaxHz: p.pitchFMaxHz,
     specAnalysisSamples: SPEC_ANALYSIS_SAMPLES[p.specResolution],
     specBinCount: SPEC_RESOLUTION_BINS[p.specResolution],
-    specFMinHz: p.specFMinHz,
-    specFMaxHz: p.specFMaxHz,
-    specFreqScale: p.specFreqScale,
+    // Capture the full Spec document band on a log axis; UI window/scale are paint-time only.
+    specFMinHz: SPEC_CAPTURE_FMIN_HZ,
+    specFMaxHz: SPEC_CAPTURE_FMAX_HZ,
+    specFreqScale: 'log',
     specShowTracks: p.specShowTracks,
+    specScrollHopEvery: SPEC_SCROLL_HOP_EVERY[p.specScrollSpeed],
   })
 }
 
@@ -295,6 +344,18 @@ async function onFftPlayPeak(hz: number): Promise<void> {
   await refTone.playHzChord([hz], 0.9)
 }
 
+async function onFftHoldStart(hzList: number[]): Promise<void> {
+  await refTone.startHzTone(hzList)
+}
+
+function onFftHoldMove(hz: number): void {
+  refTone.setHzTone(hz)
+}
+
+function onFftHoldEnd(): void {
+  refTone.stopHzTone()
+}
+
 async function onFftAudition(hzList: number[]): Promise<void> {
   const { auditionRegionFromPeaks } = await import('../audio/tuner/regionAudition')
   const region = auditionRegionFromPeaks(hzList)
@@ -302,30 +363,59 @@ async function onFftAudition(hzList: number[]): Promise<void> {
   await refTone.playHzChord(region.hz, region.durationSec)
 }
 
-async function downloadExport(): Promise<void> {
+async function onExport(opts: {
+  format: 'png' | 'csv' | 'json'
+  timeSteps: number
+  freqBuckets: number
+  timeRange: 'all' | 'recent'
+  freqRange: 'window' | 'full'
+}): Promise<void> {
   const { downloadTunerExport } = await import('../domain/tuner/downloadExport')
-  downloadTunerExport({
-    surface: surface.value,
-    a4Hz: a4Hz.value,
-    prefs: tunerPrefs.value,
-    fftPeaks: fftSpectrum.value?.peaks ?? [],
-    chordScore: spectrumChordScore.value,
-    reading: reading.value,
-  })
+  // Spec publishes every other 1024-sample hop ≈ 2 * 1024 / 48k ≈ 43 ms.
+  const specColumnSec = (2 * 1024) / 48_000
+  const canvasRoot =
+    glanceOpen.value
+      ? document.querySelector('.glance')
+      : document.querySelector('.tuner')
+  try {
+    await downloadTunerExport({
+      format: opts.format,
+      surface: surface.value,
+      a4Hz: a4Hz.value,
+      prefs: tunerPrefs.value,
+      fftPeaks: fftSpectrum.value?.peaks ?? [],
+      fftSpectrum: fftSpectrum.value,
+      chordScore: spectrumChordScore.value,
+      reading: reading.value,
+      specRing: specRing.value,
+      specColumnSec,
+      timeSteps: opts.timeSteps,
+      freqBuckets: opts.freqBuckets,
+      timeRange: opts.timeRange,
+      freqRange: opts.freqRange,
+      canvasRoot,
+      pngMinWidth: 1200,
+    })
+  } catch (err) {
+    console.warn('Tuner export failed', err)
+  }
 }
 
-/** Pause / resume the current Analyze surface (FFT or Spec). */
+/** Pause / resume the current Analyze surface (FFT / Spec / Oscilloscope). */
 function toggleFreeze(): void {
   if (!analyzeCanFreeze.value) return
   if (surface.value === 'fft') toggleFftPause()
   else if (surface.value === 'spectrogram') {
     specPaused.value = !specPaused.value
     syncDspConfig()
+  } else if (surface.value === 'oscilloscope') {
+    oscPaused.value = !oscPaused.value
   }
 }
 
 async function enterGlance(): Promise<void> {
   settingsOpen.value = false
+  exportOpen.value = false
   await ensureListening()
   if (!capture.running.value) return
   const next = toGlanceSurface(surface.value)
@@ -391,13 +481,18 @@ function onKeydown(ev: KeyboardEvent): void {
   const tag = (ev.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
   if (ev.key === 'Escape') {
-    if (glanceOpen.value) {
-      exitGlance()
+    if (exportOpen.value) {
+      exportOpen.value = false
       ev.preventDefault()
       return
     }
     if (settingsOpen.value) {
       settingsOpen.value = false
+      ev.preventDefault()
+      return
+    }
+    if (glanceOpen.value) {
+      exitGlance()
       ev.preventDefault()
     }
     return
@@ -474,12 +569,10 @@ watch(
       tunerPrefs.value.keyGridTemperament,
       tunerPrefs.value.customOffsetsCents,
       tunerPrefs.value.specResolution,
-      tunerPrefs.value.specFMinHz,
-      tunerPrefs.value.specFMaxHz,
+      tunerPrefs.value.specScrollSpeed,
       tunerPrefs.value.pitchFMinHz,
       tunerPrefs.value.pitchFMaxHz,
       tunerPrefs.value.pitchRangeId,
-      tunerPrefs.value.specFreqScale,
       tunerPrefs.value.specShowTracks,
       tunerPrefs.value.multiF0SalienceFloor,
     ] as const,
@@ -499,6 +592,11 @@ onMounted(() => {
   void capture.refreshDevices()
   syncAnalysisOpts()
   removeDspListener = capture.addDspListener(onDspResult)
+  removeWaveformListener = capture.addWaveformListener((samples, sr) => {
+    if (surface.value !== 'oscilloscope' || oscPaused.value) return
+    oscHop.value = samples.slice()
+    oscSampleRate.value = sr
+  })
   void ensureListening()
   // Drop sticky 10-ft so a prior session never traps you on reload.
   if (tunerPrefs.value.glanceFullscreen) {
@@ -518,6 +616,8 @@ onUnmounted(() => {
   motionMq = null
   window.removeEventListener('keydown', onKeydown)
   removeDspListener?.()
+  removeWaveformListener?.()
+  removeWaveformListener = null
   refTone.stopAll()
   glanceOpen.value = false
 })
@@ -538,7 +638,7 @@ onUnmounted(() => {
             title="10-foot / Rehearsal fullscreen"
             @click="enterGlance"
           >
-            10-ft
+            10-foot
           </button>
           <button
             v-if="analyzeCanFreeze"
@@ -550,17 +650,18 @@ onUnmounted(() => {
           >
             {{ analyzeFrozen ? 'Frozen' : 'Freeze' }}
           </button>
-          <button type="button" class="btn icon" title="Export snapshot" @click="downloadExport">
+          <button
+            type="button"
+            class="btn icon"
+            title="Export PNG, CSV, or JSON"
+            @click="exportOpen = true"
+          >
             Export
           </button>
         </div>
       </div>
       <p class="privacy">
         On-device only — mic audio never leaves this browser. Analysis clears when you leave.
-      </p>
-      <p v-if="refTone.headphoneHint.value" class="banner" role="status">
-        Headphones recommended while reference tones play — detection pauses to avoid feedback.
-        <button type="button" class="btn link" @click="refTone.dismissHeadphoneHint()">Dismiss</button>
       </p>
       <div class="mode-tabs" role="tablist" aria-label="Tuner mode">
         <button
@@ -592,6 +693,8 @@ onUnmounted(() => {
           role="tab"
           class="mode-tab"
           :class="{ on: surface === m.id }"
+          :title="m.title"
+          :aria-label="m.title"
           :aria-selected="primaryMode === 'analyze' && surface === m.id"
           :tabindex="primaryMode === 'analyze' ? undefined : -1"
           :disabled="primaryMode !== 'analyze'"
@@ -674,6 +777,9 @@ onUnmounted(() => {
         :chord-score="spectrumChordScore"
         :chord-status-label="spectrumChordStatus"
         @play-peak="onFftPlayPeak"
+        @hold-peak-start="onFftHoldStart"
+        @hold-peak-move="onFftHoldMove"
+        @hold-peak-end="onFftHoldEnd"
         @audition-selected="onFftAudition"
         @patch="onSettingsPatch"
       />
@@ -690,6 +796,22 @@ onUnmounted(() => {
         :chord-score="spectrumChordScore"
         :chord-status-label="spectrumChordStatus"
         @clear="clearSpectrogram"
+        @patch="onSettingsPatch"
+        @hold-peak-start="onFftHoldStart"
+        @hold-peak-move="onFftHoldMove"
+        @hold-peak-end="onFftHoldEnd"
+      />
+
+      <TunerOscilloscopeView
+        v-else-if="surface === 'oscilloscope'"
+        :hop="oscHop"
+        :sample-rate="oscSampleRate"
+        :paused="oscPaused"
+        :prefs="tunerPrefs"
+        :a4-hz="a4Hz"
+        :hz="live.hz"
+        :clarity="live.clarity"
+        :window-cents="windowCents"
         @patch="onSettingsPatch"
       />
 
@@ -729,6 +851,13 @@ onUnmounted(() => {
       @patch="onSettingsPatch"
     />
 
+    <TunerExportSheet
+      :open="exportOpen"
+      :surface="surface"
+      @close="exportOpen = false"
+      @export="onExport"
+    />
+
     <Teleport to="body">
       <TunerGlanceOverlay
         v-if="glanceOpen"
@@ -760,12 +889,20 @@ onUnmounted(() => {
         :spec-tracks="specTracks"
         :spec-paint-gen="specPaintGen"
         :spec-paused="specPaused"
+        :osc-hop="oscHop"
+        :osc-sample-rate="oscSampleRate"
+        :osc-paused="oscPaused"
+        :sheet-open="exportOpen || settingsOpen"
         @exit="exitGlance"
         @set-surface="setSurface"
         @toggle-freeze="toggleFreeze"
         @clear-spec="clearSpectrogram"
         @patch="onSettingsPatch"
         @reset-session="sessionStats.reset()"
+        @hold-peak-start="onFftHoldStart"
+        @hold-peak-move="onFftHoldMove"
+        @hold-peak-end="onFftHoldEnd"
+        @open-export="exportOpen = true"
       />
     </Teleport>
   </section>

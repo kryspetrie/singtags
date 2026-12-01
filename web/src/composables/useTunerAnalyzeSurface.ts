@@ -13,10 +13,12 @@ export function analyzeModeForSurface(opts: {
   if (!opts.running) return 'none'
   if (opts.surface === 'fft' && !opts.fftPaused) return 'fft'
   if (opts.surface === 'spectrogram' && !opts.specPaused) return 'spectrogram'
+  // Oscilloscope uses mono F0 + PCM waveform on main — no FFT/Spec DSP mode.
   return 'none'
 }
 
 export function prefetchAnalyzeSurface(next: DigitalTunerPrefs['analyzeSurface']): void {
   if (next === 'fft') void import('../components/tuner/TunerFftView.vue')
   else if (next === 'spectrogram') void import('../components/tuner/TunerSpectrogramView.vue')
+  else if (next === 'oscilloscope') void import('../components/tuner/TunerOscilloscopeView.vue')
 }

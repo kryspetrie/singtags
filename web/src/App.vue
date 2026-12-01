@@ -37,6 +37,7 @@ import {
 import { restoreScrollAfterPwaReload } from './lib/deferredPwaUpdate'
 import { usePwaAppUpdateRegistration } from './composables/usePwaAppUpdateRegistration'
 import { browseScrollIntent } from './router'
+import { isPitchPipePianoLayout } from './audio/pitchPlayer'
 import {
   PRIMARY_NAV_ITEMS,
   availablePrimaryNavSlots,
@@ -104,6 +105,10 @@ watch(
   (msg) => pushStoreError(msg, () => favorites.clearError()),
 )
 const onTagPage = computed(() => route.name === 'tag')
+/** Pitch Pipe piano layout uses the full main column (not the 960px reading measure). */
+const mainWide = computed(
+  () => route.name === 'pitch-pipe' && isPitchPipePianoLayout(prefs.pitchPipeLayout),
+)
 const backLabel = computed(() => tagBackLabel(route))
 const aboutOpen = ref(false)
 const moreOpen = ref(false)
@@ -971,7 +976,7 @@ async function acceptReconnectPrompt(): Promise<void> {
       @done="localReceiveUi.closeGroupPicker()"
     />
     <LocalReceiveDuplicateDialog />
-    <main id="main">
+    <main id="main" :class="{ 'main-wide': mainWide }">
       <RouterView />
     </main>
     <nav
@@ -1576,6 +1581,17 @@ main {
   min-width: 0;
   max-width: 100%;
 }
+/* Full content column — Pitch Pipe piano (and similar wide stages). */
+main.main-wide {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* Keep vertical padding light so the page can fill without a phantom scrollbar. */
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
 .bottom {
   position: fixed;
   left: 0;
@@ -2085,6 +2101,12 @@ main {
     );
     margin-right: auto;
     transition: width 0.18s ease, margin-left 0.18s ease;
+  }
+  .app.desktop-sidebar main.main-wide {
+    width: calc(100% - var(--sidebar-nav-w, 13rem));
+    max-width: none;
+    margin-left: var(--sidebar-nav-w, 13rem);
+    margin-right: 0;
   }
   .app.desktop-sidebar .top-end {
     flex: 0 0 auto;

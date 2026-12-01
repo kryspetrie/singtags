@@ -30,7 +30,7 @@ const deviceDraft = ref<string>('')
 const displayDraft = ref<'needle' | 'strobe' | 'scope'>('needle')
 const strobeStyleDraft = ref<'horizontal' | 'radial'>('horizontal')
 const sessionStripDraft = ref(true)
-const pitchRangeDraft = ref<PitchRangeId>('quartet')
+const pitchRangeDraft = ref<PitchRangeId>('voice')
 
 watch(
   () => [props.open, props.prefs] as const,
@@ -43,7 +43,7 @@ watch(
     displayDraft.value = p.tuneDisplay
     strobeStyleDraft.value = p.strobeStyle
     sessionStripDraft.value = p.sessionStripEnabled
-    pitchRangeDraft.value = p.pitchRangeId === 'custom' ? 'quartet' : p.pitchRangeId
+    pitchRangeDraft.value = p.pitchRangeId === 'custom' ? 'voice' : p.pitchRangeId
   },
   { immediate: true },
 )

@@ -6,6 +6,7 @@ import {
   fractionAtHz,
   hzAtFraction,
   pushSpectrogramColumn,
+  resampleSpectrogramColumn,
 } from './spectrogramRing'
 import { synthStackFrame } from './synthAudioFrame'
 
@@ -47,5 +48,35 @@ describe('spectrogramRing', () => {
     const mid = hzAtFraction(ring, 0.5)
     expect(mid).toBeCloseTo(400, 0) // geometric mean of 100 and 1600
     expect(fractionAtHz(ring, mid)).toBeCloseTo(0.5, 5)
+  })
+
+  it('resamples a capture column into a narrower view window', () => {
+    const capture = createSpectrogramRing(32, 10, {
+      fMinHz: 20,
+      fMaxHz: 2000,
+      scale: 'log',
+    })
+    const col = new Float32Array(32)
+    // Spike near 440 Hz in the capture band.
+    const t = fractionAtHz(capture, 440)
+    const idx = Math.round(t * 31)
+    col[idx] = 1
+    const out = new Float32Array(32)
+    resampleSpectrogramColumn(
+      col,
+      capture,
+      { fMinHz: 200, fMaxHz: 800, scale: 'log' },
+      out,
+    )
+    expect(Math.max(...out)).toBeGreaterThan(0.5)
+    // A view that excludes 440 should be empty.
+    const miss = new Float32Array(32)
+    resampleSpectrogramColumn(
+      col,
+      capture,
+      { fMinHz: 1000, fMaxHz: 2000, scale: 'log' },
+      miss,
+    )
+    expect(Math.max(...miss)).toBe(0)
   })
 })

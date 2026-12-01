@@ -1,9 +1,16 @@
 /**
  * Scrolling spectrogram ring — capped history, linear/log freq mapping.
  * FFT column math lives in spectrogramBins.ts (worker-side).
+ *
+ * Capture is a fixed wide band; the UI window (specFMin/Max) is a view onto
+ * that history — zoom/pan must not clear columns.
  */
 
 export type SpectrogramFreqScale = 'linear' | 'log'
+
+/** Fixed capture extent for Spec history (Hz). View window pans/zooms inside this. */
+export const SPEC_CAPTURE_FMIN_HZ = 20
+export const SPEC_CAPTURE_FMAX_HZ = 20_000
 
 export type SpectrogramRing = {
   /** Column-major: each entry is a Float32Array of bin magnitudes (0…1). */
@@ -34,7 +41,7 @@ export function createSpectrogramRing(
     binCount: Math.max(8, binCount),
     maxColumns: Math.max(1, Math.min(600, maxColumns)),
     fMinHz: Math.max(20, Math.min(fMin, fMax - 10)),
-    fMaxHz: Math.max(fMin + 10, Math.min(8000, fMax)),
+    fMaxHz: Math.max(fMin + 10, Math.min(20_000, fMax)),
     scale: opts?.scale === 'log' ? 'log' : 'linear',
   }
 }
@@ -60,6 +67,35 @@ export function pushSpectrogramColumn(ring: SpectrogramRing, mags: ArrayLike<num
 
 export function clearSpectrogramRing(ring: SpectrogramRing): void {
   ring.columns.length = 0
+}
+
+/**
+ * Resample one capture column into a view-window column (same bin count).
+ * Used when painting a zoomed/panned Spec without mutating history.
+ */
+export function resampleSpectrogramColumn(
+  captureCol: Float32Array,
+  capture: Pick<SpectrogramRing, 'binCount' | 'fMinHz' | 'fMaxHz' | 'scale'>,
+  view: Pick<SpectrogramRing, 'fMinHz' | 'fMaxHz' | 'scale'>,
+  out: Float32Array,
+): void {
+  const n = Math.min(out.length, capture.binCount, captureCol.length)
+  for (let b = 0; b < n; b++) {
+    const hz0 = hzAtFraction(view, b / n)
+    const hz1 = hzAtFraction(view, (b + 1) / n)
+    const t0 = fractionAtHz(capture, Math.min(hz0, hz1))
+    const t1 = fractionAtHz(capture, Math.max(hz0, hz1))
+    if (!(t1 > 0) || !(t0 < 1)) {
+      out[b] = 0
+      continue
+    }
+    const i0 = Math.max(0, Math.floor(Math.max(0, t0) * capture.binCount))
+    const i1 = Math.min(capture.binCount - 1, Math.ceil(Math.min(1, t1) * capture.binCount))
+    let m = 0
+    for (let i = i0; i <= i1; i++) m = Math.max(m, captureCol[i] ?? 0)
+    out[b] = m
+  }
+  for (let b = n; b < out.length; b++) out[b] = 0
 }
 
 /** Center frequency of display bin `b` (0…binCount-1). */

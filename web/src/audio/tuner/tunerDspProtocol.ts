@@ -41,6 +41,11 @@ export type TunerDspConfig = {
   specFMaxHz: number
   specFreqScale: SpectrogramFreqScale
   specShowTracks: boolean
+  /**
+   * Publish a Spec column every N hops (1 = every hop / fastest scroll).
+   * Default 2.
+   */
+  specScrollHopEvery: number
 }
 
 export const DEFAULT_TUNER_DSP_CONFIG: TunerDspConfig = {
@@ -63,6 +68,7 @@ export const DEFAULT_TUNER_DSP_CONFIG: TunerDspConfig = {
   specFMaxHz: 1200,
   specFreqScale: 'log',
   specShowTracks: true,
+  specScrollHopEvery: 2,
 }
 
 export type TunerDspMono = {

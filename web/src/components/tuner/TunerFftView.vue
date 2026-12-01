@@ -4,13 +4,26 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { formatDisplayCents } from '../../domain/tuner/displayCents'
+import { formatFundamentalHz } from '../../domain/tuner/noteDisplayParts'
+import { noteFromHz } from '../../domain/tuner/noteFromHz'
 import {
+  layoutGuideAxisLabels,
   layoutNonOverlappingLabels,
   scaleGuideLinesInBand,
 } from '../../domain/tuner/scaleGuideLines'
 import type { FftPeak, FftSpectrumView } from '../../audio/tuner/fftPeaks'
 import type { ChordStackScore } from '../../domain/tuner/chordStack'
-import type { DigitalTunerPrefs } from '../../lib/preferences/digitalTuner'
+import {
+  prefsForPitchRange,
+  type DigitalTunerPrefs,
+  type PitchRangeId,
+} from '../../lib/preferences/digitalTuner'
+import {
+  matchPitchRangeId,
+  panPitchBand,
+  PITCH_RANGE_PRESETS,
+  zoomPitchBand,
+} from '../../domain/tuner/pitchRange'
 import {
   cancelScheduledTunerPaint,
   readTunerCanvasTheme,
@@ -18,6 +31,7 @@ import {
   sizeTunerCanvas,
   type TunerCanvasTheme,
 } from '../../lib/tuner/canvasPaint'
+import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
 import TunerChordStatusStrip from './TunerChordStatusStrip.vue'
 
 const props = withDefaults(
@@ -39,7 +53,13 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
+  /** @deprecated Prefer holdPeakStart — kept for chip one-shots if needed. */
   playPeak: [hz: number]
+  /** Sustain reference tone(s) while the pointer is down. */
+  holdPeakStart: [hz: number[]]
+  /** Retune a single-partial hold as the pointer moves. */
+  holdPeakMove: [hz: number]
+  holdPeakEnd: []
   auditionSelected: [hz: number[]]
   patch: [Partial<DigitalTunerPrefs>]
 }>()
@@ -53,12 +73,63 @@ const SLOT_COUNT = 6
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 /** Selection keyed by stable peak id (not rounded Hz). */
 const selectedIds = ref<Set<number>>(new Set())
+/** Readout cursor — CSS x in the canvas (null when pointer left). */
+const cursorX = ref<number | null>(null)
+/**
+ * Edit Window mode — drag/scroll pans & zooms the analysis band.
+ * When off, press-hold sounds the pitch under the cursor.
+ */
+const editWindow = ref(false)
+/** True while a canvas / Hear-stack press is sustaining a tone. */
+const holdingTone = ref(false)
 const paintKey = {}
 let ro: ResizeObserver | null = null
 let cachedCtx: CanvasRenderingContext2D | null = null
 let cachedTheme: TunerCanvasTheme | null = null
 /** Reused point buffer — avoids allocating every hop. */
 let ptsBuf: Pt[] = []
+/** Canvas pointer-down origin — used to distinguish tap-select vs drag. */
+let pressOrigin: { x: number; y: number; hz: number } | null = null
+/** Horizontal pan — pointer-down origin + band at press. */
+let panDrag: { startX: number; minHz: number; maxHz: number; pointerId: number } | null = null
+let stackHoldActive = false
+/** Chip press start (ms) — short press toggles Hear-stack selection. */
+let chipPressAtMs = 0
+let chipPressPeak: FftPeak | null = null
+
+const freqPreset = computed(() =>
+  props.prefs.pitchRangeId === 'custom'
+    ? 'custom'
+    : matchPitchRangeId(props.prefs.pitchFMinHz, props.prefs.pitchFMaxHz),
+)
+
+const bandHint = computed(() => {
+  const lo = props.prefs.pitchFMinHz
+  const hi = props.prefs.pitchFMaxHz
+  if (props.prefs.scaleMode === 'off') {
+    return `${Math.round(lo)}–${Math.round(hi)} Hz`
+  }
+  const a4 = props.a4Hz ?? 440
+  const nLo = noteFromHz(lo, a4)?.name
+  const nHi = noteFromHz(hi, a4)?.name
+  if (nLo && nHi) return `${nLo}–${nHi}`
+  return `${Math.round(lo)}–${Math.round(hi)} Hz`
+})
+
+function applyCustomBand(minHz: number, maxHz: number): void {
+  emit('patch', prefsForPitchRange('custom', minHz, maxHz))
+}
+
+function setFreqPreset(id: string): void {
+  if (id === 'custom') {
+    emit(
+      'patch',
+      prefsForPitchRange('custom', props.prefs.pitchFMinHz, props.prefs.pitchFMaxHz),
+    )
+    return
+  }
+  emit('patch', prefsForPitchRange(id as PitchRangeId))
+}
 
 /** Fixed 6 chip slots — empty cells keep layout from jumping. */
 const peakSlots = computed((): (FftPeak | null)[] => {
@@ -102,16 +173,347 @@ function toggleSelect(p: FftPeak): void {
   selectedIds.value = next
 }
 
-function audition(): void {
-  const hz = occupiedPeaks.value
-    .filter((p) => selectedIds.value.has(peakId(p)))
-    .map((p) => p.hz)
-  emit('auditionSelected', hz)
+/** Peaks the Hear-stack button will resynth — selection if any, else all visible. */
+const auditionPeaks = computed(() => {
+  const occupied = occupiedPeaks.value
+  if (!occupied.length) return [] as FftPeak[]
+  if (!selectedIds.value.size) return occupied
+  const picked = occupied.filter((p) => selectedIds.value.has(peakId(p)))
+  return picked.length ? picked : occupied
+})
+
+const auditionLabel = computed(() => {
+  const n = auditionPeaks.value.length
+  if (!n) return 'Hear stack'
+  if (selectedIds.value.size) return `Hear selected (${n})`
+  return n === 1 ? 'Hear peak' : `Hear stack (${n})`
+})
+
+const auditionTitle = computed(() => {
+  if (!anyPeaks.value) {
+    return 'Hold to sound the detected stack once peaks appear'
+  }
+  if (selectedIds.value.size) {
+    return 'Hold to sound the selected peak chips together'
+  }
+  return 'Hold to sound all detected peaks together — tap chips to limit which ones'
+})
+
+function startStackHold(): void {
+  const hz = auditionPeaks.value.map((p) => p.hz)
+  if (!hz.length) return
+  stackHoldActive = true
+  holdingTone.value = true
+  emit('holdPeakStart', hz)
+}
+
+function endStackHold(): void {
+  if (!stackHoldActive) return
+  stackHoldActive = false
+  holdingTone.value = false
+  emit('holdPeakEnd')
+}
+
+function hzAtClientX(clientX: number): number | null {
+  const spec = props.spectrum
+  const canvas = canvasRef.value
+  if (!spec || !canvas) return null
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.width > 0)) return null
+  const x = Math.max(0, Math.min(rect.width, clientX - rect.left))
+  return xToHz(x, rect.width, spec.fMinHz, spec.fMaxHz)
+}
+
+function nearestPeak(hz: number, maxCents = 90): FftPeak | null {
+  const spec = props.spectrum
+  if (!spec) return null
+  let best: FftPeak | null = null
+  let bestCents = maxCents
+  for (const p of spec.peaks) {
+    const c = Math.abs(1200 * Math.log2(hz / p.hz))
+    if (c < bestCents) {
+      bestCents = c
+      best = p
+    }
+  }
+  return best
+}
+
+function endCanvasHold(ev?: PointerEvent): void {
+  if (!holdingTone.value && !pressOrigin) return
+  const origin = pressOrigin
+  pressOrigin = null
+  if (holdingTone.value) {
+    holdingTone.value = false
+    emit('holdPeakEnd')
+  }
+  // Tap (little movement) near a labeled peak → toggle selection.
+  if (ev && origin && props.spectrum && canvasRef.value) {
+    const rect = canvasRef.value.getBoundingClientRect()
+    const x = ev.clientX - rect.left
+    const y = ev.clientY - rect.top
+    const moved = Math.hypot(x - origin.x, y - origin.y)
+    if (moved < 10) {
+      const peak = nearestPeak(origin.hz, 90)
+      if (peak) toggleSelect(peak)
+    }
+  }
+}
+
+function onChipHoldStart(ev: PointerEvent, peak: FftPeak): void {
+  if (ev.button !== 0) return
+  chipPressAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  chipPressPeak = peak
+  holdingTone.value = true
+  emit('holdPeakStart', [peak.hz])
+  try {
+    ;(ev.currentTarget as HTMLElement).setPointerCapture?.(ev.pointerId)
+  } catch {
+    /* ignore */
+  }
+}
+
+function onChipHoldEnd(ev?: PointerEvent): void {
+  const peak = chipPressPeak
+  const started = chipPressAtMs
+  chipPressPeak = null
+  chipPressAtMs = 0
+  if (holdingTone.value && !stackHoldActive) {
+    holdingTone.value = false
+    emit('holdPeakEnd')
+  }
+  if (ev) {
+    try {
+      ;(ev.currentTarget as HTMLElement).releasePointerCapture?.(ev.pointerId)
+    } catch {
+      /* ignore */
+    }
+  }
+  // Short tap selects for Hear stack; longer press is hear-only.
+  if (peak && started > 0) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (now - started < 280) toggleSelect(peak)
+  }
 }
 
 function hzToX(hz: number, width: number, fMin: number, fMax: number): number {
   const t = (Math.log(hz) - Math.log(fMin)) / (Math.log(fMax) - Math.log(fMin))
   return Math.max(0, Math.min(width, t * width))
+}
+
+function xToHz(x: number, width: number, fMin: number, fMax: number): number {
+  const t = Math.max(0, Math.min(1, width > 0 ? x / width : 0))
+  return Math.exp(Math.log(fMin) + t * (Math.log(fMax) - Math.log(fMin)))
+}
+
+function clearReadoutCursor(): void {
+  if (cursorX.value == null) return
+  cursorX.value = null
+  requestPaint()
+}
+
+function setReadoutCursorFromClientX(clientX: number): void {
+  const canvas = canvasRef.value
+  if (!canvas) return
+  const rect = canvas.getBoundingClientRect()
+  if (!(rect.width > 0)) return
+  cursorX.value = Math.max(0, Math.min(rect.width, clientX - rect.left))
+  requestPaint()
+}
+
+function onCanvasWheel(ev: WheelEvent): void {
+  if (!editWindow.value) return
+  ev.preventDefault()
+  const anchor = hzAtClientX(ev.clientX) ?? undefined
+  const factor = Math.exp(ev.deltaY * 0.0018)
+  const next = zoomPitchBand(props.prefs.pitchFMinHz, props.prefs.pitchFMaxHz, {
+    factor,
+    anchorHz: anchor,
+    scale: 'log',
+  })
+  applyCustomBand(next.minHz, next.maxHz)
+}
+
+function onCanvasPointerMove(ev: PointerEvent): void {
+  setReadoutCursorFromClientX(ev.clientX)
+  if (editWindow.value) {
+    if (!panDrag || panDrag.pointerId !== ev.pointerId) return
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    if (!(rect.width > 0)) return
+    // Drag right → window moves toward lower frequencies (left of plot).
+    const deltaFraction = (panDrag.startX - ev.clientX) / rect.width
+    const next = panPitchBand(panDrag.minHz, panDrag.maxHz, {
+      deltaFraction,
+      scale: 'log',
+    })
+    applyCustomBand(next.minHz, next.maxHz)
+    return
+  }
+  if (!holdingTone.value || stackHoldActive || !(ev.buttons & 1)) return
+  const hz = hzAtClientX(ev.clientX)
+  if (hz != null) emit('holdPeakMove', hz)
+}
+
+function onCanvasPointerLeave(ev: PointerEvent): void {
+  if (editWindow.value) {
+    if (panDrag) return
+    clearReadoutCursor()
+    return
+  }
+  if (holdingTone.value && pressOrigin) {
+    // Keep sounding if pointer is captured; otherwise release.
+    if (canvasRef.value?.hasPointerCapture?.(ev.pointerId)) return
+    endCanvasHold()
+  }
+  if (!holdingTone.value) clearReadoutCursor()
+}
+
+function onCanvasPointerDown(ev: PointerEvent): void {
+  if (ev.button !== 0) return
+  const canvas = canvasRef.value
+  const hz = hzAtClientX(ev.clientX)
+  if (!canvas || hz == null) return
+  const rect = canvas.getBoundingClientRect()
+  const x = Math.max(0, Math.min(rect.width, ev.clientX - rect.left))
+  cursorX.value = x
+
+  if (editWindow.value) {
+    panDrag = {
+      startX: ev.clientX,
+      minHz: props.prefs.pitchFMinHz,
+      maxHz: props.prefs.pitchFMaxHz,
+      pointerId: ev.pointerId,
+    }
+    try {
+      canvas.setPointerCapture(ev.pointerId)
+    } catch {
+      /* ignore */
+    }
+    requestPaint()
+    ev.preventDefault()
+    return
+  }
+
+  pressOrigin = { x, y: ev.clientY - rect.top, hz }
+  holdingTone.value = true
+  try {
+    canvas.setPointerCapture(ev.pointerId)
+  } catch {
+    /* ignore */
+  }
+  emit('holdPeakStart', [hz])
+  requestPaint()
+  ev.preventDefault()
+}
+
+function onCanvasPointerUp(ev: PointerEvent): void {
+  if (editWindow.value) {
+    if (panDrag && panDrag.pointerId === ev.pointerId) panDrag = null
+    try {
+      canvasRef.value?.releasePointerCapture?.(ev.pointerId)
+    } catch {
+      /* ignore */
+    }
+    return
+  }
+  endCanvasHold(ev)
+  try {
+    canvasRef.value?.releasePointerCapture?.(ev.pointerId)
+  } catch {
+    /* ignore */
+  }
+}
+
+function paintReadoutCursor(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    cssW: number
+    cssH: number
+    labelBand: number
+    baseY: number
+    usable: number
+    fontPx: number
+    fMin: number
+    fMax: number
+    bins: Float32Array
+    accent: string
+    text: string
+    surface: string
+  },
+): void {
+  const x = cursorX.value
+  if (x == null) return
+  const hz = xToHz(x, opts.cssW, opts.fMin, opts.fMax)
+  if (!(hz > 0)) return
+  const nf = noteFromHz(hz, props.a4Hz)
+  const note = nf?.name ?? '—'
+  const cents =
+    nf != null ? formatDisplayCents(nf.cents, { clarity: 0.95 }) : '—'
+  const hzText = formatFundamentalHz(hz)
+
+  // Magnitude at this log-x (nearest display bin) — helps confirm you're on a peak.
+  const n = opts.bins.length
+  let mag = 0
+  if (n > 0) {
+    const t = Math.max(0, Math.min(1, x / opts.cssW))
+    const i = Math.round(t * Math.max(0, n - 1))
+    mag = opts.bins[i] ?? 0
+  }
+  const tipY = Math.max(opts.labelBand + 4, opts.baseY - mag * opts.usable)
+
+  ctx.save()
+  ctx.strokeStyle = opts.accent
+  ctx.globalAlpha = 0.85
+  ctx.lineWidth = 1.5
+  ctx.setLineDash([4, 3])
+  ctx.beginPath()
+  ctx.moveTo(Math.round(x) + 0.5, opts.labelBand)
+  ctx.lineTo(Math.round(x) + 0.5, opts.baseY)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.globalAlpha = 1
+  ctx.fillStyle = opts.accent
+  ctx.beginPath()
+  ctx.arc(x, tipY, opts.cssH < 160 ? 3 : 4, 0, Math.PI * 2)
+  ctx.fill()
+
+  const line1 = `${note}  ${cents}`
+  const line2 = hzText
+  ctx.font = `700 ${opts.fontPx}px system-ui, sans-serif`
+  const w1 = ctx.measureText(line1).width
+  ctx.font = `600 ${Math.max(9, opts.fontPx - 1)}px system-ui, sans-serif`
+  const w2 = ctx.measureText(line2).width
+  const boxW = Math.max(w1, w2) + 14
+  const boxH = opts.fontPx * 2 + 14
+  let boxX = x + 10
+  if (boxX + boxW > opts.cssW - 4) boxX = x - boxW - 10
+  boxX = Math.max(4, Math.min(opts.cssW - boxW - 4, boxX))
+  let boxY = opts.labelBand + 6
+  if (tipY < opts.labelBand + boxH + 20) boxY = Math.min(opts.baseY - boxH - 6, tipY + 10)
+
+  ctx.fillStyle = withAlpha(opts.surface, 0.92)
+  ctx.strokeStyle = opts.accent
+  ctx.lineWidth = 1.25
+  ctx.beginPath()
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(boxX, boxY, boxW, boxH, 6)
+  } else {
+    ctx.rect(boxX, boxY, boxW, boxH)
+  }
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = opts.text
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.font = `700 ${opts.fontPx}px system-ui, sans-serif`
+  ctx.fillText(line1, boxX + 7, boxY + 5)
+  ctx.font = `600 ${Math.max(9, opts.fontPx - 1)}px system-ui, sans-serif`
+  ctx.fillStyle = opts.accent
+  ctx.fillText(line2, boxX + 7, boxY + 5 + opts.fontPx + 3)
+  ctx.restore()
 }
 
 /** Bin index → log-frequency x (center of display bin). */
@@ -210,8 +612,14 @@ function paint(): void {
   ctx.fillRect(0, 0, cssW, cssH)
 
   const axisBand = Math.max(12, Math.min(24, Math.round(cssH * 0.07)))
-  const labelBand = props.glance ? 8 : Math.max(14, Math.min(28, Math.round(cssH * 0.08)))
-  const fontPx = Math.max(10, Math.min(14, Math.round(cssH * 0.045)))
+  const labelBand = Math.max(
+    props.glance ? 18 : 14,
+    Math.min(props.glance ? 36 : 28, Math.round(cssH * (props.glance ? 0.07 : 0.08))),
+  )
+  const fontPx = Math.max(
+    props.glance ? 12 : 10,
+    Math.min(props.glance ? 18 : 14, Math.round(cssH * (props.glance ? 0.055 : 0.045))),
+  )
 
   if (!spec) {
     ctx.fillStyle = muted
@@ -227,7 +635,9 @@ function paint(): void {
   const baseY = cssH - axisBand
   const usable = Math.max(8, baseY - labelBand)
 
-  // Scale-degree guides (key / mode) + sparse Hz marks
+  // Scale-degree guides (key / mode) — note labels when on; Hz marks when off.
+  const guidesOn = props.prefs.scaleMode !== 'off'
+  const drawGuideLines = guidesOn && props.prefs.fftGuideLines
   const guides = scaleGuideLinesInBand({
     fMinHz: spec.fMinHz,
     fMaxHz: spec.fMaxHz,
@@ -236,26 +646,46 @@ function paint(): void {
     scaleMode: props.prefs.scaleMode,
   })
   const win = Math.max(1, props.windowCents)
-  for (const g of guides) {
-    const x = Math.round(hzToX(g.hz, cssW, spec.fMinHz, spec.fMaxHz))
-    ctx.strokeStyle = g.tonic ? accent : border
-    ctx.globalAlpha = g.tonic ? 0.42 : 0.22
-    ctx.lineWidth = g.tonic ? 1.5 : 1
-    ctx.beginPath()
-    ctx.moveTo(x, labelBand)
-    ctx.lineTo(x, baseY)
-    ctx.stroke()
-    ctx.globalAlpha = 1
+  if (drawGuideLines) {
+    for (const g of guides) {
+      const x = Math.round(hzToX(g.hz, cssW, spec.fMinHz, spec.fMaxHz))
+      ctx.strokeStyle = g.tonic ? accent : border
+      ctx.globalAlpha = g.tonic ? 0.42 : 0.22
+      ctx.lineWidth = g.tonic ? 1.5 : 1
+      ctx.beginPath()
+      ctx.moveTo(x, labelBand)
+      ctx.lineTo(x, baseY)
+      ctx.stroke()
+      ctx.globalAlpha = 1
+    }
   }
-  ctx.fillStyle = muted
-  ctx.font = `600 ${Math.max(9, fontPx - 1)}px system-ui, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
-  const marks = cssW < 360 ? [100, 400, 1600] : [100, 200, 400, 800, 1600]
-  for (const mark of marks) {
-    if (mark < spec.fMinHz || mark > spec.fMaxHz) continue
-    const x = Math.round(hzToX(mark, cssW, spec.fMinHz, spec.fMaxHz))
-    if (cssH >= 120) {
+  const axisFont = Math.max(9, fontPx - 1)
+  ctx.font = `600 ${axisFont}px system-ui, sans-serif`
+  if (guidesOn && cssH >= 100) {
+    const placed = layoutGuideAxisLabels(guides, {
+      xForHz: (hz) => hzToX(hz, cssW, spec.fMinHz, spec.fMaxHz),
+      width: cssW,
+      minGapPx: Math.max(14, axisFont * 1.35),
+    })
+    for (const { x, text, tonic } of placed) {
+      ctx.fillStyle = tonic ? accent : muted
+      ctx.font = `${tonic ? 700 : 600} ${axisFont}px system-ui, sans-serif`
+      ctx.fillText(text, Math.round(x), cssH - 4)
+    }
+  } else if (cssH >= 120) {
+    ctx.fillStyle = muted
+    ctx.font = `600 ${axisFont}px system-ui, sans-serif`
+    const marks =
+      cssW < 360
+        ? [100, 400, 1600]
+        : cssW < 520
+          ? [100, 200, 400, 800, 1600]
+          : [100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400]
+    for (const mark of marks) {
+      if (mark < spec.fMinHz || mark > spec.fMaxHz) continue
+      const x = Math.round(hzToX(mark, cssW, spec.fMinHz, spec.fMaxHz))
       ctx.fillText(mark >= 1000 ? `${mark / 1000}k` : String(mark), x, cssH - 4)
     }
   }
@@ -308,8 +738,7 @@ function paint(): void {
   })
   for (const item of placed) {
     const x = Math.round(item.x)
-    const sel =
-      !props.glance && selectedIds.value.has(item.peak.id ?? Math.round(item.hz))
+    const sel = selectedIds.value.has(item.peak.id ?? Math.round(item.hz))
     const hot = item.inWin
     ctx.strokeStyle = hot ? accent : sel ? accent : text
     ctx.globalAlpha = hot ? 0.95 : sel ? 0.85 : 0.4
@@ -331,12 +760,27 @@ function paint(): void {
       ctx.fill()
     }
     ctx.globalAlpha = 1
-    if (!props.glance && cssH >= 140) {
+    if (cssH >= 120) {
       ctx.fillStyle = hot ? accent : sel ? accent : text
       ctx.font = `700 ${fontPx}px system-ui, sans-serif`
       ctx.fillText(item.text, Math.round(item.drawX), 4)
     }
   }
+
+  paintReadoutCursor(ctx, {
+    cssW,
+    cssH,
+    labelBand,
+    baseY,
+    usable,
+    fontPx,
+    fMin: spec.fMinHz,
+    fMax: spec.fMaxHz,
+    bins,
+    accent,
+    text,
+    surface,
+  })
 }
 
 /** Cheap fill/stroke without parsing color-mix every frame. */
@@ -356,10 +800,32 @@ function withAlpha(cssColor: string, alpha: number): string {
 
 watch(
   () =>
-    [props.spectrum, props.prefs, props.a4Hz, props.windowCents, selectedIds.value] as const,
+    [
+      props.spectrum,
+      props.prefs,
+      props.a4Hz,
+      props.windowCents,
+      props.paused,
+      selectedIds.value,
+      cursorX.value,
+      editWindow.value,
+    ] as const,
   () => requestPaint(),
   { deep: true },
 )
+
+watch(editWindow, (on) => {
+  if (on) {
+    panDrag = null
+    if (holdingTone.value) {
+      holdingTone.value = false
+      emit('holdPeakEnd')
+    }
+    pressOrigin = null
+  } else {
+    panDrag = null
+  }
+})
 
 watch(
   occupiedPeaks,
@@ -388,53 +854,56 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (holdingTone.value || stackHoldActive) {
+    holdingTone.value = false
+    stackHoldActive = false
+    emit('holdPeakEnd')
+  }
   cancelScheduledTunerPaint(paintKey)
   ro?.disconnect()
   ro = null
   cachedCtx = null
   cachedTheme = null
 })
-
-function onCanvasClick(ev: MouseEvent): void {
-  if (props.glance) return
-  const spec = props.spectrum
-  const canvas = canvasRef.value
-  if (!spec || !canvas) return
-  const rect = canvas.getBoundingClientRect()
-  const x = ev.clientX - rect.left
-  const t = x / rect.width
-  const hz = Math.exp(
-    Math.log(spec.fMinHz) + t * (Math.log(spec.fMaxHz) - Math.log(spec.fMinHz)),
-  )
-  let best: FftPeak | null = null
-  let bestCents = 90
-  for (const p of spec.peaks) {
-    const c = Math.abs(1200 * Math.log2(hz / p.hz))
-    if (c < bestCents) {
-      bestCents = c
-      best = p
-    }
-  }
-  if (best) {
-    emit('playPeak', best.hz)
-    toggleSelect(best)
-  } else {
-    emit('playPeak', hz)
-  }
-}
-
 </script>
 
 <template>
-  <section class="fft" :class="{ glance }" aria-label="FFT analysis">
+  <section class="fft" :class="{ glance }" :aria-label="TUNER_SURFACE_LABELS.fft">
     <div v-if="!glance" class="head">
-      <h2 class="title">Analyze · FFT</h2>
-      <button type="button" class="btn" :disabled="!selectedIds.size" @click="audition">
-        Audition ({{ selectedIds.size }})
-      </button>
+      <h2 class="title">{{ tunerAnalyzeHeading('fft') }}</h2>
+      <p v-if="paused" class="freeze-hint">Frozen</p>
     </div>
 
-    <div v-if="!glance" class="controls" role="group" aria-label="FFT options">
+    <div
+      v-if="!glance"
+      class="controls"
+      role="group"
+      :aria-label="`${TUNER_SURFACE_LABELS.fft} options`"
+    >
+      <button
+        type="button"
+        class="btn edit-win"
+        :class="{ on: editWindow }"
+        :title="
+          editWindow
+            ? 'Done editing — press-hold to sound pitch under cursor'
+            : 'Edit frequency window — drag to pan, scroll to zoom'
+        "
+        :aria-pressed="editWindow"
+        @click="editWindow = !editWindow"
+      >
+        <span class="edit-win-sizer" aria-hidden="true">Edit window</span>
+        <span class="edit-win-label">{{ editWindow ? 'Done' : 'Edit window' }}</span>
+      </button>
+      <label class="ctrl">
+        <span>Window</span>
+        <select :value="freqPreset" @change="setFreqPreset(($event.target as HTMLSelectElement).value)">
+          <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
+            {{ p.label }}
+          </option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
       <label class="ctrl">
         <span>Resolution</span>
         <select
@@ -478,6 +947,38 @@ function onCanvasClick(ev: MouseEvent): void {
           <option v-for="(n, i) in PC_NAMES" :key="`fft-root-${n}`" :value="i">{{ n }}</option>
         </select>
       </label>
+      <label class="ctrl range">
+        <span>
+          Averaging
+          <span class="ctrl-val">{{ `${(prefs.pitchSmoothMs / 1000).toFixed(1)}s` }}</span>
+        </span>
+        <input
+          type="range"
+          min="100"
+          max="3000"
+          step="100"
+          :value="prefs.pitchSmoothMs"
+          :aria-valuetext="`${(prefs.pitchSmoothMs / 1000).toFixed(1)} seconds`"
+          @input="
+            $emit('patch', {
+              pitchSmoothMs: Number(($event.target as HTMLInputElement).value),
+            })
+          "
+        />
+      </label>
+      <label class="check" :class="{ inert: prefs.scaleMode === 'off' }">
+        <input
+          type="checkbox"
+          :checked="prefs.fftGuideLines"
+          :disabled="prefs.scaleMode === 'off'"
+          @change="
+            $emit('patch', {
+              fftGuideLines: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+        Guide lines
+      </label>
       <label class="check">
         <input
           type="checkbox"
@@ -500,16 +1001,33 @@ function onCanvasClick(ev: MouseEvent): void {
             })
           "
         />
-        Peak hold
+        Avg envelope
       </label>
     </div>
 
     <canvas
       ref="canvasRef"
       class="graph"
+      :class="{ frozen: paused, editing: editWindow }"
       role="img"
-      aria-label="Frequency spectrum"
-      @click="onCanvasClick"
+      :title="
+        editWindow
+          ? 'Drag to pan · scroll to zoom (switches Window to Custom)'
+          : 'Press and hold to sound the pitch under the cursor'
+      "
+      :aria-label="
+        editWindow
+          ? 'Frequency spectrum — editing frequency window'
+          : paused
+            ? 'Frozen frequency spectrum — press and hold to sound the pitch under the cursor'
+            : 'Frequency spectrum — press and hold to sound the pitch under the cursor'
+      "
+      @wheel="onCanvasWheel"
+      @pointerdown="onCanvasPointerDown"
+      @pointermove="onCanvasPointerMove"
+      @pointerup="onCanvasPointerUp"
+      @pointercancel="onCanvasPointerUp"
+      @pointerleave="onCanvasPointerLeave"
     />
     <ul
       class="peak-strip"
@@ -531,8 +1049,10 @@ function onCanvasClick(ev: MouseEvent): void {
           type="button"
           class="chip-btn"
           :style="{ '--peak-intensity': String(peakIntensity(p)) }"
-          :title="`Intensity ${Math.round(peakIntensity(p) * 100)}%`"
-          @click="toggleSelect(p); $emit('playPeak', p.hz)"
+          :title="`${p.note ?? 'Peak'} · hold to hear · tap to include/exclude from Hear stack`"
+          @pointerdown.stop="onChipHoldStart($event, p)"
+          @pointerup.stop="onChipHoldEnd($event)"
+          @pointercancel.stop="onChipHoldEnd()"
         >
           <span class="intensity" aria-hidden="true" />
           <span class="note">{{ p.note ?? '—' }}</span>
@@ -560,10 +1080,31 @@ function onCanvasClick(ev: MouseEvent): void {
       </li>
     </ul>
 
-    <TunerChordStatusStrip
-      :score="chordScore"
-      :status-label="chordStatusLabel || 'Chord — listening for stack…'"
-    />
+    <div class="stack-bar">
+      <TunerChordStatusStrip
+        class="stack-strip"
+        :score="chordScore"
+        :status-label="chordStatusLabel || 'Chord — listening for stack…'"
+      />
+      <button
+        type="button"
+        class="btn hear-stack"
+        :disabled="!auditionPeaks.length"
+        :title="auditionTitle"
+        :aria-label="auditionTitle"
+        @pointerdown.prevent="startStackHold"
+        @pointerup="endStackHold"
+        @pointerleave="endStackHold"
+        @pointercancel="endStackHold"
+      >
+        {{ auditionLabel }}
+      </button>
+    </div>
+    <p v-if="!glance" class="hint">
+      {{ bandHint }}
+      <template v-if="editWindow"> · Editing: drag to pan · scroll to zoom</template>
+      <template v-else> · Hold canvas to sound pitch · Edit window to pan/zoom</template>
+    </p>
   </section>
 </template>
 
@@ -583,6 +1124,13 @@ function onCanvasClick(ev: MouseEvent): void {
   font-size: 1rem;
   font-weight: 700;
   flex: 1 1 auto;
+}
+.freeze-hint {
+  margin: 0;
+  flex: 1 1 12rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
 }
 .controls {
   display: flex;
@@ -606,6 +1154,20 @@ function onCanvasClick(ev: MouseEvent): void {
 .ctrl.inert {
   opacity: 0.45;
 }
+.ctrl.range {
+  min-width: 9rem;
+  flex: 1 1 9rem;
+}
+.ctrl-val {
+  margin-left: 0.35rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.ctrl.range input[type='range'] {
+  width: 100%;
+  min-height: 36px;
+  accent-color: var(--accent);
+}
 .ctrl select {
   min-height: 36px;
   padding: 0.25rem 0.4rem;
@@ -625,6 +1187,9 @@ function onCanvasClick(ev: MouseEvent): void {
   font-size: 0.85rem;
   min-height: 36px;
 }
+.check.inert {
+  opacity: 0.45;
+}
 .btn {
   min-height: 40px;
   padding: 0.35rem 0.75rem;
@@ -642,6 +1207,18 @@ function onCanvasClick(ev: MouseEvent): void {
   border-color: var(--accent);
   color: var(--accent);
 }
+.edit-win {
+  display: inline-grid;
+  place-items: center;
+}
+.edit-win-sizer,
+.edit-win-label {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+.edit-win-sizer {
+  visibility: hidden;
+}
 .graph {
   display: block;
   box-sizing: border-box;
@@ -652,13 +1229,45 @@ function onCanvasClick(ev: MouseEvent): void {
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
-  touch-action: manipulation;
+  touch-action: none;
   cursor: crosshair;
+}
+.graph.editing {
+  cursor: ew-resize;
+  outline: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.graph.frozen {
+  cursor: crosshair;
+  outline: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.graph.frozen.editing {
+  cursor: ew-resize;
+}
+.hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 @supports not (height: 1svh) {
   .graph {
     height: clamp(16rem, 48vh, 28rem);
   }
+}
+.stack-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+.stack-strip {
+  min-width: 0;
+}
+.hear-stack {
+  align-self: center;
+  white-space: nowrap;
+  min-height: 2.75rem;
+  touch-action: none;
+  user-select: none;
 }
 .peak-strip {
   list-style: none;
@@ -671,6 +1280,14 @@ function onCanvasClick(ev: MouseEvent): void {
   height: 2.75rem;
   overflow: hidden;
   align-content: start;
+}
+@media (max-width: 520px) {
+  .stack-bar {
+    grid-template-columns: 1fr;
+  }
+  .hear-stack {
+    width: 100%;
+  }
 }
 .chip-btn {
   position: relative;
@@ -747,12 +1364,40 @@ function onCanvasClick(ev: MouseEvent): void {
 .fft.glance {
   height: 100%;
   min-height: 0;
-  gap: 0.45rem;
+  gap: 0.55rem;
   grid-template-rows: minmax(0, 1fr) auto auto;
 }
 .fft.glance .graph {
   height: 100%;
   min-height: clamp(14rem, 42svh, 28rem);
-  cursor: default;
+  cursor: crosshair;
+}
+.fft.glance .peak-strip {
+  height: 3.25rem;
+}
+.fft.glance .chip-btn {
+  min-height: 48px;
+  font-size: 1rem;
+}
+.fft.glance .note {
+  font-size: 1.05rem;
+}
+.fft.glance .hear-stack {
+  min-height: 3.25rem;
+  font-size: 1.05rem;
+  font-weight: 750;
+  padding: 0.45rem 1rem;
+}
+.fft.glance :deep(.chord-strip) {
+  height: auto;
+  min-height: 4.8rem;
+  font-size: 1.05rem;
+}
+.fft.glance :deep(.badge) {
+  font-size: 1rem;
+}
+.fft.glance :deep(.tone) {
+  font-size: 0.95rem;
+  min-height: 2.1rem;
 }
 </style>

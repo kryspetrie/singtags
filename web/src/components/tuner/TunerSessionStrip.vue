@@ -48,17 +48,18 @@ const mood = computed((): TuneMood => {
 })
 
 const moodIcon = computed(() => {
+  // Always show a face so the slot doesn't jump when pitch arrives.
+  // Wait uses a grey meh as the idle placeholder.
   if (mood.value === 'smile') return ['fas', 'face-smile'] as const
-  if (mood.value === 'meh') return ['fas', 'face-meh'] as const
   if (mood.value === 'frown') return ['fas', 'face-frown'] as const
-  return null
+  return ['fas', 'face-meh'] as const
 })
 
 const moodLabel = computed(() => {
   if (mood.value === 'smile') return 'In tune'
   if (mood.value === 'meh') return 'Close'
   if (mood.value === 'frown') return 'Out of tune'
-  return 'Waiting'
+  return 'Listening for pitch'
 })
 
 function paint(): void {
@@ -216,12 +217,10 @@ onUnmounted(() => {
         role="img"
       >
         <font-awesome-icon
-          v-if="moodIcon"
           :icon="moodIcon"
           class="mood-face"
           aria-hidden="true"
         />
-        <span v-else class="mood-wait" aria-hidden="true">·</span>
       </div>
     </div>
   </section>
@@ -299,11 +298,9 @@ onUnmounted(() => {
   font-size: clamp(2.4rem, 8vmin, 4rem);
   line-height: 1;
 }
-.mood-wait {
-  font-size: 2rem;
-  font-weight: 700;
-  opacity: 0.45;
-  line-height: 1;
+.mood.wait {
+  color: var(--muted);
+  opacity: 0.55;
 }
 .mood.smile {
   color: var(--accent);

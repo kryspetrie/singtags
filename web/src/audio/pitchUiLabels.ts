@@ -378,14 +378,31 @@ export function normalizeSheetPianoKeyScale(
 }
 
 /**
- * Fullscreen sheet piano dock key-strip height (px).
- * Default matches the prior fixed `5.85rem` stubby dock.
+ * Sheet / Pitch Pipe piano key-strip height (px).
+ * Named presets are the primary UX; drag still allows in-between values then snaps.
  */
-export const SHEET_PIANO_HEIGHT_MIN_PX = 64
-export const SHEET_PIANO_HEIGHT_DEFAULT_PX = 94
-/** “Tall” snap target (~2× stubby) when toggling expand. */
-export const SHEET_PIANO_HEIGHT_TALL_PX = 176
-export const SHEET_PIANO_HEIGHT_MAX_PX = 320
+export const SHEET_PIANO_HEIGHT_MIN_PX = 280
+/** Smallest preset — former “Tall” size; default for Pitch Pipe / sheet dock. */
+export const SHEET_PIANO_HEIGHT_DEFAULT_PX = 280
+/** @deprecated Prefer {@link SHEET_PIANO_HEIGHT_PRESETS}. */
+export const SHEET_PIANO_HEIGHT_TALL_PX = 400
+export const SHEET_PIANO_HEIGHT_MAX_PX = 560
+
+export type SheetPianoHeightPresetId = 'compact' | 'medium' | 'tall' | 'xl'
+
+export type SheetPianoHeightPreset = {
+  id: SheetPianoHeightPresetId
+  label: string
+  px: number
+}
+
+/** Selectable heights for Pitch Pipe + dock expand cycling (smallest = former Tall). */
+export const SHEET_PIANO_HEIGHT_PRESETS: readonly SheetPianoHeightPreset[] = [
+  { id: 'compact', label: 'Compact', px: 280 },
+  { id: 'medium', label: 'Medium', px: 340 },
+  { id: 'tall', label: 'Tall', px: 400 },
+  { id: 'xl', label: 'Extra tall', px: 480 },
+] as const
 
 /** Clamp piano dock height; `0` / missing → default (same poison guard as key scale). */
 export function normalizeSheetPianoHeightPx(raw: unknown): number {
@@ -398,9 +415,9 @@ export function normalizeSheetPianoHeightPx(raw: unknown): number {
   )
 }
 
-/** Runtime max: never cover more than ~45% of the viewport. */
+/** Runtime max: never cover more than ~70% of the viewport. */
 export function sheetPianoHeightMaxPx(viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800): number {
-  const vhCap = Math.round(Math.max(viewportHeight, 320) * 0.45)
+  const vhCap = Math.round(Math.max(viewportHeight, 320) * 0.7)
   return Math.min(SHEET_PIANO_HEIGHT_MAX_PX, Math.max(SHEET_PIANO_HEIGHT_MIN_PX, vhCap))
 }
 
@@ -412,6 +429,38 @@ export function clampSheetPianoHeightPx(
   const max = sheetPianoHeightMaxPx(viewportHeight)
   const n = normalizeSheetPianoHeightPx(px)
   return Math.min(max, Math.max(SHEET_PIANO_HEIGHT_MIN_PX, n))
+}
+
+/** Nearest named preset for a raw height. */
+export function nearestSheetPianoHeightPreset(px: number): SheetPianoHeightPreset {
+  const clamped = normalizeSheetPianoHeightPx(px)
+  let best = SHEET_PIANO_HEIGHT_PRESETS[0]!
+  let bestDist = Math.abs(best.px - clamped)
+  for (const p of SHEET_PIANO_HEIGHT_PRESETS) {
+    const d = Math.abs(p.px - clamped)
+    if (d < bestDist) {
+      best = p
+      bestDist = d
+    }
+  }
+  return best
+}
+
+export function sheetPianoHeightPresetId(px: number): SheetPianoHeightPresetId {
+  return nearestSheetPianoHeightPreset(px).id
+}
+
+/** Cycle Compact → Medium → Tall → XL (wrap). */
+export function cycleSheetPianoHeightPx(currentPx: number, dir: 1 | -1 = 1): number {
+  const presets = SHEET_PIANO_HEIGHT_PRESETS
+  const cur = nearestSheetPianoHeightPreset(currentPx)
+  const idx = presets.findIndex((p) => p.id === cur.id)
+  const next = (idx + dir + presets.length) % presets.length
+  return presets[next]!.px
+}
+
+export function sheetPianoHeightPxForPreset(id: SheetPianoHeightPresetId): number {
+  return SHEET_PIANO_HEIGHT_PRESETS.find((p) => p.id === id)?.px ?? SHEET_PIANO_HEIGHT_DEFAULT_PX
 }
 
 /** Grid key size percent (Settings −/+). */

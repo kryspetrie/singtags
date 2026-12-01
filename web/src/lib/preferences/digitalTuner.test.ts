@@ -84,6 +84,18 @@ describe('digitalTuner prefs', () => {
     expect(normalizeDigitalTunerPrefs({ scaleMode: 'off' }).scaleMode).toBe('off')
   })
 
+  it('defaults FFT guide lines on and accepts off', () => {
+    expect(normalizeDigitalTunerPrefs({}).fftGuideLines).toBe(true)
+    expect(normalizeDigitalTunerPrefs({ fftGuideLines: false }).fftGuideLines).toBe(false)
+  })
+
+  it('defaults Spec guide lines and scroll speed', () => {
+    expect(normalizeDigitalTunerPrefs({}).specGuideLines).toBe(true)
+    expect(normalizeDigitalTunerPrefs({}).specScrollSpeed).toBe('medium')
+    expect(normalizeDigitalTunerPrefs({ specScrollSpeed: 'fast' }).specScrollSpeed).toBe('fast')
+    expect(normalizeDigitalTunerPrefs({ specGuideLines: false }).specGuideLines).toBe(false)
+  })
+
   it('normalizes pitch hold and smoothing windows', () => {
     expect(normalizeDigitalTunerPrefs({}).pitchHoldMs).toBe(2000)
     expect(normalizeDigitalTunerPrefs({}).pitchSmoothMs).toBe(1000)
@@ -111,5 +123,34 @@ describe('digitalTuner prefs', () => {
     expect(n.pitchFMaxHz).toBe(20_000)
     expect(n.specFMinHz).toBe(20)
     expect(n.specFMaxHz).toBe(20_000)
+  })
+
+  it('defaults oscilloscope trigger to Auto rising @ 0 and migrates legacy checkbox', () => {
+    expect(normalizeDigitalTunerPrefs({}).oscTriggerMode).toBe('auto')
+    expect(normalizeDigitalTunerPrefs({}).oscTriggerEdge).toBe('rising')
+    expect(normalizeDigitalTunerPrefs({}).oscTriggerLevel).toBe(0)
+    expect(normalizeDigitalTunerPrefs({ oscTriggerEnabled: false }).oscTriggerMode).toBe('off')
+    expect(normalizeDigitalTunerPrefs({ oscTriggerEnabled: true }).oscTriggerMode).toBe('auto')
+    expect(
+      normalizeDigitalTunerPrefs({
+        oscTriggerMode: 'normal',
+        oscTriggerEdge: 'falling',
+        oscTriggerLevel: 0.25,
+      }).oscTriggerMode,
+    ).toBe('normal')
+    expect(
+      normalizeDigitalTunerPrefs({
+        oscTriggerMode: 'normal',
+        oscTriggerEdge: 'falling',
+        oscTriggerLevel: 0.25,
+      }).oscTriggerEdge,
+    ).toBe('falling')
+    expect(
+      normalizeDigitalTunerPrefs({
+        oscTriggerMode: 'normal',
+        oscTriggerEdge: 'falling',
+        oscTriggerLevel: 0.25,
+      }).oscTriggerLevel,
+    ).toBe(0.25)
   })
 })
