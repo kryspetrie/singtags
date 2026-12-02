@@ -66,7 +66,7 @@ Contributing / pipeline: [../CONTRIBUTING.md](../CONTRIBUTING.md), [publish.md](
 
 - Spot-listen calibration for non-recombinable demotion rates
 - Keep Cloudflare apex → www redirect if apex is still proxied without Cloud Connector coverage
-- Wire S3-native weekly Lambda against `singtags-prod` only ([WEEKLY_PROD_SYNC](../sync/docs/WEEKLY_PROD_SYNC.md)); until then use [`../deploy/weekly_prod.sh`](../deploy/weekly_prod.sh) on the workstation
+- **Weekly Lambda CRON (S3-native):** EventBridge `singtags-weekly-sync` **ENABLED** — `cron(0 6 ? * SUN *)` → SFN → Lambda → `singtags-prod`. Smoke OK 2026-12-02. Monitor first full Sunday run in SFN/CloudWatch. Disable: [`configure_weekly_cron.sh --disable`](../sync/infra/scripts/configure_weekly_cron.sh). Docs: [WEEKLY_PROD_SYNC](../sync/docs/WEEKLY_PROD_SYNC.md), [WEEKLY_LAMBDA_SYNC](../sync/docs/WEEKLY_LAMBDA_SYNC.md). Workstation fallback until that first full week looks good: [`../deploy/weekly_prod.sh`](../deploy/weekly_prod.sh)
 
 ## Runbooks
 

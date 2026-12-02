@@ -9,6 +9,7 @@ RUN dnf install -y libgomp mesa-libGL tar xz gzip findutils \
     && mkdir -p /tmp/ffmpeg \
     && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
     && install -m 0755 /tmp/ffmpeg/ffmpeg /usr/local/bin/ffmpeg \
+    && install -m 0755 /tmp/ffmpeg/ffprobe /usr/local/bin/ffprobe \
     && rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz \
     && dnf clean all
 

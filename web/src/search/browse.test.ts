@@ -134,6 +134,36 @@ describe('browse helpers', () => {
     expect(jumpKeys).toEqual(['2023', '2009', '1990s', '<1920'])
   })
 
+  it('sorts posted newest-first and keeps unknown dates last even when reversed', () => {
+    const tags = [
+      tag({ id: 1, title: 'Old', postedAt: '2020-01-15' }),
+      tag({ id: 2, title: 'New', postedAt: '2026-11-02' }),
+      tag({ id: 3, title: 'Mid', postedAt: '2024-06-01' }),
+      tag({ id: 4, title: 'No date A', postedAt: null }),
+      tag({ id: 5, title: 'No date B' }),
+    ]
+    expect(sortBrowseTags(tags, 'posted').map((x) => x.id)).toEqual([2, 3, 1, 4, 5])
+    expect(sortBrowseTags(tags, 'posted', true).map((x) => x.id)).toEqual([1, 3, 2, 4, 5])
+    expect(sectionKeyFor(tags[1]!, 'posted')).toBe('2026-11')
+    expect(sectionKeyFor(tags[3]!, 'posted')).toBe('Unknown')
+    const { jumpKeys } = buildBrowseRows(sortBrowseTags(tags, 'posted'), 'posted', 20)
+    expect(jumpKeys[0]).toBe('2026-11')
+    expect(jumpKeys.at(-1)).toBe('Unknown')
+  })
+
+  it('Posted browse with Dated filter omits Unknown section', () => {
+    const tags = [
+      tag({ id: 1, title: 'Old', postedAt: '2020-01-15' }),
+      tag({ id: 2, title: 'New', postedAt: '2026-11-02' }),
+      tag({ id: 4, title: 'No date', postedAt: null }),
+    ]
+    const dated = tags.filter((t) => !!t.postedAt)
+    const sorted = sortBrowseTags(dated, 'posted')
+    const { jumpKeys, rows } = buildBrowseRows(sorted, 'posted', 20)
+    expect(jumpKeys).toEqual(['2026-11', '2020-01'])
+    expect(rows.some((r) => r.type === 'section' && r.key === 'Unknown')).toBe(false)
+  })
+
   it('sorts by collection booklet then tag id', () => {
     const tags = [
       tag({ id: 30, title: 'Z', collection: '100', classic: 2 }),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Digital Tuner shell (Labs) — Tune | Analyze + canvas stages.
+ * Digital Tuner shell (Labs) — Tune | FFT | Spectrogram | Oscilloscope.
  */
 import {
   computed,
@@ -107,11 +107,12 @@ const windowCents = computed(() =>
     : tunerPrefs.value.inTuneWindowCents,
 )
 
-const PRIMARY_TABS = [
-  { id: 'tune' as const, label: 'Tune' },
-  { id: 'analyze' as const, label: 'Analyze' },
-]
-const ANALYZE_TABS = [
+const MODE_TABS = [
+  {
+    id: 'hidden' as const,
+    label: TUNER_SURFACE_TAB_LABELS.hidden,
+    title: TUNER_SURFACE_LABELS.hidden,
+  },
   { id: 'fft' as const, label: TUNER_SURFACE_TAB_LABELS.fft, title: TUNER_SURFACE_LABELS.fft },
   {
     id: 'spectrogram' as const,
@@ -203,7 +204,6 @@ const tuneStageMode = computed((): 'needle' | 'strobe' | 'scope' => {
 })
 
 const surface = computed(() => tunerPrefs.value.analyzeSurface)
-const primaryMode = computed(() => (surface.value === 'hidden' ? 'tune' : 'analyze'))
 const fftEnabled = computed(() => surface.value === 'fft' && capture.running.value)
 const specEnabled = computed(() => surface.value === 'spectrogram' && capture.running.value)
 /** Freeze only applies to Analyze canvases. */
@@ -335,12 +335,6 @@ function setSurface(next: DigitalTunerPrefs['analyzeSurface']): void {
   refTone.stopAll()
   prefetchAnalyzeSurface(next)
   prefs.setDigitalTunerPrefs({ analyzeSurface: next })
-}
-
-function setPrimary(next: 'tune' | 'analyze'): void {
-  if (next === 'tune') setSurface('hidden')
-  else if (surface.value === 'hidden') setSurface('fft')
-  else prefetchAnalyzeSurface(surface.value)
 }
 
 async function onFftPlayPeak(hz: number): Promise<void> {
@@ -697,29 +691,8 @@ onUnmounted(() => {
       </p>
       <div class="mode-tabs" role="tablist" aria-label="Tuner mode">
         <button
-          v-for="m in PRIMARY_TABS"
+          v-for="m in MODE_TABS"
           :id="`tuner-tab-${m.id}`"
-          :key="m.id"
-          type="button"
-          role="tab"
-          class="mode-tab"
-          :class="{ on: primaryMode === m.id }"
-          :aria-selected="primaryMode === m.id"
-          @click="setPrimary(m.id)"
-        >
-          {{ m.label }}
-        </button>
-      </div>
-      <div
-        class="mode-tabs analyze-tabs"
-        :class="{ ghost: primaryMode !== 'analyze' }"
-        role="tablist"
-        aria-label="Analyze surface"
-        :aria-hidden="primaryMode !== 'analyze'"
-      >
-        <button
-          v-for="m in ANALYZE_TABS"
-          :id="`tuner-analyze-${m.id}`"
           :key="m.id"
           type="button"
           role="tab"
@@ -727,9 +700,7 @@ onUnmounted(() => {
           :class="{ on: surface === m.id }"
           :title="m.title"
           :aria-label="m.title"
-          :aria-selected="primaryMode === 'analyze' && surface === m.id"
-          :tabindex="primaryMode === 'analyze' ? undefined : -1"
-          :disabled="primaryMode !== 'analyze'"
+          :aria-selected="surface === m.id"
           @click="setSurface(m.id)"
         >
           {{ m.label }}

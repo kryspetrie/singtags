@@ -57,16 +57,19 @@ Do **not** `aws s3 sync` the entire 11 GB tree into Lambda.
 - Assets: `dbaction` downloads — OK
 - Never scrape per-tag HTML
 
-### Gaps vs today’s code (implementation backlog)
+### Implementation status
 
-| Today | Needed for S3-native Lambda |
+| Piece | Status |
 | --- | --- |
-| `sync/` assumes `ROOT_DOWNLOAD_DIR` on disk | Storage adapter: head/list/get/put under `s3://…/library/` |
-| `lambda_sync.py` writes only local `/tmp/mirror` | Upload each completed tag to prod prefixes; load/save `_state` from S3 |
-| `build_indexes.py` disk walk | Incremental or metadata-only S3 rebuild (above) |
-| `sync/infra/` separate private bucket | Point at `singtags-prod`; drop mirror bucket / CloudFront SPA sketch |
+| Terraform → `singtags-prod` (no private mirror / CloudFront) | [`../infra/`](../infra/) workspace `prod-s3` |
+| `lib/s3_library.py` + S3-aware `lambda_sync.py` | Upload per touched tag; state on S3; scratch wiped |
+| Incremental `tags/{id}` + `indexes/*.json.gz` patch | After each successful frontier upload |
+| EventBridge Sunday 06:00 UTC | Gated off until smoke; enable via configure script |
+| Operator IAM for bootstrap | Attach [`../infra/iam/weekly_sync_operator_policy.json`](../infra/iam/weekly_sync_operator_policy.json) to `singtags-deploy` (once), then configure |
 
-Until that lands, use the **interim workstation bridge** below.
+Configure: [`../infra/scripts/configure_weekly_cron.sh`](../infra/scripts/configure_weekly_cron.sh). Details: [`WEEKLY_LAMBDA_SYNC.md`](WEEKLY_LAMBDA_SYNC.md).
+
+Until a full weekly Lambda run succeeds in prod, the **interim workstation bridge** below remains valid.
 
 ---
 

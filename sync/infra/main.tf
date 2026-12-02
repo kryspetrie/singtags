@@ -2,147 +2,16 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  account_id = data.aws_caller_identity.current.account_id
-  name       = var.project_name
-  ecr_url    = aws_ecr_repository.sync.repository_url
-  image_uri  = "${local.ecr_url}:${var.image_tag}"
-}
-
-# -----------------------------------------------------------------------------
-# S3 (private) + CloudFront OAC
-# -----------------------------------------------------------------------------
-
-resource "aws_s3_bucket" "mirror" {
-  bucket_prefix = "${local.name}-"
-  force_destroy = false
-}
-
-resource "aws_s3_bucket_public_access_block" "mirror" {
-  bucket                  = aws_s3_bucket.mirror.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_ownership_controls" "mirror" {
-  bucket = aws_s3_bucket.mirror.id
-  rule {
-    object_ownership = "BucketOwnerEnforced"
-  }
-}
-
-resource "aws_cloudfront_origin_access_control" "mirror" {
-  name                              = "${local.name}-oac"
-  description                       = "OAC for ${local.name} mirror bucket"
-  origin_access_control_origin_type = "s3"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
-}
-
-resource "aws_cloudfront_distribution" "mirror" {
-  enabled             = true
-  is_ipv6_enabled     = true
-  comment             = "${local.name} static mirror"
-  default_root_object = "index.html"
-  price_class         = "PriceClass_100"
-
-  origin {
-    domain_name              = aws_s3_bucket.mirror.bucket_regional_domain_name
-    origin_id                = "s3-mirror"
-    origin_access_control_id = aws_cloudfront_origin_access_control.mirror.id
-  }
-
-  default_cache_behavior {
-    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
-    cached_methods         = ["GET", "HEAD"]
-    target_origin_id       = "s3-mirror"
-    viewer_protocol_policy = "redirect-to-https"
-    compress               = true
-
-    forwarded_values {
-      query_string = false
-      cookies {
-        forward = "none"
-      }
-    }
-
-    min_ttl     = 0
-    default_ttl = 300
-    max_ttl     = 86400
-  }
-
-  ordered_cache_behavior {
-    path_pattern           = "/tags/*"
-    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
-    cached_methods         = ["GET", "HEAD"]
-    target_origin_id       = "s3-mirror"
-    viewer_protocol_policy = "redirect-to-https"
-    compress               = true
-
-    forwarded_values {
-      query_string = false
-      cookies {
-        forward = "none"
-      }
-    }
-
-    min_ttl     = 86400
-    default_ttl = 604800
-    max_ttl     = 31536000
-  }
-
-  restrictions {
-    geo_restriction {
-      restriction_type = "none"
-    }
-  }
-
-  viewer_certificate {
-    cloudfront_default_certificate = true
-  }
-}
-
-data "aws_iam_policy_document" "mirror_bucket" {
-  statement {
-    sid     = "AllowCloudFrontOAC"
-    actions = ["s3:GetObject"]
-    resources = [
-      "${aws_s3_bucket.mirror.arn}/*",
-    ]
-    principals {
-      type        = "Service"
-      identifiers = ["cloudfront.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.mirror.arn]
-    }
-  }
-
-  statement {
-    sid = "AllowSyncLambda"
-    actions = [
-      "s3:GetObject",
-      "s3:PutObject",
-      "s3:DeleteObject",
-      "s3:ListBucket",
-    ]
-    resources = [
-      aws_s3_bucket.mirror.arn,
-      "${aws_s3_bucket.mirror.arn}/*",
-    ]
-    principals {
-      type        = "AWS"
-      identifiers = [aws_iam_role.lambda_sync.arn]
-    }
-  }
-}
-
-resource "aws_s3_bucket_policy" "mirror" {
-  bucket = aws_s3_bucket.mirror.id
-  policy = data.aws_iam_policy_document.mirror_bucket.json
+  account_id     = data.aws_caller_identity.current.account_id
+  name           = var.project_name
+  ecr_url        = aws_ecr_repository.sync.repository_url
+  image_uri      = "${local.ecr_url}:${var.image_tag}"
+  bucket         = var.s3_bucket
+  library_prefix = trim(var.s3_library_prefix, "/")
+  state_key      = trim(var.s3_state_key, "/")
+  library_arn    = "arn:aws:s3:::${local.bucket}/${local.library_prefix}"
+  indexes_arn    = "arn:aws:s3:::${local.bucket}/indexes"
+  tags_arn       = "arn:aws:s3:::${local.bucket}/tags"
 }
 
 # -----------------------------------------------------------------------------
@@ -203,16 +72,26 @@ resource "aws_iam_role_policy_attachment" "lambda_basic" {
 
 data "aws_iam_policy_document" "lambda_sync" {
   statement {
-    sid = "S3Mirror"
+    sid = "ListProdBucket"
+    actions = [
+      "s3:ListBucket",
+      "s3:GetBucketLocation",
+    ]
+    # Object writes stay scoped below; list is required to discover library folders.
+    resources = ["arn:aws:s3:::${local.bucket}"]
+  }
+
+  statement {
+    sid = "ReadWriteLibraryIndexesTags"
     actions = [
       "s3:GetObject",
       "s3:PutObject",
       "s3:DeleteObject",
-      "s3:ListBucket",
     ]
     resources = [
-      aws_s3_bucket.mirror.arn,
-      "${aws_s3_bucket.mirror.arn}/*",
+      "${local.library_arn}/*",
+      "${local.indexes_arn}/*",
+      "${local.tags_arn}/*",
     ]
   }
 }
@@ -240,14 +119,18 @@ resource "aws_lambda_function" "sync" {
 
   environment {
     variables = {
-      S3_BUCKET                     = aws_s3_bucket.mirror.id
+      S3_BUCKET                     = local.bucket
+      S3_LIBRARY_PREFIX             = local.library_prefix
+      S3_STATE_KEY                  = local.state_key
       MIRROR_ROOT                   = "/tmp/mirror"
+      SCRATCH_ONLY                  = "1"
       ASR_ENABLED                   = "1"
       ASR_MODEL                     = "small.en"
       ASR_BEAM_SIZE                 = "1"
       ASR_MIN_REMAINING_SECONDS     = "90"
       ORIGIN_RETRY_INTERVAL_SECONDS = tostring(var.origin_retry_interval_seconds)
       ORIGIN_RETRY_MAX_ATTEMPTS     = tostring(var.origin_retry_max_attempts)
+      FRONTIER_MISS_LIMIT           = tostring(var.frontier_miss_limit)
       HF_HOME                       = "/opt/hf-cache"
       XDG_CACHE_HOME                = "/opt/hf-cache"
     }
@@ -321,7 +204,6 @@ resource "aws_sfn_state_machine" "weekly_sync" {
 
   name     = "${local.name}-weekly-sync"
   role_arn = aws_iam_role.sfn.arn
-  # Invoke the versioned "live" alias so publish scripts take effect immediately
   definition = templatefile("${path.module}/statemachine/weekly_sync.asl.json", {
     SyncLambdaArn = aws_lambda_alias.sync_live[0].arn
   })
@@ -365,8 +247,9 @@ resource "aws_cloudwatch_event_rule" "weekly" {
   count = var.create_lambda ? 1 : 0
 
   name                = "${local.name}-weekly-sync"
-  description         = "Start weekly tags sync state machine"
+  description         = "Start weekly barbershoptags → singtags-prod sync (S3-native)"
   schedule_expression = var.schedule_expression
+  state               = var.schedule_enabled ? "ENABLED" : "DISABLED"
 }
 
 resource "aws_cloudwatch_event_target" "weekly" {

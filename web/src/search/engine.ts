@@ -421,6 +421,11 @@ export class SearchEngine {
       if (query.yearMin != null && y < query.yearMin) return false
       if (query.yearMax != null && y > query.yearMax) return false
     }
+    if (query.requirePostedAt && !tag.postedAt) return false
+    if (query.postedSince != null) {
+      const posted = tag.postedAt
+      if (!posted || posted <= query.postedSince) return false
+    }
     if (query.titleLetters?.length) {
       const letter = titleSortLetter(tag.title)
       if (!query.titleLetters.includes(letter)) return false
@@ -514,6 +519,8 @@ export class SearchEngine {
       query.hasSheet == null &&
       query.yearMin == null &&
       query.yearMax == null &&
+      query.postedSince == null &&
+      !query.requirePostedAt &&
       !query.titleLetters?.length
 
     if (empty) return this.tags.slice()

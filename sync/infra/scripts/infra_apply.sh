@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Create / update AWS infra (S3, CloudFront, ECR, Lambda, Step Functions, EventBridge).
+# Create / update AWS infra (ECR, Lambda, Step Functions, EventBridge).
+# Targets existing singtags-prod — does not create a mirror bucket or CloudFront.
 #
 # First-time flow (no image in ECR yet):
-#   ./infra/scripts/infra_apply.sh --bootstrap   # ECR + S3 + CF only
+#   ./infra/scripts/infra_apply.sh --bootstrap   # ECR + IAM only
 #   ./infra/scripts/lambda_build_push.sh
-#   ./infra/scripts/infra_apply.sh               # create Lambda + SFN + schedule
-#
-# Later:
-#   ./infra/scripts/infra_apply.sh
+#   ./infra/scripts/infra_apply.sh               # create Lambda + SFN (schedule still off via tfvars)
+# Or use: ./infra/scripts/configure_weekly_cron.sh
 #
 # Env: AWS_PROFILE, AWS_REGION (default us-east-1)
 set -euo pipefail
@@ -48,12 +47,13 @@ if [[ ! -f "${INFRA_DIR}/terraform.tfvars" && -f "${INFRA_DIR}/terraform.tfvars.
 fi
 
 if [[ "${BOOTSTRAP}" -eq 1 ]]; then
-  echo_banner "Bootstrap apply (create_lambda=false) — ECR + S3 + CloudFront"
-  tf apply "${APPROVE_FLAG[@]}" -var="create_lambda=false" -var="aws_region=${AWS_REGION}"
+  echo_banner "Bootstrap apply (create_lambda=false) — ECR + IAM roles"
+  tf apply "${APPROVE_FLAG[@]}" -var="create_lambda=false" -var="schedule_enabled=false" -var="aws_region=${AWS_REGION}"
   echo ""
   echo "Next:"
   echo "  ./infra/scripts/lambda_build_push.sh"
   echo "  ./infra/scripts/infra_apply.sh"
+  echo "  ./infra/scripts/configure_weekly_cron.sh --smoke"
   echo ""
   echo "ECR: $(tf_output ecr_repository_url || true)"
   exit 0

@@ -29,6 +29,8 @@ export const BROWSE_ROUTE_KEYS = [
   'rated',
   'ymin',
   'ymax',
+  'psince',
+  'pknown',
   'arr',
   'type',
   'col',
@@ -72,6 +74,8 @@ export function browseQueryHasFiltersOrSearch(query: Record<string, unknown>): b
       p.rated ||
       p.ymin ||
       p.ymax ||
+      p.psince ||
+      p.pknown ||
       p.arr ||
       p.type ||
       p.col ||

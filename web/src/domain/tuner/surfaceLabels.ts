@@ -1,5 +1,5 @@
 /**
- * User-facing Analyze surface names — keep tabs, titles, and export copy aligned.
+ * User-facing tuner surface names — keep tabs, titles, and export copy aligned.
  */
 import type { DigitalTunerAnalyzeSurface } from '../../lib/preferences/digitalTuner'
 
@@ -30,5 +30,5 @@ export function tunerSurfaceTabLabel(surface: DigitalTunerAnalyzeSurface): strin
 export function tunerAnalyzeHeading(
   surface: 'fft' | 'spectrogram' | 'oscilloscope',
 ): string {
-  return `Analyze · ${TUNER_SURFACE_LABELS[surface]}`
+  return TUNER_SURFACE_LABELS[surface]
 }

@@ -1,5 +1,5 @@
 /**
- * Analyze · Oscilloscope — Physics Toolbox–style mic waveform with level/edge trigger.
+ * Oscilloscope — Physics Toolbox–style mic waveform with level/edge trigger.
  * Note readout uses the same live mono F0 path as Tune (concert A from pitch pipe).
  */
 <script setup lang="ts">

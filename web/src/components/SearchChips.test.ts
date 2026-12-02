@@ -61,6 +61,30 @@ async function waitBodyInput(label: string): Promise<HTMLInputElement> {
 }
 
 describe('SearchChips', () => {
+  it('toggles Dated (require post date) off and on', async () => {
+    const wrapper = mount(SearchChips, { props: base })
+    await openFilters(wrapper)
+    expect(chip(wrapper, 'Dated').classes()).toContain('on')
+    await chip(wrapper, 'Dated').trigger('click')
+    expect(wrapper.emitted('patch')?.at(-1)?.[0]).toEqual({ requirePostedAt: false })
+    await wrapper.setProps({ filters: { ...EMPTY_FILTERS, requirePostedAt: false } })
+    await chip(wrapper, 'Dated').trigger('click')
+    expect(wrapper.emitted('patch')?.at(-1)?.[0]).toEqual({ requirePostedAt: true })
+  })
+
+  it('toggles New-on-origin filter', async () => {
+    const wrapper = mount(SearchChips, { props: base })
+    await openFilters(wrapper)
+    await chip(wrapper, /^New$/).trigger('click')
+    const patch = wrapper.emitted('patch')?.at(-1)?.[0] as { postedSince?: string }
+    expect(patch.postedSince).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    await wrapper.setProps({
+      filters: { ...EMPTY_FILTERS, postedSince: patch.postedSince! },
+    })
+    await chip(wrapper, /^New$/).trigger('click')
+    expect(wrapper.emitted('patch')?.at(-1)?.[0]).toEqual({ postedSince: null })
+  })
+
   it('toggles has sheet filter on and off', async () => {
     const wrapper = mount(SearchChips, { props: base })
     await openFilters(wrapper)

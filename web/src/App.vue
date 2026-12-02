@@ -63,6 +63,7 @@ import AppMoreMenu from './components/AppMoreMenu.vue'
 import CollectionPickerSheet from './components/CollectionPickerSheet.vue'
 import LocalGroupPickerSheet from './components/LocalGroupPickerSheet.vue'
 import PrimaryNavIcon from './components/PrimaryNavIcon.vue'
+import AppNotifications from './components/AppNotifications.vue'
 import { useLocalReceiveUiStore } from './stores/localReceiveUi'
 
 const LocalReceiveDuplicateDialog = defineAsyncComponent(
@@ -783,6 +784,7 @@ async function acceptReconnectPrompt(): Promise<void> {
         </nav>
         <!-- Desktop-only Google account (outside configurable pins). Mobile: More → Log in. -->
         <AppAccountControl />
+        <AppNotifications />
       </div>
     </header>
     <!-- Off-screen: full preferred pin set + More for width-budget fitting (outside clipped header). -->
@@ -935,6 +937,7 @@ async function acceptReconnectPrompt(): Promise<void> {
       </button>
       <div class="side-account">
         <AppAccountControl />
+        <AppNotifications />
       </div>
     </nav>
     <button
@@ -2058,18 +2061,31 @@ main.main-wide {
     padding-inline: 0.2rem;
   }
   .app.desktop-sidebar .side-account {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
     margin-top: auto;
     padding-top: 0.75rem;
   }
   .app.desktop-sidebar .side-account :deep(.account-chrome) {
     margin-left: 0;
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
   }
   .app.desktop-sidebar .side-account :deep(.account-btn) {
     width: 100%;
     max-width: none;
     justify-content: flex-start;
     border-radius: 10px;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-account {
+    flex-direction: column;
+    align-items: center;
+  }
+  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-chrome) {
+    flex: 0 0 auto;
+    width: auto;
   }
   .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-label),
   .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-caret) {
@@ -2078,6 +2094,7 @@ main.main-wide {
   .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-btn) {
     justify-content: center;
     padding-inline: 0.45rem;
+    width: auto;
   }
   /* Full remaining column under the header (right of the fixed rail). */
   .app.desktop-sidebar .offline-banner {
@@ -2272,6 +2289,11 @@ main.main-wide {
     text-align: right;
   }
   .top-end {
+    display: flex;
+    order: 4;
+    flex: 0 0 auto;
+  }
+  .top-end .topnav {
     display: none;
   }
   .offline-ribbon {

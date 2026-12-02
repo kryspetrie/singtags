@@ -193,7 +193,8 @@ def retry_response(
         "retry_origin": not exhausted,
         "exhausted": exhausted,
         "attempt": int(attempt),
-        "next_attempt": next_attempt if not exhausted else None,
+        # Always a number — SFN ResultSelector requires $.Payload.next_attempt.
+        "next_attempt": next_attempt,
         "max_attempts": int(cfg.max_attempts),
         "interval_seconds": int(cfg.interval_seconds),
         "reason": reason,

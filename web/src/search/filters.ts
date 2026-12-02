@@ -19,6 +19,16 @@ export interface CatalogFilters {
   yearMin: number | null
   /** Inclusive calendar year upper bound. */
   yearMax: number | null
+  /**
+   * Origin postedAt strictly after this `YYYY-MM-DD`
+   * (new on barbershoptags.com since last check).
+   */
+  postedSince: string | null
+  /**
+   * When true (default), hide tags with no origin post date (“Unknown date”).
+   * Turn off via chip / `pknown=0` to include undated tags.
+   */
+  requirePostedAt: boolean
   arrangers: string[]
   types: string[]
   collections: string[]
@@ -35,6 +45,8 @@ export const EMPTY_FILTERS: CatalogFilters = {
   rated: null,
   yearMin: null,
   yearMax: null,
+  postedSince: null,
+  requirePostedAt: true,
   arrangers: [],
   types: [],
   collections: [],
@@ -49,6 +61,9 @@ export function activeFilterCount(f: CatalogFilters): number {
   if (f.cached != null) n++
   if (f.rated === true) n++
   if (f.yearMin != null || f.yearMax != null) n++
+  if (f.postedSince != null) n++
+  // Default is on — only count when the user opted into showing undated tags.
+  if (f.requirePostedAt === false) n++
   n += f.arrangers.length + f.types.length + f.collections.length + f.titleLetters.length
   return n
 }
@@ -76,6 +91,8 @@ export function buildSearchQuery(text: string, filters: CatalogFilters): SearchQ
     hasSheet: filters.hasSheet ?? base.hasSheet,
     yearMin: filters.yearMin ?? base.yearMin,
     yearMax: filters.yearMax ?? base.yearMax,
+    postedSince: filters.postedSince ?? base.postedSince,
+    requirePostedAt: filters.requirePostedAt,
     titleLetters: filters.titleLetters.length ? [...filters.titleLetters] : base.titleLetters,
   }
 }
@@ -90,6 +107,9 @@ export function filtersToRouteQuery(f: CatalogFilters): Record<string, string | 
     rated: f.rated === true ? '1' : undefined,
     ymin: f.yearMin != null ? String(f.yearMin) : undefined,
     ymax: f.yearMax != null ? String(f.yearMax) : undefined,
+    psince: f.postedSince ?? undefined,
+    // Default requirePostedAt=true stays off the URL; pknown=0 shows Unknown dates.
+    pknown: f.requirePostedAt ? undefined : '0',
     arr: f.arrangers.length ? f.arrangers.join('|') : undefined,
     type: f.types.length ? f.types.join('|') : undefined,
     col: f.collections.length ? f.collections.join('|') : undefined,
@@ -111,6 +131,7 @@ export function filtersFromRouteQuery(query: Record<string, unknown>): Partial<C
   const audio = str('audio')
   const cache = str('cache')
   const rated = str('rated')
+  const pknown = str('pknown')
   const cached: CachedFilter = ['any', 'sheets', 'audio', 'both', 'none'].includes(cache)
     ? (cache as Exclude<CachedFilter, null>)
     : null
@@ -122,6 +143,8 @@ export function filtersFromRouteQuery(query: Record<string, unknown>): Partial<C
     rated: rated === '1' || rated === 'true' ? true : null,
     yearMin: parseYearParam(str('ymin')),
     yearMax: parseYearParam(str('ymax')),
+    postedSince: /^\d{4}-\d{2}-\d{2}$/.test(str('psince')) ? str('psince') : null,
+    requirePostedAt: !(pknown === '0' || pknown === 'false'),
     arrangers: split('arr'),
     types: split('type'),
     collections: split('col'),

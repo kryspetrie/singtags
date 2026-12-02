@@ -38,6 +38,10 @@ export interface SearchQuery {
   yearMin: number | null
   /** Inclusive calendar year upper bound (from chips or yearMax: DSL). */
   yearMax: number | null
+  /** Origin postedAt strictly after this `YYYY-MM-DD`. */
+  postedSince: string | null
+  /** When true, drop tags with no origin post date. */
+  requirePostedAt: boolean
   /** Title sort letters to keep (A–Z, 0–9, #). */
   titleLetters: string[]
   raw: string
@@ -134,6 +138,8 @@ export function parseQuery(raw: string, fullText = false): SearchQuery {
     hasSheet,
     yearMin,
     yearMax,
+    postedSince: null,
+    requirePostedAt: false,
     titleLetters: [],
     raw,
   }

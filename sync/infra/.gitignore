@@ -9,3 +9,4 @@ override.tf.json
 *_override.tf.json
 terraform.tfvars
 .terraform.tfstate.lock.info
+.weekly_sync_smoke_ok

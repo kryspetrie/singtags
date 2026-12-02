@@ -177,16 +177,19 @@ Design: [`docs/AUDIO_STORAGE_AND_CACHE.md`](docs/AUDIO_STORAGE_AND_CACHE.md) (cl
 
 ### AWS / weekly production refresh
 
-**Target:** Lambda talks only to **`singtags-prod`** (ephemeral `/tmp` scratch per tag — no EFS, no second bucket). Design: [`docs/WEEKLY_PROD_SYNC.md`](docs/WEEKLY_PROD_SYNC.md).
-
-**Interim (this machine):**
+Lambda talks only to **`singtags-prod`** (ephemeral `/tmp` scratch per tag — no EFS, no second bucket). Design: [`docs/WEEKLY_PROD_SYNC.md`](docs/WEEKLY_PROD_SYNC.md).
 
 ```bash
-# from website repo root
-./deploy/weekly_prod.sh
+cd sync
+./infra/scripts/configure_weekly_cron.sh -y          # schedule OFF
+./infra/scripts/lambda_build_push.sh && ./infra/scripts/lambda_publish.sh
+./infra/scripts/configure_weekly_cron.sh --smoke
+./infra/scripts/configure_weekly_cron.sh --enable -y # Sunday 06:00 UTC
 ```
 
-Legacy Terraform notes: [`docs/WEEKLY_LAMBDA_SYNC.md`](docs/WEEKLY_LAMBDA_SYNC.md).
+**Interim (this machine):** `./deploy/weekly_prod.sh` from the website repo root.
+
+Details: [`docs/WEEKLY_LAMBDA_SYNC.md`](docs/WEEKLY_LAMBDA_SYNC.md), [`infra/scripts/README.md`](infra/scripts/README.md).
 
 ---
 
@@ -209,7 +212,7 @@ python mirror/sync.py --asr-backfill
 
 ### D. Weekly Lambda
 
-`mirror/lambda_sync.py` via Step Functions. Deploy: `infra/scripts/`.
+`mirror/lambda_sync.py` via Step Functions (S3-native). Configure: `infra/scripts/configure_weekly_cron.sh`.
 
 ---
 

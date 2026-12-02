@@ -465,6 +465,7 @@ export const useCatalogStore = defineStore('catalog', () => {
       'myRating',
       'title',
       'year',
+      'posted',
       'downloads',
       'id',
       'collection',

@@ -1,7 +1,7 @@
 variable "project_name" {
   type        = string
-  description = "Name prefix for resources"
-  default     = "barbershop-tags"
+  description = "Name prefix for IAM/ECR/Lambda/SFN resources"
+  default     = "singtags"
 }
 
 variable "aws_region" {
@@ -15,10 +15,34 @@ variable "aws_profile" {
   default     = ""
 }
 
+variable "s3_bucket" {
+  type        = string
+  description = "Existing public SingTags prod bucket (library + indexes + tags + SPA)"
+  default     = "singtags-prod"
+}
+
+variable "s3_library_prefix" {
+  type        = string
+  description = "Library media + _state prefix inside the bucket (no leading/trailing slash)"
+  default     = "library"
+}
+
+variable "s3_state_key" {
+  type        = string
+  description = "Sync state object key (relative to bucket root)"
+  default     = "library/_state/sync_state.json"
+}
+
 variable "schedule_expression" {
   type        = string
-  description = "EventBridge schedule to start the weekly sync state machine"
-  default     = "rate(7 days)"
+  description = "EventBridge schedule for the weekly sync state machine"
+  default     = "cron(0 6 ? * SUN *)"
+}
+
+variable "schedule_enabled" {
+  type        = bool
+  description = "When false, EventBridge rule exists but does not fire (safe bootstrap)"
+  default     = false
 }
 
 variable "lambda_memory_mb" {
@@ -47,10 +71,10 @@ variable "origin_retry_max_attempts" {
   default = 24
 }
 
-variable "enable_signed_media" {
-  type        = bool
-  description = "Optional CloudFront signed cookies (not implemented in v1 signer)"
-  default     = false
+variable "frontier_miss_limit" {
+  type        = number
+  description = "Max frontier tags processed per Lambda invocation (0 = use code default)"
+  default     = 40
 }
 
 variable "create_lambda" {

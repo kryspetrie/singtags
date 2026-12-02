@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "2026-12-02-posted-new",
+      "kind": "feature",
+      "title": "New tags & Posted browse",
+      "body": "See what was posted on barbershoptags.com over time (View by Posted). The notifications bell also counts new origin posts since your last visit.",
+      "publishedAt": "2026-12-02",
+      "href": "/?sort=posted"
+    }
+  ]
+}

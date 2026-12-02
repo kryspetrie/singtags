@@ -49,6 +49,35 @@ python3 build/build_offline_manifest.py
 # or: ./deploy/publish.sh all
 ```
 
+### In-app notifications (changelog)
+
+Ship product notes with the website by editing [`web/public/notifications.json`](../web/public/notifications.json). The header bell loads that file and merges it with “new tags posted since last visit.”
+
+```json
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "2026-12-02-my-feature",
+      "kind": "feature",
+      "title": "Short title",
+      "body": "One or two sentences users will see in the panel.",
+      "publishedAt": "2026-12-02",
+      "href": "/?sort=posted"
+    }
+  ]
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `id` | Stable unique string (keep forever once published; used for “seen”) |
+| `kind` | `feature` \| `fix` \| `note` |
+| `publishedAt` | `YYYY-MM-DD` |
+| `href` | Optional in-app path (`/…`) or `https://…` |
+
+Then `./deploy/publish.sh website`. Newest unread items show first; users can mark read from the panel.
+
 ---
 
 ## Working library
@@ -92,7 +121,7 @@ python lyrics/review_queue_gui.py   # continues queue in library/_state/
 | --- | --- |
 | **SingTags production** (`singtags-prod` + Cloudflare) | Only bucket that matters for www — SPA at site root, media under `library/` |
 
-**Weekly refresh** (same bucket): target = Lambda↔S3 only ([WEEKLY_PROD_SYNC](../sync/docs/WEEKLY_PROD_SYNC.md)); interim = [`../deploy/weekly_prod.sh`](../deploy/weekly_prod.sh) on a workstation.
+**Weekly refresh** (same bucket): S3-native Lambda + EventBridge ([WEEKLY_PROD_SYNC](../sync/docs/WEEKLY_PROD_SYNC.md), configure via [`../sync/infra/scripts/configure_weekly_cron.sh`](../sync/infra/scripts/configure_weekly_cron.sh)); interim workstation bridge = [`../deploy/weekly_prod.sh`](../deploy/weekly_prod.sh).
 
 ---
 

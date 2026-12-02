@@ -97,6 +97,8 @@ export function browseUrlLooksDefault(search = typeof location !== 'undefined' ?
     'rated',
     'ymin',
     'ymax',
+    'psince',
+    'pknown',
     'arr',
     'type',
     'col',

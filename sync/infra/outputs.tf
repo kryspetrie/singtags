@@ -2,16 +2,24 @@ output "aws_region" {
   value = var.aws_region
 }
 
-output "bucket_name" {
-  value = aws_s3_bucket.mirror.id
+output "s3_bucket" {
+  value = var.s3_bucket
 }
 
-output "cloudfront_url" {
-  value = "https://${aws_cloudfront_distribution.mirror.domain_name}"
+output "s3_library_prefix" {
+  value = var.s3_library_prefix
 }
 
-output "cloudfront_distribution_id" {
-  value = aws_cloudfront_distribution.mirror.id
+output "s3_state_key" {
+  value = var.s3_state_key
+}
+
+output "schedule_expression" {
+  value = var.schedule_expression
+}
+
+output "schedule_enabled" {
+  value = var.schedule_enabled
 }
 
 output "ecr_repository_url" {
@@ -36,6 +44,10 @@ output "sync_lambda_alias" {
 
 output "sync_state_machine_arn" {
   value = var.create_lambda ? aws_sfn_state_machine.weekly_sync[0].arn : null
+}
+
+output "eventbridge_rule_name" {
+  value = var.create_lambda ? aws_cloudwatch_event_rule.weekly[0].name : null
 }
 
 output "image_uri_latest" {

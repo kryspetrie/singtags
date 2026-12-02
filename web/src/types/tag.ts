@@ -98,6 +98,8 @@ export interface TagSummary {
   collection: string | null
   classic?: string | number | null
   year?: number | string | null
+  /** Origin posting day (`YYYY-MM-DD`) when known. */
+  postedAt?: string | null
   parts?: number | null
   hasSheet: boolean
   /**
@@ -130,6 +132,8 @@ export interface TagDetail {
   collection?: string | null
   classic?: string | number | null
   year?: number | string | null
+  date_posted?: string | null
+  posted_at?: string | null
   parts_count?: number | null
   lyrics?: string | null
   /** Primary / legacy single sheet path (PDF or image). */

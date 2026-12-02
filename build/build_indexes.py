@@ -163,6 +163,46 @@ def normalize_year(raw) -> int | None:
         return None
     return int(matches[-1])
 
+
+def parse_posted_at(raw) -> str | None:
+    """Origin Posted → ISO calendar date YYYY-MM-DD (for New / posted browse)."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return s
+    # Bare year is not a posting day.
+    if re.fullmatch(r"\d{4}", s):
+        return None
+    from datetime import datetime
+
+    # Origin samples: "Thu, 15 May 2025", "Tue, 2 Aug 2022"
+    for fmt in (
+        "%a, %d %b %Y",
+        "%a, %d %B %Y",
+        "%d %b %Y",
+        "%d %B %Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+    ):
+        try:
+            return datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            continue
+    m = re.search(r"\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b", s)
+    if m:
+        frag = m.group(0)
+        for fmt in ("%d %b %Y", "%d %B %Y"):
+            try:
+                return datetime.strptime(frag, fmt).date().isoformat()
+            except ValueError:
+                continue
+    return None
+
 def spa_metadata(folder: Path, meta: dict, tid: int) -> dict:
     """SPA-shaped metadata with library-relative media paths."""
     parts = meta.get("parts") if isinstance(meta.get("parts"), dict) else {}
@@ -281,6 +321,8 @@ def spa_metadata(folder: Path, meta: dict, tid: int) -> dict:
         "collection": meta.get("collection"),
         "classic": meta.get("classic"),
         "year": normalize_year(meta.get("year") or meta.get("date_posted")),
+        "date_posted": meta.get("date_posted"),
+        "posted_at": parse_posted_at(meta.get("date_posted")),
         "parts_count": meta.get("parts_count"),
         "lyrics": meta.get("lyrics"),
         "lyrics_source": meta.get("lyrics_source"),
@@ -366,6 +408,7 @@ def build(library: Path, indexes_out: Path, tags_out: Path) -> None:
             "collection": published.get("collection"),
             "classic": published.get("classic"),
             "year": published.get("year"),
+            "postedAt": published.get("posted_at"),
             "parts": published.get("parts_count"),
             "hasSheet": bool(published.get("sheet_pages") or published.get("sheet") or published.get("sheets")),
             "audioParts": sorted(audio.keys()) if isinstance(audio, dict) else [],

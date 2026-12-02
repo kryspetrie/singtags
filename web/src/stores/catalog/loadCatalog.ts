@@ -86,6 +86,7 @@ export function createCatalogLoadActions(deps: StoreDeps) {
       h = mixStr(h, t.collection)
       h = mixStr(h, t.classic == null ? '' : String(t.classic))
       h = mixStr(h, t.year == null ? '' : String(t.year))
+      h = mixStr(h, t.postedAt ?? '')
       h = Math.imul(h, 33) + (t.rating ?? 0)
       h = Math.imul(h, 33) + (t.ratingCount ?? 0)
       h = Math.imul(h, 33) + (t.downloads ?? 0)

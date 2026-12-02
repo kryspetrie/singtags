@@ -7,20 +7,21 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-from .config import ROOT_DOWNLOAD_DIR, STATE_DIR
+from . import config as _cfg
+from .config import ROOT_DOWNLOAD_DIR, STATE_DIR  # noqa: F401 — re-exported; rebound in Lambda
 
 SOURCE_URL_RE = re.compile(r"[?&]id=(\d+)", re.IGNORECASE)
 TAG_ID_FOLDER_RE = re.compile(r"\s-\s(\d+)$")
 
 
 def ensure_state_dir() -> Path:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    return STATE_DIR
+    # Always read live config (Lambda rebinds _cfg.STATE_DIR to /tmp scratch).
+    _cfg.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    return _cfg.STATE_DIR
 
 
 def state_path(name: str) -> Path:
-    ensure_state_dir()
-    return STATE_DIR / name
+    return ensure_state_dir() / name
 
 
 def load_json(path: Path, default: Any = None) -> Any:

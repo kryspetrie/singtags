@@ -86,6 +86,8 @@ describe('indexed SearchEngine', () => {
       hasSheet: null,
       yearMin: null,
       yearMax: null,
+      postedSince: null,
+      requirePostedAt: false,
       titleLetters: ['H', 'L'],
       raw: '',
     })
@@ -104,6 +106,9 @@ describe('indexed SearchEngine', () => {
       hasSheet: null,
       yearMin: null,
       yearMax: null,
+      postedSince: null,
+      requirePostedAt: false,
+      titleLetters: [],
       raw: '',
     })
     expect(hit.map((t) => t.id).sort()).toEqual([2, 3])

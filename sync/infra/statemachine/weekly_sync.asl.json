@@ -20,7 +20,6 @@
         "next_attempt.$": "$.Payload.next_attempt",
         "max_attempts.$": "$.Payload.max_attempts",
         "interval_seconds.$": "$.Payload.interval_seconds",
-        "reason.$": "$.Payload.reason",
         "max_confirmed_id.$": "$.Payload.max_confirmed_id",
         "asr_pending.$": "$.Payload.asr_pending"
       },

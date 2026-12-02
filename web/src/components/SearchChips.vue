@@ -15,6 +15,7 @@ import {
   formatArrangerLastFirst,
   TITLE_LETTER_FILTER_OPTIONS,
 } from '../search/browse'
+import { getCatalogNewClearedDate } from '../lib/catalogNew'
 import FilterSheet from './FilterSheet.vue'
 import { visualPxToLayoutPx } from '../lib/uiScale'
 
@@ -147,6 +148,8 @@ function filtersActive(f: CatalogFilters): boolean {
     f.arrangers.length > 0 ||
     f.yearMin != null ||
     f.yearMax != null ||
+    f.postedSince != null ||
+    f.requirePostedAt === false ||
     f.hasSheet === true ||
     f.hasAudio === true ||
     f.cached != null ||
@@ -204,6 +207,16 @@ function toggleAudio(): void {
 function toggleRated(): void {
   emit('patch', { rated: props.filters.rated === true ? null : true })
 }
+function toggleRequirePostedAt(): void {
+  emit('patch', { requirePostedAt: !props.filters.requirePostedAt })
+}
+function toggleOriginNew(): void {
+  if (props.filters.postedSince != null) {
+    emit('patch', { postedSince: null })
+    return
+  }
+  emit('patch', { postedSince: getCatalogNewClearedDate() })
+}
 function setCached(raw: string): void {
   emit('patch', { cached: (raw || null) as CachedFilter })
   sheet.value = null
@@ -256,6 +269,33 @@ function removeArranger(a: string): void {
 <template>
   <div ref="chipsWrap" class="chips-wrap">
     <div v-show="open" class="chip-row" role="toolbar" aria-label="Search filters">
+      <button
+        type="button"
+        class="chip chip-icon"
+        :class="{ on: filters.postedSince != null }"
+        :aria-pressed="filters.postedSince != null"
+        title="New on barbershoptags.com since you last checked"
+        aria-label="New on barbershoptags.com since you last checked"
+        @click="toggleOriginNew"
+      >
+        <svg class="chip-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M12 2.2 13.6 8.4 19.8 10 13.6 11.6 12 17.8 10.4 11.6 4.2 10 10.4 8.4 12 2.2Zm6.5 11.3 1 3.5 3.5 1-3.5 1-1 3.5-1-3.5-3.5-1 3.5-1 1-3.5ZM5.8 3.5l.7 2.3 2.3.7-2.3.7-.7 2.3-.7-2.3-2.3-.7 2.3-.7.7-2.3Z"
+          />
+        </svg>
+        <span>New</span>
+      </button>
+      <button
+        type="button"
+        class="chip"
+        :class="{ on: filters.requirePostedAt }"
+        :aria-pressed="filters.requirePostedAt"
+        title="Hide tags with no origin post date (Unknown date). Turn off to include them."
+        @click="toggleRequirePostedAt"
+      >
+        Dated
+      </button>
       <button
         type="button"
         class="chip"
@@ -363,6 +403,17 @@ function removeArranger(a: string): void {
         @click="removeArranger(a)"
       >
         {{ a }} ✕
+      </button>
+    </div>
+
+    <div v-if="open && filters.postedSince" class="active">
+      <button
+        type="button"
+        class="chip on sm"
+        :title="`Remove new-on-origin filter (since ${filters.postedSince})`"
+        @click="emit('patch', { postedSince: null })"
+      >
+        New since {{ filters.postedSince }} ✕
       </button>
     </div>
 
@@ -631,10 +682,14 @@ function removeArranger(a: string): void {
 .chip:disabled {
   opacity: 0.55;
 }
-.chip.custom {
+.chip.custom,
+.chip-icon {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+}
+.chip-ico {
+  flex-shrink: 0;
 }
 .chip.on {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));

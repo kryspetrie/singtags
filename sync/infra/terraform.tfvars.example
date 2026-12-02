@@ -1,13 +1,26 @@
 # Copy to terraform.tfvars and edit as needed.
-project_name      = "barbershop-tags"
-aws_region        = "us-east-1"
-# aws_profile      = "default"
-schedule_expression = "rate(7 days)"
-lambda_memory_mb  = 3008
+# Use a fresh Terraform workspace (e.g. `terraform workspace new prod-s3`) so the
+# old private-mirror sketch state is never reused.
+
+project_name = "singtags"
+aws_region   = "us-east-1"
+# aws_profile = "default"
+
+s3_bucket          = "singtags-prod"
+s3_library_prefix  = "library"
+s3_state_key       = "library/_state/sync_state.json"
+
+# Sunday 06:00 UTC — leave disabled until smoke passes
+schedule_expression = "cron(0 6 ? * SUN *)"
+schedule_enabled    = false
+
+lambda_memory_mb       = 3008
 lambda_timeout_seconds = 900
-image_tag         = "latest"
+image_tag              = "latest"
+frontier_miss_limit    = 40
+
 origin_retry_interval_seconds = 3600
 origin_retry_max_attempts     = 24
-enable_signed_media = false
+
 # First bootstrap: scripts set this false, push image, then true
-create_lambda     = true
+create_lambda = true

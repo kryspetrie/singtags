@@ -6,6 +6,7 @@
 import { foldText } from './normalize'
 import type { TagSummary } from '../types/tag'
 import { normalizeYear } from '../lib/year'
+import { postedMonthKey } from '../lib/postedAt'
 import {
   COLLECTION_OTHER_FILTER_ID,
   collectionBadge,
@@ -27,6 +28,7 @@ export type BrowseSortMode =
   | 'myRating'
   | 'title'
   | 'year'
+  | 'posted'
   | 'downloads'
   | 'id'
   | 'collection'
@@ -168,6 +170,8 @@ export function sectionKeyFor(
       return titleSortLetter(tag.title)
     case 'year':
       return yearSectionKey(normalizeYear(tag.year))
+    case 'posted':
+      return postedMonthKey(tag.postedAt)
     case 'id':
       return 'All'
     case 'collection': {
@@ -189,6 +193,30 @@ export function sectionKeyFor(
 /** Human label for a section header key (mostly passthrough; year keys unchanged). */
 export function sectionLabel(key: string, mode: BrowseSortMode): string {
   if (mode === 'year') return key
+  if (mode === 'posted') {
+    if (key === 'Unknown') return 'Unknown date'
+    // YYYY-MM → "May 2025"
+    const m = /^(\d{4})-(\d{2})$/.exec(key)
+    if (m) {
+      const months = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ]
+      const mi = Number(m[2]) - 1
+      const label = months[mi]
+      return label ? `${label} ${m[1]}` : key
+    }
+  }
   if (key === '0–9') return '0–9'
   if (key === '#') return '#'
   return key
@@ -272,7 +300,7 @@ export type UserCollectionBrowse = {
 
 /** Modes that show an A–Z / collection jump rail (chip buttons). */
 export function hasJumpRail(mode: BrowseSortMode): boolean {
-  return mode === 'title' || mode === 'collection' || mode === 'myRating'
+  return mode === 'title' || mode === 'collection' || mode === 'myRating' || mode === 'posted'
 }
 
 /** Modes that show the density scrub rail (dock magnification). */
@@ -282,7 +310,13 @@ export function hasScrubRail(mode: BrowseSortMode): boolean {
 
 /** Modes that insert section headers while walking the sorted list. */
 export function hasSectionHeaders(mode: BrowseSortMode): boolean {
-  return mode === 'title' || mode === 'year' || mode === 'collection' || mode === 'myRating'
+  return (
+    mode === 'title' ||
+    mode === 'year' ||
+    mode === 'posted' ||
+    mode === 'collection' ||
+    mode === 'myRating'
+  )
 }
 
 /** Sort tags for browse (optionally reversed); stable tie-breakers per mode. */
@@ -323,6 +357,25 @@ export function sortBrowseTags(
         return yb - ya || cmpStr(a.title, b.title) || a.id - b.id
       })
       break
+    case 'posted': {
+      // Dated newest-first; undated always after dated (even when reversed).
+      const dated: TagSummary[] = []
+      const undated: TagSummary[] = []
+      for (const t of copy) {
+        if (t.postedAt) dated.push(t)
+        else undated.push(t)
+      }
+      dated.sort(
+        (a, b) =>
+          (b.postedAt || '').localeCompare(a.postedAt || '') ||
+          cmpStr(a.title, b.title) ||
+          a.id - b.id,
+      )
+      undated.sort((a, b) => cmpStr(a.title, b.title) || a.id - b.id)
+      if (reverse) dated.reverse()
+      sorted = dated.concat(undated)
+      break
+    }
     case 'id':
       sorted = copy.sort((a, b) => a.id - b.id)
       break
@@ -336,7 +389,7 @@ export function sortBrowseTags(
     default:
       sorted = copy
   }
-  if (reverse) sorted.reverse()
+  if (reverse && mode !== 'posted') sorted.reverse()
   return sorted
 }
 

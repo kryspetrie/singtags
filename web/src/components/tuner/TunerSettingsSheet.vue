@@ -1,6 +1,6 @@
 /**
  * Digital Tuner settings — cross-cutting capture prefs only (A4 + mic).
- * Tune display / range / smoothing live on the Tune panel; Analyze knobs stay on FFT/Spec/Scope.
+ * Tune display / range / smoothing live on the Tune panel; FFT/Spec/Scope keep their own knobs.
  */
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
@@ -83,8 +83,8 @@ function apply(): void {
       </label>
 
       <p class="note">
-        Display, range, and smoothing are on the Tune panel. FFT / Spectrogram / Oscilloscope keep
-        their own controls.
+        Display, range, and smoothing are on the Tune panel. FFT, Spectrogram, and Oscilloscope keep
+        their own analysis controls.
       </p>
 
       <div class="actions">

@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any, Optional
 from xml.etree.ElementTree import Element
 
-from .config import API_BULK_N, API_CLIENT, API_URL, BASE_URL, STATE_DIR
+from .config import API_BULK_N, API_CLIENT, API_URL, BASE_URL
 from .http import fetch_with_retry
 from .identity import ensure_identity_fields, normalize_writ_key
 from .names import keyword_tokens, normalize_arranger, sanitize_segment
 from .parse_tag_page import download_file_url
-from .state import save_json, state_path
+from .state import ensure_state_dir, save_json, state_path
 
 
 def api_bulk_url(n: int = API_BULK_N, start: int = 1) -> str:
@@ -335,7 +335,7 @@ def fetch_all_tags(
 
     xml_text = response.text
     if save_raw:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        ensure_state_dir()
         raw_path = state_path("remote_export.xml")
         raw_path.write_text(xml_text, encoding="utf-8")
         print(f"   Saved raw export → {raw_path} ({len(xml_text):,} chars)")
