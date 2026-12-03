@@ -3,7 +3,7 @@
  * Interaction (cursor, hold-to-hear, Hear stack) stays live; ✕ exits fullscreen.
  */
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import type { ChordStackScore } from '../../domain/tuner/chordStack'
 import type { FftSpectrumView } from '../../audio/tuner/fftPeaks'
 import type { SpectrogramRing } from '../../audio/tuner/spectrogramRing'
@@ -105,7 +105,6 @@ const TABS = [
   },
 ]
 
-const closeBtnRef = ref<HTMLButtonElement | null>(null)
 let priorFocus: HTMLElement | null = null
 
 function exit(): void {
@@ -125,7 +124,6 @@ onMounted(() => {
   priorFocus = active instanceof HTMLElement ? active : null
   void acquireWakeLock('tuner')
   window.addEventListener('keydown', onOverlayKeydown, true)
-  void nextTick(() => closeBtnRef.value?.focus())
 })
 
 onUnmounted(() => {
@@ -146,19 +144,6 @@ onUnmounted(() => {
     aria-modal="true"
     aria-label="Tuner 10-foot view"
   >
-    <!-- Always-on exit — fixed so tabs / Freeze never crowd it off-screen. -->
-    <button
-      ref="closeBtnRef"
-      type="button"
-      class="exit"
-      title="Close 10-foot view (Esc)"
-      aria-label="Close 10-foot view"
-      @click="exit"
-    >
-      <span class="exit-x" aria-hidden="true">✕</span>
-      <span class="exit-label">Close</span>
-    </button>
-
     <header class="bar">
       <div class="tabs" role="tablist" aria-label="Tuner surface">
         <button
@@ -309,48 +294,13 @@ onUnmounted(() => {
   }
 }
 
-.exit {
-  position: absolute;
-  top: calc(0.45rem + env(safe-area-inset-top));
-  right: calc(0.55rem + env(safe-area-inset-right));
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  min-height: 48px;
-  min-width: 48px;
-  padding: 0.4rem 0.85rem;
-  border-radius: 12px;
-  border: 2px solid var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-  font: inherit;
-  font-weight: 800;
-  font-size: 1.05rem;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: 0 2px 10px color-mix(in srgb, #000 28%, transparent);
-}
-.exit-x {
-  font-size: 1.2rem;
-  font-weight: 500;
-}
-.exit:hover,
-.exit:focus-visible {
-  background: var(--accent-hover, var(--accent));
-  border-color: var(--accent-hover, var(--accent));
-  outline: 2px solid var(--on-accent);
-  outline-offset: 2px;
-}
-
 .bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
-  /* Leave room for the fixed Close control. */
-  padding: 0.55rem 7.5rem 0.55rem 0.75rem;
+  /* Leave room for TunerView’s teleported ✕ (SheetViewer-sized). */
+  padding: 0.55rem 4rem 0.55rem 0.75rem;
   border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(10px);
@@ -373,6 +323,7 @@ onUnmounted(() => {
   font-weight: 750;
   font-size: 1rem;
   cursor: pointer;
+  touch-action: manipulation;
 }
 .tool.on {
   border-color: var(--accent);
@@ -434,31 +385,9 @@ onUnmounted(() => {
   height: 100%;
 }
 
-@media (max-width: 520px) {
-  .exit-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
-  .exit {
-    padding: 0;
-    width: 48px;
-  }
-  .bar {
-    padding-right: 4rem;
-  }
-}
-
 @media (max-height: 520px) {
   .bar {
-    padding: 0.28rem 4.5rem 0.28rem 0.45rem;
-  }
-  .exit {
-    min-height: 40px;
-    min-width: 40px;
-    font-size: 0.95rem;
+    padding: 0.28rem 3.75rem 0.28rem 0.45rem;
   }
   .tool {
     min-height: 40px;

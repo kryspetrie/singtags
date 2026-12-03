@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Scrolling spectrogram — grid / guides / window / resolution / colormap + pitch detection.
+ * Scrolling spectrogram — guides / window / resolution / colormap + pitch detection.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { SpectrogramRing } from '../../audio/tuner/spectrogramRing'
@@ -17,6 +17,7 @@ import {
 import type { SpectrogramTrack } from '../../audio/tuner/spectrogramTracks'
 import type { ChordStackScore } from '../../domain/tuner/chordStack'
 import {
+  isMusicalScaleMode,
   prefsForPitchRange,
   type DigitalTunerPrefs,
   type PitchRangeId,
@@ -36,6 +37,7 @@ import { formatDisplayCents } from '../../domain/tuner/displayCents'
 import { formatFundamentalHz } from '../../domain/tuner/noteDisplayParts'
 import { noteFromHz } from '../../domain/tuner/noteFromHz'
 import {
+  hzGuideMarks,
   layoutGuideAxisLabels,
   scaleGuideLinesInBand,
 } from '../../domain/tuner/scaleGuideLines'
@@ -142,11 +144,11 @@ const freqPreset = computed(() =>
     : matchPitchRangeId(props.prefs.specFMinHz, props.prefs.specFMaxHz),
 )
 
-/** Footer range — note names when guides are on, else Hz. */
+/** Footer range — note names in musical guide modes, else Hz. */
 const bandHint = computed(() => {
   const lo = props.prefs.specFMinHz
   const hi = props.prefs.specFMaxHz
-  if (props.prefs.scaleMode === 'off') {
+  if (!isMusicalScaleMode(props.prefs.scaleMode)) {
     return `${Math.round(lo)}–${Math.round(hi)} Hz`
   }
   const a4 = props.a4Hz ?? 440
@@ -181,9 +183,6 @@ const trackChips = computed(() => {
 
 function setScale(scale: SpectrogramFreqScale): void {
   emit('patch', { specFreqScale: scale })
-}
-function setGrid(on: boolean): void {
-  emit('patch', { specGridlines: on })
 }
 function setGuideLines(on: boolean): void {
   emit('patch', { specGuideLines: on })
@@ -509,16 +508,46 @@ function paint(): void {
   const win = Math.max(1, props.windowCents)
   const a4 = props.a4Hz
 
-  // Scale-note bars across the full width (+ note-name axis when guides are on)
-  const guidesOn = props.prefs.scaleMode !== 'off'
-  const guides = scaleGuideLinesInBand({
-    fMinHz: view.fMinHz,
-    fMaxHz: view.fMaxHz,
-    a4Hz: a4,
-    keyPc: props.prefs.keyPc,
-    scaleMode: props.prefs.scaleMode,
-  })
-  if (guidesOn && props.prefs.specGuideLines) {
+  // Guides: Hz grid XOR musical note bars / names (never both).
+  const musicalGuides = isMusicalScaleMode(props.prefs.scaleMode)
+  const hzGuides = props.prefs.scaleMode === 'hz'
+  const drawGuideLines = musicalGuides && props.prefs.specGuideLines
+  const guides = musicalGuides
+    ? scaleGuideLinesInBand({
+        fMinHz: view.fMinHz,
+        fMaxHz: view.fMaxHz,
+        a4Hz: a4,
+        keyPc: props.prefs.keyPc,
+        scaleMode: props.prefs.scaleMode,
+      })
+    : []
+
+  if (hzGuides && cssH >= 100) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'
+    ctx.fillStyle = 'rgba(255,255,255,0.5)'
+    ctx.lineWidth = 1
+    ctx.font = `${Math.max(9, fontPx - 2)}px system-ui, sans-serif`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+    const dense = cssH >= 220 && cssW >= 420
+    const marks = hzGuideMarks({
+      fMinHz: view.fMinHz,
+      fMaxHz: view.fMaxHz,
+      dense,
+      scale: view.scale,
+    })
+    for (const hz of marks) {
+      const y = cssH - fractionAtHz(view, hz) * cssH
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(cssW, y)
+      ctx.stroke()
+      const label = hz >= 1000 ? `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)}k` : String(hz)
+      ctx.fillText(label, 4, y - 2)
+    }
+  }
+
+  if (drawGuideLines) {
     for (const g of guides) {
       const y = cssH - fractionAtHz(view, g.hz) * cssH
       ctx.strokeStyle = g.tonic ? 'rgba(94,234,212,0.45)' : 'rgba(255,255,255,0.16)'
@@ -529,7 +558,7 @@ function paint(): void {
       ctx.stroke()
     }
   }
-  if (guidesOn && cssH >= 100 && !(props.glance && cssH < 160)) {
+  if (musicalGuides && cssH >= 100 && !(props.glance && cssH < 160)) {
     const axisFont = Math.max(9, fontPx - 1)
     ctx.font = `600 ${axisFont}px system-ui, sans-serif`
     ctx.textAlign = 'left'
@@ -611,35 +640,6 @@ function paint(): void {
           ctx.fill()
         }
       }
-    }
-  }
-
-  // Hz grid only when note guides are off — otherwise the axis is note names.
-  if (props.prefs.specGridlines && !guidesOn && cssH >= 100) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)'
-    ctx.fillStyle = 'rgba(255,255,255,0.5)'
-    ctx.lineWidth = 1
-    ctx.font = `${Math.max(9, fontPx - 2)}px system-ui, sans-serif`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'alphabetic'
-    const dense = cssH >= 220 && cssW >= 420
-    const marks =
-      view.scale === 'log'
-        ? dense
-          ? [100, 200, 300, 400, 600, 800, 1000, 1500, 2000]
-          : [100, 200, 400, 800, 1600]
-        : dense
-          ? [100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000]
-          : [100, 200, 400, 800, 1200]
-    for (const hz of marks) {
-      if (hz < view.fMinHz || hz > view.fMaxHz) continue
-      const y = cssH - fractionAtHz(view, hz) * cssH
-      ctx.beginPath()
-      ctx.moveTo(0, y)
-      ctx.lineTo(cssW, y)
-      ctx.stroke()
-      const label = hz >= 1000 ? `${(hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1)}k` : String(hz)
-      ctx.fillText(label, 4, y - 2)
     }
   }
 
@@ -792,17 +792,18 @@ watch(editWindow, (on) => {
             "
           >
             <option value="off">Off</option>
+            <option value="hz">Hz</option>
             <option value="octaves">Octaves</option>
             <option value="chromatic">Chromatic</option>
             <option value="major">Major</option>
             <option value="minor">Minor</option>
           </select>
         </label>
-        <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
+        <label class="ctrl" :class="{ inert: !isMusicalScaleMode(prefs.scaleMode) }">
           <span>Root</span>
           <select
             :value="prefs.keyPc"
-            :disabled="prefs.scaleMode === 'off'"
+            :disabled="!isMusicalScaleMode(prefs.scaleMode)"
             @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
           >
             <option v-for="(n, i) in PC_NAMES" :key="`root-${n}`" :value="i">{{ n }}</option>
@@ -810,29 +811,19 @@ watch(editWindow, (on) => {
         </label>
         <div
           class="check"
-          :class="{ inert: prefs.scaleMode === 'off', on: prefs.specGuideLines }"
-          @click="prefs.scaleMode !== 'off' && setGuideLines(!prefs.specGuideLines)"
+          :class="{
+            inert: !isMusicalScaleMode(prefs.scaleMode),
+            on: prefs.specGuideLines,
+          }"
+          @click="isMusicalScaleMode(prefs.scaleMode) && setGuideLines(!prefs.specGuideLines)"
         >
           <span class="analyze-check-label">Guide lines</span>
           <UiSwitch
             :model-value="prefs.specGuideLines"
-            :disabled="prefs.scaleMode === 'off'"
+            :disabled="!isMusicalScaleMode(prefs.scaleMode)"
             aria-label="Guide lines"
             @click.stop
             @update:model-value="setGuideLines"
-          />
-        </div>
-        <div
-          class="check"
-          :class="{ on: prefs.specGridlines }"
-          @click="setGrid(!prefs.specGridlines)"
-        >
-          <span class="analyze-check-label">Grid</span>
-          <UiSwitch
-            :model-value="prefs.specGridlines"
-            aria-label="Grid"
-            @click.stop
-            @update:model-value="setGrid"
           />
         </div>
         <div

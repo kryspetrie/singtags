@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  hzGuideMarks,
   layoutGuideAxisLabels,
   layoutNonOverlappingLabels,
   scaleGuideLinesInBand,
@@ -15,8 +16,17 @@ describe('scalePitchClasses', () => {
     expect(scalePitchClasses(9, 'octaves')).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
   })
 
-  it('is empty when guides are off', () => {
+  it('is empty when guides are off or Hz', () => {
     expect(scalePitchClasses(0, 'off')).toEqual([])
+    expect(scalePitchClasses(0, 'hz')).toEqual([])
+  })
+})
+
+describe('hzGuideMarks', () => {
+  it('filters marks to the active band', () => {
+    expect(hzGuideMarks({ fMinHz: 150, fMaxHz: 900, scale: 'log' })).toEqual([
+      200, 400, 800,
+    ])
   })
 })
 

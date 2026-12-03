@@ -420,6 +420,8 @@ function toggleFreeze(): void {
   }
 }
 
+const glanceCloseBtn = ref<HTMLButtonElement | null>(null)
+
 async function enterGlance(): Promise<void> {
   settingsOpen.value = false
   exportOpen.value = false
@@ -430,10 +432,14 @@ async function enterGlance(): Promise<void> {
   glanceOpen.value = true
   // Session-only flag for analytics/prefs mirror — never auto-restores on reload.
   prefs.setDigitalTunerPrefs({ glanceFullscreen: true })
+  await nextTick()
+  glanceCloseBtn.value?.focus()
 }
 
 function exitGlance(): void {
   glanceOpen.value = false
+  exportOpen.value = false
+  settingsOpen.value = false
   prefs.setDigitalTunerPrefs({ glanceFullscreen: false })
 }
 
@@ -1111,6 +1117,21 @@ onUnmounted(() => {
     />
 
     <Teleport to="body">
+      <!--
+        Body-level Close: sits above the overlay (and sheets) so every 10-ft
+        surface (Tune / FFT / Spec / Osc) can exit with a click, not only Esc.
+      -->
+      <button
+        v-if="glanceOpen"
+        ref="glanceCloseBtn"
+        type="button"
+        class="tuner-glance-close"
+        title="Close 10-foot view (Esc)"
+        aria-label="Close 10-foot view"
+        @click.stop.prevent="exitGlance"
+      >
+        ✕
+      </button>
       <TunerGlanceOverlay
         v-if="glanceOpen"
         :surface="surface"

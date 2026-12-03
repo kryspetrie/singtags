@@ -7,6 +7,7 @@ import { formatDisplayCents } from '../../domain/tuner/displayCents'
 import { formatFundamentalHz } from '../../domain/tuner/noteDisplayParts'
 import { noteFromHz } from '../../domain/tuner/noteFromHz'
 import {
+  hzGuideMarks,
   layoutGuideAxisLabels,
   layoutNonOverlappingLabels,
   scaleGuideLinesInBand,
@@ -14,6 +15,7 @@ import {
 import type { FftPeak, FftSpectrumView } from '../../audio/tuner/fftPeaks'
 import type { ChordStackScore } from '../../domain/tuner/chordStack'
 import {
+  isMusicalScaleMode,
   prefsForPitchRange,
   type DigitalTunerPrefs,
   type PitchRangeId,
@@ -110,7 +112,7 @@ const freqPreset = computed(() =>
 const bandHint = computed(() => {
   const lo = props.prefs.pitchFMinHz
   const hi = props.prefs.pitchFMaxHz
-  if (props.prefs.scaleMode === 'off') {
+  if (!isMusicalScaleMode(props.prefs.scaleMode)) {
     return `${Math.round(lo)}–${Math.round(hi)} Hz`
   }
   const a4 = props.a4Hz ?? 440
@@ -639,17 +641,40 @@ function paint(): void {
   const baseY = cssH - axisBand
   const usable = Math.max(8, baseY - labelBand)
 
-  // Scale-degree guides (key / mode) — note labels when on; Hz marks when off.
-  const guidesOn = props.prefs.scaleMode !== 'off'
-  const drawGuideLines = guidesOn && props.prefs.fftGuideLines
-  const guides = scaleGuideLinesInBand({
-    fMinHz: spec.fMinHz,
-    fMaxHz: spec.fMaxHz,
-    a4Hz: props.a4Hz,
-    keyPc: props.prefs.keyPc,
-    scaleMode: props.prefs.scaleMode,
-  })
+  // Guides: Hz grid XOR musical note bars / names (never both).
+  const musicalGuides = isMusicalScaleMode(props.prefs.scaleMode)
+  const hzGuides = props.prefs.scaleMode === 'hz'
+  const drawGuideLines = musicalGuides && props.prefs.fftGuideLines
+  const guides = musicalGuides
+    ? scaleGuideLinesInBand({
+        fMinHz: spec.fMinHz,
+        fMaxHz: spec.fMaxHz,
+        a4Hz: props.a4Hz,
+        keyPc: props.prefs.keyPc,
+        scaleMode: props.prefs.scaleMode,
+      })
+    : []
   const win = Math.max(1, props.windowCents)
+  if (hzGuides) {
+    const dense = cssW >= 520
+    const marks = hzGuideMarks({
+      fMinHz: spec.fMinHz,
+      fMaxHz: spec.fMaxHz,
+      dense,
+      scale: 'log',
+    })
+    for (const mark of marks) {
+      const x = Math.round(hzToX(mark, cssW, spec.fMinHz, spec.fMaxHz))
+      ctx.strokeStyle = border
+      ctx.globalAlpha = 0.28
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.moveTo(x, labelBand)
+      ctx.lineTo(x, baseY)
+      ctx.stroke()
+      ctx.globalAlpha = 1
+    }
+  }
   if (drawGuideLines) {
     for (const g of guides) {
       const x = Math.round(hzToX(g.hz, cssW, spec.fMinHz, spec.fMaxHz))
@@ -667,7 +692,7 @@ function paint(): void {
   ctx.textBaseline = 'alphabetic'
   const axisFont = Math.max(9, fontPx - 1)
   ctx.font = `600 ${axisFont}px system-ui, sans-serif`
-  if (guidesOn && cssH >= 100) {
+  if (musicalGuides && cssH >= 100) {
     const placed = layoutGuideAxisLabels(guides, {
       xForHz: (hz) => hzToX(hz, cssW, spec.fMinHz, spec.fMaxHz),
       width: cssW,
@@ -678,17 +703,16 @@ function paint(): void {
       ctx.font = `${tonic ? 700 : 600} ${axisFont}px system-ui, sans-serif`
       ctx.fillText(text, Math.round(x), cssH - 4)
     }
-  } else if (cssH >= 120) {
+  } else if (hzGuides && cssH >= 120) {
     ctx.fillStyle = muted
     ctx.font = `600 ${axisFont}px system-ui, sans-serif`
-    const marks =
-      cssW < 360
-        ? [100, 400, 1600]
-        : cssW < 520
-          ? [100, 200, 400, 800, 1600]
-          : [100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400]
+    const marks = hzGuideMarks({
+      fMinHz: spec.fMinHz,
+      fMaxHz: spec.fMaxHz,
+      dense: cssW >= 420,
+      scale: 'log',
+    })
     for (const mark of marks) {
-      if (mark < spec.fMinHz || mark > spec.fMaxHz) continue
       const x = Math.round(hzToX(mark, cssW, spec.fMinHz, spec.fMaxHz))
       ctx.fillText(mark >= 1000 ? `${mark / 1000}k` : String(mark), x, cssH - 4)
     }
@@ -1014,17 +1038,18 @@ onUnmounted(() => {
             "
           >
             <option value="off">Off</option>
+            <option value="hz">Hz</option>
             <option value="octaves">Octaves</option>
             <option value="chromatic">Chromatic</option>
             <option value="major">Major</option>
             <option value="minor">Minor</option>
           </select>
         </label>
-        <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
+        <label class="ctrl" :class="{ inert: !isMusicalScaleMode(prefs.scaleMode) }">
           <span>Root</span>
           <select
             :value="prefs.keyPc"
-            :disabled="prefs.scaleMode === 'off'"
+            :disabled="!isMusicalScaleMode(prefs.scaleMode)"
             @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
           >
             <option v-for="(n, i) in PC_NAMES" :key="`fft-root-${n}`" :value="i">{{ n }}</option>
@@ -1032,16 +1057,19 @@ onUnmounted(() => {
         </label>
         <div
           class="check"
-          :class="{ inert: prefs.scaleMode === 'off', on: prefs.fftGuideLines }"
+          :class="{
+            inert: !isMusicalScaleMode(prefs.scaleMode),
+            on: prefs.fftGuideLines,
+          }"
           @click="
-            prefs.scaleMode !== 'off' &&
+            isMusicalScaleMode(prefs.scaleMode) &&
               $emit('patch', { fftGuideLines: !prefs.fftGuideLines })
           "
         >
           <span class="analyze-check-label">Guide lines</span>
           <UiSwitch
             :model-value="prefs.fftGuideLines"
-            :disabled="prefs.scaleMode === 'off'"
+            :disabled="!isMusicalScaleMode(prefs.scaleMode)"
             aria-label="Guide lines"
             @click.stop
             @update:model-value="$emit('patch', { fftGuideLines: $event })"

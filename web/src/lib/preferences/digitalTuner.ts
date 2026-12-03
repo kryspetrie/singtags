@@ -33,8 +33,22 @@ export type DigitalTunerTuneDisplay = 'needle' | 'strobe' | 'scope'
 export type DigitalTunerStrobeStyle = 'horizontal' | 'radial'
 /** Live Analyze surfaces — Tune is `hidden`. Legacy chord/harmonics/staff remap in normalize. */
 export type DigitalTunerAnalyzeSurface = 'hidden' | 'fft' | 'spectrogram' | 'oscilloscope'
-/** Musical guide lines on FFT / Spec (not the Spec log/linear freq axis). */
-export type DigitalTunerScaleMode = 'off' | 'octaves' | 'major' | 'minor' | 'chromatic'
+/**
+ * Guide overlay on FFT / Spec (not the Spec log/linear freq axis).
+ * `hz` = absolute frequency grid; musical modes use Root + optional note lines.
+ */
+export type DigitalTunerScaleMode =
+  | 'off'
+  | 'hz'
+  | 'octaves'
+  | 'major'
+  | 'minor'
+  | 'chromatic'
+
+/** Note-name / scale guides (Root applies). */
+export function isMusicalScaleMode(mode: DigitalTunerScaleMode): boolean {
+  return mode === 'octaves' || mode === 'major' || mode === 'minor' || mode === 'chromatic'
+}
 export type SpectrogramResolution = 'coarse' | 'medium' | 'fine' | 'ultra'
 export type SpectrogramScrollSpeed = 'slow' | 'medium' | 'fast'
 
@@ -55,7 +69,7 @@ export type DigitalTunerPrefs = {
   oscOptionsOpen: boolean
   /** Root pitch class for scale / octave guide lines (0=C … 11=B). */
   keyPc: number
-  /** Guide lines on FFT / Spec: off, root octaves, or scale degrees. */
+  /** Guides on FFT / Spec: off, Hz grid, root octaves, or scale degrees. */
   scaleMode: DigitalTunerScaleMode
   keyGridTemperament: KeyGridTemperament
   chordLockEnabled: boolean
@@ -109,9 +123,9 @@ export type DigitalTunerPrefs = {
   fftGuideLines: boolean
   /** Overlay n×f0 partial markers for the strongest FFT peak. */
   fftHarmonicsOverlay: boolean
-  /** Spectrogram Analyze controls */
+  /** Spectrogram Analyze controls (legacy; Hz grid is scaleMode === 'hz'). */
   specGridlines: boolean
-  /** Draw horizontal note guide lines when Guides ≠ Off. */
+  /** Draw note guide lines when Guides is a musical mode. */
   specGuideLines: boolean
   /**
    * How often Spec pushes a new column (scroll speed).
@@ -319,8 +333,9 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
     o.tuneDisplay === 'strobe' || o.tuneDisplay === 'scope' ? o.tuneDisplay : 'needle'
   const strobeStyle = o.strobeStyle === 'radial' ? 'radial' : 'horizontal'
   const keyGridTemperament = o.keyGridTemperament === 'justTriad' ? 'justTriad' : 'equal'
-  const scaleMode =
+  const scaleMode: DigitalTunerScaleMode =
     o.scaleMode === 'off' ||
+    o.scaleMode === 'hz' ||
     o.scaleMode === 'octaves' ||
     o.scaleMode === 'major' ||
     o.scaleMode === 'minor' ||

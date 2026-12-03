@@ -91,8 +91,9 @@ describe('digitalTuner prefs', () => {
     expect(normalizeDigitalTunerPrefs({ oscOptionsOpen: true }).oscOptionsOpen).toBe(true)
   })
 
-  it('accepts octaves and off scale guide modes', () => {
+  it('accepts octaves, hz, and off scale guide modes', () => {
     expect(normalizeDigitalTunerPrefs({ scaleMode: 'octaves' }).scaleMode).toBe('octaves')
+    expect(normalizeDigitalTunerPrefs({ scaleMode: 'hz' }).scaleMode).toBe('hz')
     expect(normalizeDigitalTunerPrefs({ scaleMode: 'off' }).scaleMode).toBe('off')
   })
 

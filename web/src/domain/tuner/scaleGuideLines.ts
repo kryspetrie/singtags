@@ -19,18 +19,40 @@ export type ScaleGuideLine = {
   tonic: boolean
 }
 
-/** Pitch classes in the active scale (absolute 0…11). Empty when guides are off. */
+/** Pitch classes in the active scale (absolute 0…11). Empty when guides are off / Hz. */
 export function scalePitchClasses(
   keyPc: number,
   mode: DigitalTunerScaleMode,
 ): number[] {
-  if (mode === 'off') return []
+  if (mode === 'off' || mode === 'hz') return []
   const tonic = ((Math.round(keyPc) % 12) + 12) % 12
   // Octaves: root + chromatic ticks between each octave of that root.
   if (mode === 'octaves') return [...CHROMATIC_DEGREES]
   const degrees =
     mode === 'major' ? MAJOR_DEGREES : mode === 'minor' ? MINOR_DEGREES : CHROMATIC_DEGREES
   return degrees.map((d) => (tonic + d) % 12)
+}
+
+/** Absolute-frequency axis marks for Guides = Hz (FFT / Spec). */
+export function hzGuideMarks(opts: {
+  fMinHz: number
+  fMaxHz: number
+  dense?: boolean
+  /** Spec uses log/linear; FFT treats as log-ish spacing. */
+  scale?: 'log' | 'linear'
+}): number[] {
+  const dense = opts.dense === true
+  const marks =
+    opts.scale === 'linear'
+      ? dense
+        ? [100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000]
+        : [100, 200, 400, 800, 1200]
+      : dense
+        ? [100, 200, 300, 400, 600, 800, 1000, 1500, 2000]
+        : [100, 200, 400, 800, 1600]
+  const fMin = opts.fMinHz
+  const fMax = opts.fMaxHz
+  return marks.filter((hz) => hz >= fMin && hz <= fMax)
 }
 
 /** MIDI notes in band that fall on scale degrees. */
