@@ -417,12 +417,82 @@ function onBrowseNavClick(e: Event): void {
 usePwaAppUpdateRegistration()
 
 const topEl = ref<HTMLElement | null>(null)
+const chromeOverlayEl = ref<HTMLElement | null>(null)
+const chromeClusterEl = ref<HTMLElement | null>(null)
+/** Sidebar: dock account+notifications into a top row when they'd cover main content. */
+const chromeDocked = ref(false)
 let headerResizeObserver: ResizeObserver | null = null
+let chromeOverlayResizeObserver: ResizeObserver | null = null
+let chromeDockRaf = 0
+
+const CHROME_FLOAT_GAP_PX = 12
+const CHROME_UNDOCK_SLACK_PX = 48
+
+function measureFloatingChromeWidthPx(): number {
+  const cluster = chromeClusterEl.value
+  if (!cluster) return 0
+  // Cluster stays content-sized in both modes — never measure the full docked bar width.
+  return cluster.offsetWidth
+}
+
+/** Right edge of the content column (mirrors `.app.desktop-sidebar main` rules). */
+function projectedMainRightPx(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0
+  const sidebarRaw = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-nav-w')
+  const sidebarW = Number.parseFloat(sidebarRaw) || 0
+  const avail = Math.max(0, window.innerWidth - sidebarW)
+  const main = document.getElementById('main')
+  if (main?.classList.contains('main-wide')) return window.innerWidth
+  const width = Math.min(960, avail)
+  const marginLeft = sidebarW + Math.max(0, (avail - width) / 2)
+  return marginLeft + width
+}
+
+function updateChromeDock(): void {
+  if (!useDesktopSidebar.value) {
+    if (chromeDocked.value) chromeDocked.value = false
+    publishHeaderHeight()
+    return
+  }
+  const chromeW = measureFloatingChromeWidthPx()
+  if (chromeW <= 0) {
+    if (chromeDocked.value) chromeDocked.value = false
+    publishHeaderHeight()
+    return
+  }
+  const rightInset = 12 // ~0.75rem
+  const floatLeft = window.innerWidth - rightInset - chromeW
+  const mainRight = projectedMainRightPx()
+  const overlaps = mainRight > floatLeft - CHROME_FLOAT_GAP_PX
+  if (chromeDocked.value) {
+    if (mainRight <= floatLeft - CHROME_FLOAT_GAP_PX - CHROME_UNDOCK_SLACK_PX) {
+      chromeDocked.value = false
+    }
+  } else if (overlaps) {
+    chromeDocked.value = true
+  }
+  publishHeaderHeight()
+}
+
+function scheduleChromeDockUpdate(): void {
+  if (typeof window === 'undefined') return
+  if (chromeDockRaf) cancelAnimationFrame(chromeDockRaf)
+  chromeDockRaf = requestAnimationFrame(() => {
+    chromeDockRaf = 0
+    updateChromeDock()
+  })
+}
 
 function publishHeaderHeight(): void {
   if (typeof document === 'undefined') return
   if (useDesktopSidebar.value) {
-    document.documentElement.style.setProperty('--header-h', '0px')
+    // Floating chrome does not reserve space; docked chrome becomes the sticky top band.
+    if (chromeDocked.value && chromeOverlayEl.value) {
+      const h = Math.ceil(chromeOverlayEl.value.offsetHeight || 0)
+      document.documentElement.style.setProperty('--header-h', `${h}px`)
+    } else {
+      document.documentElement.style.setProperty('--header-h', '0px')
+    }
     return
   }
   const el = topEl.value
@@ -467,6 +537,12 @@ onMounted(() => {
     // pin count would re-trigger fit and flicker. Desktop uses header RO + window resize.
     if (bottomNavRef.value) navFitResizeObserver.observe(bottomNavRef.value)
     if (sideNavRef.value) navFitResizeObserver.observe(sideNavRef.value)
+    chromeOverlayResizeObserver = new ResizeObserver(() => scheduleChromeDockUpdate())
+    // Observe the control cluster (not the full docked bar) so docking does not
+    // re-enter via a full-width resize notification.
+    if (chromeClusterEl.value) chromeOverlayResizeObserver.observe(chromeClusterEl.value)
+    const mainEl = document.getElementById('main')
+    if (mainEl) chromeOverlayResizeObserver.observe(mainEl)
   }
   if (typeof window.matchMedia === 'function') {
     desktopNavMq = window.matchMedia(DESKTOP_NAV_MQ)
@@ -475,21 +551,28 @@ onMounted(() => {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', schedulePrimaryNavFitMeasure)
+    window.addEventListener('resize', scheduleChromeDockUpdate)
   }
   publishSidebarWidth()
   schedulePrimaryNavFitMeasure()
+  scheduleChromeDockUpdate()
 })
 
 onUnmounted(() => {
   stopPwaInstallListeners()
   document.removeEventListener('pointerdown', blurTextFieldOnOutsidePointer, true)
   window.removeEventListener('resize', schedulePrimaryNavFitMeasure)
+  window.removeEventListener('resize', scheduleChromeDockUpdate)
   headerResizeObserver?.disconnect()
   headerResizeObserver = null
+  chromeOverlayResizeObserver?.disconnect()
+  chromeOverlayResizeObserver = null
   navFitResizeObserver?.disconnect()
   navFitResizeObserver = null
   if (navFitRaf) cancelAnimationFrame(navFitRaf)
   navFitRaf = 0
+  if (chromeDockRaf) cancelAnimationFrame(chromeDockRaf)
+  chromeDockRaf = 0
   desktopNavMq?.removeEventListener('change', onDesktopNavMq)
   desktopNavMq = null
   if (typeof document !== 'undefined') {
@@ -517,6 +600,7 @@ watch(
     desktopFitReset = true
     publishSidebarWidth()
     schedulePrimaryNavFitMeasure()
+    scheduleChromeDockUpdate()
   },
 )
 
@@ -526,11 +610,15 @@ watch(useDesktopSidebar, async (on) => {
   if (on) {
     headerResizeObserver?.disconnect()
     headerResizeObserver = null
+    if (chromeClusterEl.value && chromeOverlayResizeObserver) {
+      chromeOverlayResizeObserver.observe(chromeClusterEl.value)
+    }
     publishHeaderHeight()
     if (sideNavRef.value && navFitResizeObserver) {
       navFitResizeObserver.observe(sideNavRef.value)
     }
   } else {
+    chromeDocked.value = false
     publishHeaderHeight()
     if (typeof ResizeObserver !== 'undefined' && topEl.value && !headerResizeObserver) {
       headerResizeObserver = new ResizeObserver(() => {
@@ -541,7 +629,18 @@ watch(useDesktopSidebar, async (on) => {
     }
   }
   schedulePrimaryNavFitMeasure()
+  scheduleChromeDockUpdate()
 })
+
+watch(chromeDocked, async () => {
+  await nextTick()
+  publishHeaderHeight()
+})
+
+watch(
+  () => mainWide.value,
+  () => scheduleChromeDockUpdate(),
+)
 
 const bottomNavCols = computed(() => pinnedNavItems.value.length + 1)
 
@@ -935,11 +1034,19 @@ async function acceptReconnectPrompt(): Promise<void> {
         <span v-if="prefs.zipExportsEnabled && queue.count" class="n">{{ queue.count }}</span>
         <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">More</span>
       </button>
-      <div class="side-account">
+    </nav>
+    <!-- Sidebar: float upper-right when there's room; otherwise dock as a top row above content. -->
+    <div
+      v-if="useDesktopSidebar"
+      ref="chromeOverlayEl"
+      class="chrome-overlay"
+      :class="{ docked: chromeDocked }"
+    >
+      <div ref="chromeClusterEl" class="chrome-overlay-cluster">
         <AppAccountControl />
         <AppNotifications />
       </div>
-    </nav>
+    </div>
     <button
       v-if="useDesktopSidebar"
       type="button"
@@ -2060,41 +2167,47 @@ main.main-wide {
     justify-content: center;
     padding-inline: 0.2rem;
   }
-  .app.desktop-sidebar .side-account {
+  .app.desktop-sidebar .chrome-overlay {
+    position: fixed;
+    z-index: 22;
+    top: calc(0.55rem + env(safe-area-inset-top));
+    right: calc(0.75rem + env(safe-area-inset-right));
     display: flex;
     align-items: center;
-    gap: 0.35rem;
-    margin-top: auto;
-    padding-top: 0.75rem;
+    justify-content: flex-end;
+    pointer-events: none;
   }
-  .app.desktop-sidebar .side-account :deep(.account-chrome) {
-    margin-left: 0;
-    flex: 1 1 auto;
-    min-width: 0;
-    width: auto;
-  }
-  .app.desktop-sidebar .side-account :deep(.account-btn) {
-    width: 100%;
-    max-width: none;
-    justify-content: flex-start;
-    border-radius: 10px;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-account {
-    flex-direction: column;
+  .app.desktop-sidebar .chrome-overlay-cluster {
+    display: flex;
     align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    width: max-content;
+    max-width: 100%;
+    pointer-events: none;
   }
-  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-chrome) {
-    flex: 0 0 auto;
-    width: auto;
+  .app.desktop-sidebar .chrome-overlay :deep(.app-notes),
+  .app.desktop-sidebar .chrome-overlay :deep(.account-chrome) {
+    pointer-events: auto;
   }
-  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-label),
-  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-caret) {
-    display: none;
+  .app.desktop-sidebar .chrome-overlay :deep(.account-chrome) {
+    margin-left: 0;
   }
-  .app.desktop-sidebar .side-nav.collapsed .side-account :deep(.account-btn) {
-    justify-content: center;
-    padding-inline: 0.45rem;
-    width: auto;
+  /* Tight content column: own sticky row so Search / page chrome sit below, not under.
+   * No width/margin transitions — animating into full-width made the controls slide left. */
+  .app.desktop-sidebar .chrome-overlay.docked {
+    position: sticky;
+    top: 0;
+    left: auto;
+    right: auto;
+    margin-left: var(--sidebar-nav-w, 13rem);
+    width: calc(100% - var(--sidebar-nav-w, 13rem));
+    box-sizing: border-box;
+    padding: 0.45rem 0.75rem;
+    padding-top: calc(0.45rem + env(safe-area-inset-top));
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    border-bottom: 1px solid var(--border);
+    pointer-events: auto;
   }
   /* Full remaining column under the header (right of the fixed rail). */
   .app.desktop-sidebar .offline-banner {

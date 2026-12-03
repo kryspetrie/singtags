@@ -429,8 +429,9 @@ describe('App shell', () => {
     expect(w.find('header.top').exists()).toBe(false)
     expect(w.find('.side-brand-name').text()).toBe('SingTags')
     expect(w.find('.side-brand-mark').exists()).toBe(false)
-    expect(w.find('.side-account').exists()).toBe(true)
-    expect(document.documentElement.style.getPropertyValue('--header-h')).toBe('0px')
+    expect(w.find('.side-account').exists()).toBe(false)
+    expect(w.find('.chrome-overlay').exists()).toBe(true)
+    expect(w.find('.chrome-overlay .app-notes').exists()).toBe(true)
 
     w.unmount()
   })
