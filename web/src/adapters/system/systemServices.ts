@@ -1,13 +1,12 @@
 import type { Clock } from '../../ports/Clock'
 import type { IdGenerator } from '../../ports/IdGenerator'
-import { newLocalId } from '../../offline/localLibraryDb'
-import { allocatePrefixedId } from '../../lib/tagRoll/ids'
+import { newPrefixedShortId } from '../../lib/shortId'
 
-/** Production IdGenerator — same ids as the rest of SingTags offline. */
+/** Production IdGenerator — same prefixed short ids as the rest of SingTags offline. */
 export function createBrowserIdGenerator(): IdGenerator {
   return {
     next(prefix: string): string {
-      return newLocalId(prefix)
+      return newPrefixedShortId(prefix)
     },
   }
 }
@@ -16,7 +15,7 @@ export function createBrowserIdGenerator(): IdGenerator {
 export function createAllocateIdGenerator(): IdGenerator {
   return {
     next(prefix: string): string {
-      return allocatePrefixedId(prefix)
+      return newPrefixedShortId(prefix)
     },
   }
 }

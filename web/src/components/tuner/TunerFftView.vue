@@ -33,7 +33,7 @@ import {
   sizeTunerCanvas,
   type TunerCanvasTheme,
 } from '../../lib/tuner/canvasPaint'
-import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
+import { TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
 import { harmonicSeriesFromLogBins } from '../../domain/tuner/harmonicSeries'
 import TunerChordStatusStrip from './TunerChordStatusStrip.vue'
 import UiSwitch from '../UiSwitch.vue'
@@ -941,11 +941,6 @@ onUnmounted(() => {
 
 <template>
   <section class="fft" :class="{ glance }" :aria-label="TUNER_SURFACE_LABELS.fft">
-    <div v-if="!glance" class="head">
-      <h2 class="title">{{ tunerAnalyzeHeading('fft') }}</h2>
-      <p v-if="paused" class="freeze-hint">Frozen</p>
-    </div>
-
     <div v-if="!glance" class="analyze-options" :class="{ open: prefs.fftOptionsOpen }">
       <button
         type="button"
@@ -1220,25 +1215,6 @@ onUnmounted(() => {
 .fft {
   display: grid;
   gap: 0.45rem;
-}
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-.title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  flex: 1 1 auto;
-}
-.freeze-hint {
-  margin: 0;
-  flex: 1 1 12rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--muted);
 }
 .controls {
   display: flex;

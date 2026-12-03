@@ -3,7 +3,7 @@
  */
 import { idbReq } from './offlineIndexedDb'
 import { markUserDataMutated } from '../lib/userDataDirty'
-import { newLocalId } from './localLibraryDb'
+import { isLegacyUuidLocalId, newPrefixedShortId, newShortId } from '../lib/shortId'
 import {
   normalizeRecorderSession,
   normalizeRecorderTake,
@@ -43,7 +43,7 @@ function copyBlobData(data: ArrayBuffer | ArrayLike<number>): ArrayBuffer {
   return Uint8Array.from(data as ArrayLike<number>).buffer
 }
 
-export function openRecorderDb(): Promise<IDBDatabase> {
+function openRecorderDbRaw(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const idb =
       typeof indexedDB !== 'undefined'
@@ -78,12 +78,159 @@ export function openRecorderDb(): Promise<IDBDatabase> {
   })
 }
 
+/** Rewrite UUID-era `rs_` / `rt_` keys to short ids (no alias map). */
+async function migrateLegacyRecorderIds(db: IDBDatabase): Promise<void> {
+  const storeNames = [
+    RECORDER_SESSIONS_STORE,
+    RECORDER_TAKES_STORE,
+    RECORDER_BLOBS_STORE,
+  ] as string[]
+  if (db.objectStoreNames.contains(RECORDER_ORIGINALS_STORE)) {
+    storeNames.push(RECORDER_ORIGINALS_STORE)
+  }
+  if (db.objectStoreNames.contains(RECORDER_CROP_BACKUPS_STORE)) {
+    storeNames.push(RECORDER_CROP_BACKUPS_STORE)
+  }
+
+  const readTx = db.transaction(storeNames, 'readonly')
+  const sessions = (
+    (await idbReq(readTx.objectStore(RECORDER_SESSIONS_STORE).getAll())) as RecorderSession[]
+  ).map(normalizeRecorderSession)
+  const takes = (
+    (await idbReq(readTx.objectStore(RECORDER_TAKES_STORE).getAll())) as RecorderTake[]
+  ).map(normalizeRecorderTake)
+  const blobs = (await idbReq(readTx.objectStore(RECORDER_BLOBS_STORE).getAll())) as RecorderBlob[]
+  const originals = db.objectStoreNames.contains(RECORDER_ORIGINALS_STORE)
+    ? ((await idbReq(readTx.objectStore(RECORDER_ORIGINALS_STORE).getAll())) as RecorderOriginal[])
+    : []
+  const backups = db.objectStoreNames.contains(RECORDER_CROP_BACKUPS_STORE)
+    ? ((await idbReq(
+        readTx.objectStore(RECORDER_CROP_BACKUPS_STORE).getAll(),
+      )) as RecorderCropBackup[])
+    : []
+
+  const used = new Set<string>([
+    ...sessions.map((s) => s.id),
+    ...takes.map((t) => t.id),
+  ])
+  const sessionMap = new Map<string, string>()
+  const takeMap = new Map<string, string>()
+
+  for (const s of sessions) {
+    if (!isLegacyUuidLocalId(s.id, 'rs')) continue
+    let next = newShortId()
+    while (used.has(next)) next = newShortId()
+    sessionMap.set(s.id, next)
+    used.add(next)
+    used.delete(s.id)
+  }
+  for (const t of takes) {
+    if (!isLegacyUuidLocalId(t.id, 'rt')) continue
+    let next = newPrefixedShortId('rt')
+    while (used.has(next)) next = newPrefixedShortId('rt')
+    takeMap.set(t.id, next)
+    used.add(next)
+    used.delete(t.id)
+  }
+  if (!sessionMap.size && !takeMap.size) return
+
+  const mapTake = (id: string) => takeMap.get(id) ?? id
+  const mapSession = (id: string) => sessionMap.get(id) ?? id
+
+  const writeTx = db.transaction(storeNames, 'readwrite')
+  const sessionStore = writeTx.objectStore(RECORDER_SESSIONS_STORE)
+  const takeStore = writeTx.objectStore(RECORDER_TAKES_STORE)
+  const blobStore = writeTx.objectStore(RECORDER_BLOBS_STORE)
+  const originalStore = db.objectStoreNames.contains(RECORDER_ORIGINALS_STORE)
+    ? writeTx.objectStore(RECORDER_ORIGINALS_STORE)
+    : null
+  const backupStore = db.objectStoreNames.contains(RECORDER_CROP_BACKUPS_STORE)
+    ? writeTx.objectStore(RECORDER_CROP_BACKUPS_STORE)
+    : null
+
+  for (const t of takes) {
+    const nextId = mapTake(t.id)
+    const nextSessionId = mapSession(t.sessionId)
+    if (nextId === t.id && nextSessionId === t.sessionId) continue
+    const next = normalizeRecorderTake({ ...t, id: nextId, sessionId: nextSessionId })
+    await idbReq(takeStore.put(next))
+    if (nextId !== t.id) await idbReq(takeStore.delete(t.id))
+  }
+
+  for (const blob of blobs) {
+    const nextId = mapTake(blob.id)
+    if (nextId === blob.id) continue
+    await idbReq(
+      blobStore.put({
+        id: nextId,
+        mime: blob.mime,
+        data: copyBlobData(blob.data),
+      } satisfies RecorderBlob),
+    )
+    await idbReq(blobStore.delete(blob.id))
+  }
+
+  if (originalStore) {
+    for (const row of originals) {
+      const nextId = mapTake(row.id)
+      if (nextId === row.id) continue
+      await idbReq(
+        originalStore.put({
+          ...row,
+          id: nextId,
+          data: copyBlobData(row.data),
+        } satisfies RecorderOriginal),
+      )
+      await idbReq(originalStore.delete(row.id))
+    }
+  }
+
+  if (backupStore) {
+    for (const row of backups) {
+      const nextId = mapTake(row.takeId)
+      if (nextId === row.takeId) continue
+      await idbReq(
+        backupStore.put({
+          ...row,
+          takeId: nextId,
+          data: copyBlobData(row.data),
+        } satisfies RecorderCropBackup),
+      )
+      await idbReq(backupStore.delete(row.takeId))
+    }
+  }
+
+  for (const s of sessions) {
+    const nextId = mapSession(s.id)
+    const nextTakeIds = s.takeIds.map(mapTake)
+    if (nextId === s.id && nextTakeIds.every((id, i) => id === s.takeIds[i])) continue
+    const next = normalizeRecorderSession({
+      ...s,
+      id: nextId,
+      takeIds: nextTakeIds,
+    })
+    await idbReq(sessionStore.put(next))
+    if (nextId !== s.id) await idbReq(sessionStore.delete(s.id))
+  }
+}
+
+export async function openRecorderDb(): Promise<IDBDatabase> {
+  const db = await openRecorderDbRaw()
+  try {
+    await migrateLegacyRecorderIds(db)
+  } catch (err) {
+    db.close()
+    throw err
+  }
+  return db
+}
+
 export function newRecorderSessionId(): string {
-  return newLocalId('rs')
+  return newShortId()
 }
 
 export function newRecorderTakeId(): string {
-  return newLocalId('rt')
+  return newPrefixedShortId('rt')
 }
 
 export async function listRecorderSessions(): Promise<RecorderSession[]> {

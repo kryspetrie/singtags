@@ -5,6 +5,7 @@
 import {
   computed,
   defineAsyncComponent,
+  nextTick,
   onMounted,
   onUnmounted,
   ref,
@@ -333,9 +334,17 @@ function toggleFftPause(): void {
 }
 
 function setSurface(next: DigitalTunerPrefs['analyzeSurface']): void {
+  if (tunerPrefs.value.analyzeSurface === next) return
   refTone.stopAll()
   prefetchAnalyzeSurface(next)
+  // Mode bodies differ in height; keep the toolbar from jumping via scroll anchoring.
+  const y = typeof window !== 'undefined' ? window.scrollY : 0
   prefs.setDigitalTunerPrefs({ analyzeSurface: next })
+  void nextTick(() => {
+    if (typeof window !== 'undefined' && window.scrollY !== y) {
+      window.scrollTo(0, y)
+    }
+  })
 }
 
 async function onFftPlayPeak(hz: number): Promise<void> {
@@ -721,14 +730,21 @@ onUnmounted(() => {
             10-foot
           </button>
           <button
-            v-if="analyzeCanFreeze"
             type="button"
-            class="btn icon"
+            class="btn icon freeze-btn"
             :class="{ on: analyzeFrozen }"
-            :title="analyzeFrozen ? 'Resume Analyze display' : 'Freeze Analyze display'"
+            :disabled="!analyzeCanFreeze"
+            :title="
+              analyzeCanFreeze
+                ? analyzeFrozen
+                  ? 'Resume Analyze display'
+                  : 'Freeze Analyze display'
+                : 'Freeze is for FFT, Spectrogram, and Oscilloscope'
+            "
             @click="toggleFreeze"
           >
-            {{ analyzeFrozen ? 'Frozen' : 'Freeze' }}
+            <span class="freeze-sizer" aria-hidden="true">Frozen</span>
+            <span class="freeze-label">{{ analyzeFrozen ? 'Frozen' : 'Freeze' }}</span>
           </button>
           <button
             type="button"
@@ -767,7 +783,7 @@ onUnmounted(() => {
       <button type="button" class="btn link" @click="ensureListening">Retry</button>
     </p>
 
-    <template v-if="!glanceOpen">
+    <div v-if="!glanceOpen" class="tuner-body">
       <template v-if="surface === 'hidden'">
         <div class="tune-options" :class="{ open: tunerPrefs.tuneOptionsOpen }">
           <button
@@ -1076,7 +1092,7 @@ onUnmounted(() => {
           :style="{ width: `${Math.round(capture.reading.value.level * 100)}%` }"
         />
       </div>
-    </template>
+    </div>
 
     <TunerSettingsSheet
       :open="settingsOpen"

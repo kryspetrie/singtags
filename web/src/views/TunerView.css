@@ -1,16 +1,43 @@
 .tuner {
-  display: grid;
-  gap: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
   width: 100%;
   max-width: 56rem;
   margin: 0 auto;
-  padding: 0.5rem 0.75rem calc(1rem + var(--bottom-nav-h, 0px) + env(safe-area-inset-bottom));
+  /* App shell already pads for the bottom nav — don't double-count it here. */
+  padding: 0.5rem 0.75rem 0.75rem;
   box-sizing: border-box;
-  min-height: calc(100dvh - var(--header-h, 3.5rem) - var(--bottom-nav-h, 0px));
+  /* Reserve main’s vertical padding (~0.85 + 1.25) so the page itself doesn’t scroll. */
+  height: calc(
+    100dvh - var(--header-h, 3.5rem) - var(--bottom-nav-h, 0px) - env(safe-area-inset-bottom, 0px) -
+      2.1rem
+  );
+  max-height: calc(
+    100dvh - var(--header-h, 3.5rem) - var(--bottom-nav-h, 0px) - env(safe-area-inset-bottom, 0px) -
+      2.1rem
+  );
+  min-height: 0;
+  overflow: hidden;
 }
 .toolbar {
   display: grid;
   gap: 0.35rem;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+/* Mode-dependent panels scroll here so title / tabs stay put. */
+.tuner-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  overflow-anchor: none;
+}
+.tuner > .err {
+  flex: 0 0 auto;
 }
 .title-row {
   display: flex;
@@ -23,6 +50,28 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+  /* Keep toolbar height stable when mode-only actions are reserved. */
+  align-items: center;
+}
+.freeze-btn {
+  position: relative;
+  min-width: 4.75rem;
+}
+.freeze-btn .freeze-sizer {
+  visibility: hidden;
+  display: block;
+  pointer-events: none;
+}
+.freeze-btn .freeze-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.freeze-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .title {
   margin: 0;
@@ -318,6 +367,9 @@
 }
 .tuner[data-layout='narrow-landscape'] .privacy {
   display: none;
+}
+.tuner[data-layout='narrow-landscape'] .tuner-body {
+  gap: 0.35rem;
 }
 .tuner[data-layout='narrow-landscape'] :deep(.stage) {
   height: clamp(10rem, 62svh, 16rem);

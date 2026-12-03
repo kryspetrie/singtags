@@ -18,7 +18,7 @@ import {
   type OscTriggerEdge,
   type OscTriggerMode,
 } from '../../domain/tuner/oscilloscopeWaveform'
-import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
+import { TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
 import type { DigitalTunerPrefs } from '../../lib/preferences/digitalTuner'
 import {
   cancelScheduledTunerPaint,
@@ -428,11 +428,6 @@ onUnmounted(() => {
 
 <template>
   <section class="osc" :class="{ glance }" :aria-label="TUNER_SURFACE_LABELS.oscilloscope">
-    <div v-if="!glance" class="head">
-      <h2 class="title">{{ tunerAnalyzeHeading('oscilloscope') }}</h2>
-      <p v-if="paused" class="freeze-hint">Frozen</p>
-    </div>
-
     <div v-if="!glance" class="analyze-options" :class="{ open: prefs.oscOptionsOpen }">
       <button
         type="button"
@@ -552,24 +547,6 @@ onUnmounted(() => {
 .osc {
   display: grid;
   gap: 0.45rem;
-}
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-.title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  flex: 1 1 auto;
-}
-.freeze-hint {
-  margin: 0;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--muted);
 }
 .controls {
   display: flex;

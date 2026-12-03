@@ -44,7 +44,7 @@ import {
   scheduleTunerPaint,
   sizeTunerCanvas,
 } from '../../lib/tuner/canvasPaint'
-import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
+import { TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
 import TunerChordStatusStrip from './TunerChordStatusStrip.vue'
 import UiSwitch from '../UiSwitch.vue'
 
@@ -690,10 +690,6 @@ watch(editWindow, (on) => {
 
 <template>
   <section class="spec" :class="{ glance }" :aria-label="TUNER_SURFACE_LABELS.spectrogram">
-    <div v-if="!glance" class="head">
-      <h2 class="title">{{ tunerAnalyzeHeading('spectrogram') }}</h2>
-    </div>
-
     <div v-if="!glance" class="analyze-options" :class="{ open: prefs.specOptionsOpen }">
       <button
         type="button"
@@ -920,18 +916,6 @@ watch(editWindow, (on) => {
 .spec {
   display: grid;
   gap: 0.45rem;
-}
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-}
-.title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  flex: 1 1 auto;
 }
 .btn {
   min-height: 40px;

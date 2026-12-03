@@ -13,6 +13,7 @@ import type {
 import { normalizeLocalEntry, normalizeLocalGroup, normalizeLocalPlaylist } from '../types/localLibrary'
 import { idbReq } from './offlineIndexedDb'
 import { markUserDataMutated } from '../lib/userDataDirty'
+import { isLegacyUuidLocalId, newPrefixedShortId, newShortId } from '../lib/shortId'
 
 export const LOCAL_LIBRARY_DB_NAME = 'singtags-local-library'
 export const LOCAL_LIBRARY_DB_VERSION = 5
@@ -32,7 +33,7 @@ function copyBlobData(data: ArrayBuffer | ArrayLike<number>): ArrayBuffer {
   return Uint8Array.from(data as ArrayLike<number>).buffer
 }
 
-export function openLocalLibraryDb(): Promise<IDBDatabase> {
+function openLocalLibraryDbRaw(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const idb =
       typeof indexedDB !== 'undefined'
@@ -86,6 +87,139 @@ export function openLocalLibraryDb(): Promise<IDBDatabase> {
       }
     }
   })
+}
+
+/** Rewrite UUID-era `le_` / `lp_` URL document keys to bare short ids (no alias map). */
+async function migrateLegacyLibraryDocumentIds(db: IDBDatabase): Promise<void> {
+  const storeNames = [
+    LOCAL_ENTRIES_STORE,
+    LOCAL_ASSETS_STORE,
+    LOCAL_GROUPS_STORE,
+    LOCAL_META_STORE,
+  ] as string[]
+  if (db.objectStoreNames.contains(LOCAL_PLAYLISTS_STORE)) {
+    storeNames.push(LOCAL_PLAYLISTS_STORE)
+  }
+
+  const readTx = db.transaction(storeNames, 'readonly')
+  const entries = ((await idbReq(readTx.objectStore(LOCAL_ENTRIES_STORE).getAll())) as LocalEntry[]).map(
+    normalizeLocalEntry,
+  )
+  const assets = (await idbReq(readTx.objectStore(LOCAL_ASSETS_STORE).getAll())) as LocalAsset[]
+  const groups = ((await idbReq(readTx.objectStore(LOCAL_GROUPS_STORE).getAll())) as LocalGroup[]).map(
+    normalizeLocalGroup,
+  )
+  const prefsRow = (await idbReq(
+    readTx.objectStore(LOCAL_META_STORE).get(LIBRARY_PREFS_ID),
+  )) as LocalLibraryPrefs | undefined
+  const playlists = db.objectStoreNames.contains(LOCAL_PLAYLISTS_STORE)
+    ? ((await idbReq(readTx.objectStore(LOCAL_PLAYLISTS_STORE).getAll())) as LocalPlaylist[]).map(
+        normalizeLocalPlaylist,
+      )
+    : []
+
+  const used = new Set<string>([
+    ...entries.map((e) => e.id),
+    ...playlists.map((p) => p.id),
+  ])
+  const entryMap = new Map<string, string>()
+  const playlistMap = new Map<string, string>()
+
+  for (const e of entries) {
+    if (!isLegacyUuidLocalId(e.id, 'le')) continue
+    let next = newShortId()
+    while (used.has(next)) next = newShortId()
+    entryMap.set(e.id, next)
+    used.add(next)
+    used.delete(e.id)
+  }
+  for (const p of playlists) {
+    if (!isLegacyUuidLocalId(p.id, 'lp')) continue
+    let next = newShortId()
+    while (used.has(next)) next = newShortId()
+    playlistMap.set(p.id, next)
+    used.add(next)
+    used.delete(p.id)
+  }
+  if (!entryMap.size && !playlistMap.size) return
+
+  const mapEntry = (id: string) => entryMap.get(id) ?? id
+  const mapPlaylist = (id: string) => playlistMap.get(id) ?? id
+
+  const writeTx = db.transaction(storeNames, 'readwrite')
+  const entryStore = writeTx.objectStore(LOCAL_ENTRIES_STORE)
+  const assetStore = writeTx.objectStore(LOCAL_ASSETS_STORE)
+  const groupStore = writeTx.objectStore(LOCAL_GROUPS_STORE)
+  const metaStore = writeTx.objectStore(LOCAL_META_STORE)
+  const playlistStore = db.objectStoreNames.contains(LOCAL_PLAYLISTS_STORE)
+    ? writeTx.objectStore(LOCAL_PLAYLISTS_STORE)
+    : null
+
+  for (const e of entries) {
+    const nextId = mapEntry(e.id)
+    if (nextId === e.id) continue
+    await idbReq(entryStore.put({ ...e, id: nextId }))
+    await idbReq(entryStore.delete(e.id))
+  }
+
+  for (const a of assets) {
+    const nextEntryId = mapEntry(a.entryId)
+    if (nextEntryId === a.entryId) continue
+    await idbReq(assetStore.put({ ...a, entryId: nextEntryId }))
+  }
+
+  for (const g of groups) {
+    const nextEntryIds = g.entryIds.map(mapEntry)
+    if (nextEntryIds.every((id, i) => id === g.entryIds[i])) continue
+    await idbReq(groupStore.put(normalizeLocalGroup({ ...g, entryIds: nextEntryIds })))
+  }
+
+  if (prefsRow && Array.isArray(prefsRow.entryOrder)) {
+    const nextOrder = prefsRow.entryOrder.map(mapEntry)
+    if (nextOrder.some((id, i) => id !== prefsRow.entryOrder[i])) {
+      await idbReq(
+        metaStore.put({
+          id: LIBRARY_PREFS_ID,
+          entryOrder: nextOrder,
+        } satisfies LocalLibraryPrefs),
+      )
+    }
+  }
+
+  if (playlistStore) {
+    for (const p of playlists) {
+      const nextId = mapPlaylist(p.id)
+      const nextItems = p.items.map((item) => ({
+        ...item,
+        entryId: mapEntry(item.entryId),
+      }))
+      const itemsChanged = nextItems.some(
+        (item, i) => item.entryId !== p.items[i]?.entryId,
+      )
+      if (nextId === p.id && !itemsChanged) continue
+      await idbReq(
+        playlistStore.put(
+          normalizeLocalPlaylist({
+            ...p,
+            id: nextId,
+            items: nextItems,
+          }),
+        ),
+      )
+      if (nextId !== p.id) await idbReq(playlistStore.delete(p.id))
+    }
+  }
+}
+
+export async function openLocalLibraryDb(): Promise<IDBDatabase> {
+  const db = await openLocalLibraryDbRaw()
+  try {
+    await migrateLegacyLibraryDocumentIds(db)
+  } catch (err) {
+    db.close()
+    throw err
+  }
+  return db
 }
 
 function migrateDocsToEntries(tx: IDBTransaction): void {
@@ -215,11 +349,14 @@ export async function putLocalLibraryPrefs(prefs: LocalLibraryPrefs): Promise<vo
   markUserDataMutated()
 }
 
+/** Prefixed short id for typed local entities (assets, groups, playlist items, …). */
 export function newLocalId(prefix = 'le'): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return `${prefix}_${crypto.randomUUID()}`
-  }
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  return newPrefixedShortId(prefix)
+}
+
+/** Bare short id for URL-facing library documents (`/library/:id`, playlists). */
+export function newLocalDocumentId(): string {
+  return newShortId()
 }
 
 export async function listLocalEntries(): Promise<LocalEntry[]> {

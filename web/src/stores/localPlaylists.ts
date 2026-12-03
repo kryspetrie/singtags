@@ -9,6 +9,7 @@ import {
   deleteLocalPlaylist,
   getLocalPlaylist,
   listLocalPlaylists,
+  newLocalDocumentId,
   newLocalId,
   putLocalPlaylist,
 } from '../offline/localLibraryDb'
@@ -16,7 +17,7 @@ import {
 function blankPlaylist(name: string): LocalPlaylist {
   const now = new Date().toISOString()
   return {
-    id: newLocalId('lp'),
+    id: newLocalDocumentId(),
     name: name.trim() || 'Set List',
     createdAt: now,
     updatedAt: now,

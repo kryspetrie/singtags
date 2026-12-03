@@ -11,6 +11,7 @@ import type {
 import {
   deleteLocalAsset,
   getLocalEntry,
+  newLocalDocumentId,
   newLocalId,
   putLocalAsset,
   putLocalEntry,
@@ -71,7 +72,7 @@ export function createLocalImportActions(deps: StoreDeps) {
     }
     const roles = opts?.roles ?? guessAssetRoles(mimeChecks)
     const now = new Date().toISOString()
-    const entryId = newLocalId('le')
+    const entryId = newLocalDocumentId()
     const title =
       (opts?.title?.trim() || titleFromFilename(files[0]!.name)).trim() || 'Untitled'
     const entry: LocalEntry = {
@@ -132,7 +133,7 @@ export function createLocalImportActions(deps: StoreDeps) {
     }
     const buf = await file.arrayBuffer()
     const now = new Date().toISOString()
-    const entryId = newLocalId('le')
+    const entryId = newLocalDocumentId()
     const assetId = newLocalId('la')
     const role =
       opts?.role ??
@@ -191,7 +192,7 @@ export function createLocalImportActions(deps: StoreDeps) {
       throw new Error('My Library accepts PDF, image, and audio files only.')
     }
     const now = new Date().toISOString()
-    const entryId = newLocalId('le')
+    const entryId = newLocalDocumentId()
     const assetId = newLocalId('la')
     const role =
       opts.role ??
@@ -251,7 +252,7 @@ export function createLocalImportActions(deps: StoreDeps) {
     }>
   }): Promise<LocalEntry> {
     const now = new Date().toISOString()
-    const entryId = newLocalId('le')
+    const entryId = newLocalDocumentId()
     const entry: LocalEntry = {
       id: entryId,
       title: opts.entry.title.trim() || 'Untitled',
@@ -307,7 +308,7 @@ export function createLocalImportActions(deps: StoreDeps) {
   }): Promise<LocalEntry> {
     const now = new Date().toISOString()
     const entry: LocalEntry = {
-      id: newLocalId('le'),
+      id: newLocalDocumentId(),
       title: (opts?.title?.trim() || 'Untitled').trim() || 'Untitled',
       arranger: opts?.arranger?.trim() ?? '',
       notes: opts?.notes?.trim() ?? '',
