@@ -136,7 +136,6 @@ export function useSpectrumChordScore(opts: {
         rootPc: match.rootPc,
         keyPc: p.keyPc,
         temperament: p.keyGridTemperament,
-        customOffsetsCents: p.customOffsetsCents,
         chordLockWindowCents: p.chordLockWindowCents,
         assistedPinRequired: !pinned,
       },

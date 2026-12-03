@@ -7,8 +7,8 @@ import { DIGITAL_TUNER_PREFS_KEY } from './keys'
 import type { KeyGridTemperament } from '../../domain/tuner/keyGridTemperament'
 import {
   clampPitchHz,
-  isPitchRangeId,
   matchPitchRangeId,
+  migratePitchRangeId,
   normalizePitchBand,
   resolvePitchRange,
   type PitchRangeId,
@@ -45,14 +45,19 @@ export type DigitalTunerPrefs = {
   glanceFullscreen: boolean
   tuneDisplay: DigitalTunerTuneDisplay
   strobeStyle: DigitalTunerStrobeStyle
-  /** Show phrase pitch history under Tune Detail. */
-  sessionStripEnabled: boolean
+  /** Tune panel options row expanded (persisted). */
+  tuneOptionsOpen: boolean
+  /** FFT Analyze options row expanded (persisted). */
+  fftOptionsOpen: boolean
+  /** Spectrogram Analyze options row expanded (persisted). */
+  specOptionsOpen: boolean
+  /** Oscilloscope Analyze options row expanded (persisted). */
+  oscOptionsOpen: boolean
   /** Root pitch class for scale / octave guide lines (0=C … 11=B). */
   keyPc: number
   /** Guide lines on FFT / Spec: off, root octaves, or scale degrees. */
   scaleMode: DigitalTunerScaleMode
   keyGridTemperament: KeyGridTemperament
-  customOffsetsCents: number[]
   chordLockEnabled: boolean
   chordNatureId: string | null
   pinnedRootPc: number | null
@@ -102,6 +107,8 @@ export type DigitalTunerPrefs = {
   fftPeakHold: boolean
   /** Draw vertical frequency guide lines on FFT. */
   fftGuideLines: boolean
+  /** Overlay n×f0 partial markers for the strongest FFT peak. */
+  fftHarmonicsOverlay: boolean
   /** Spectrogram Analyze controls */
   specGridlines: boolean
   /** Draw horizontal note guide lines when Guides ≠ Off. */
@@ -169,11 +176,13 @@ export function defaultDigitalTunerPrefs(): DigitalTunerPrefs {
     glanceFullscreen: false,
     tuneDisplay: 'needle',
     strobeStyle: 'horizontal',
-    sessionStripEnabled: true,
+    tuneOptionsOpen: false,
+    fftOptionsOpen: false,
+    specOptionsOpen: false,
+    oscOptionsOpen: false,
     keyPc: 0,
     scaleMode: 'chromatic',
     keyGridTemperament: 'equal',
-    customOffsetsCents: Array.from({ length: 12 }, () => 0),
     chordLockEnabled: false,
     chordNatureId: null,
     pinnedRootPc: null,
@@ -189,21 +198,22 @@ export function defaultDigitalTunerPrefs(): DigitalTunerPrefs {
     // Pitch-center bias for wobbly voices (0.1s–3s range).
     pitchSmoothMs: 1000,
     multiF0SalienceFloor: 0.4,
-    // Voice band — rejects chassis rumble below ~70 Hz.
+    // Voice band — singer fundamentals (see PITCH_RANGE_PRESETS.voice).
     pitchRangeId: 'voice',
-    pitchFMinHz: 70,
-    pitchFMaxHz: 700,
+    pitchFMinHz: 65,
+    pitchFMaxHz: 800,
     fftSize: 4096,
     fftSmoothing: true,
     fftPeakHold: true,
     fftGuideLines: true,
+    fftHarmonicsOverlay: false,
     specGridlines: true,
     specGuideLines: true,
     specScrollSpeed: 'medium',
     specFreqScale: 'log',
     // Mirrors pitch band (singer-centric default).
-    specFMinHz: 70,
-    specFMaxHz: 700,
+    specFMinHz: 65,
+    specFMaxHz: 800,
     specResolution: 'fine',
     specColormap: 'viridis',
     specShowTracks: true,
@@ -287,16 +297,6 @@ export function clampPitchSmoothMs(n: unknown, fallback = 1000): number {
   return Math.max(100, Math.min(3000, Math.round(v)))
 }
 
-function normalizeCustomOffsets(raw: unknown): number[] {
-  const out = Array.from({ length: 12 }, () => 0)
-  if (!Array.isArray(raw)) return out
-  for (let i = 0; i < 12; i++) {
-    const v = raw[i]
-    if (typeof v === 'number' && Number.isFinite(v)) out[i] = Math.max(-100, Math.min(100, v))
-  }
-  return out
-}
-
 /** Normalize corrupt / partial prefs into a safe blob. */
 export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
   const d = defaultDigitalTunerPrefs()
@@ -318,10 +318,7 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
   const tuneDisplay =
     o.tuneDisplay === 'strobe' || o.tuneDisplay === 'scope' ? o.tuneDisplay : 'needle'
   const strobeStyle = o.strobeStyle === 'radial' ? 'radial' : 'horizontal'
-  const keyGridTemperament =
-    o.keyGridTemperament === 'justTriad' || o.keyGridTemperament === 'custom'
-      ? o.keyGridTemperament
-      : 'equal'
+  const keyGridTemperament = o.keyGridTemperament === 'justTriad' ? 'justTriad' : 'equal'
   const scaleMode =
     o.scaleMode === 'off' ||
     o.scaleMode === 'octaves' ||
@@ -363,17 +360,21 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
       specResolution = 'fine'
     }
   }
-  // Legacy wide Voice (55–1200) → current Voice band (70–700, rejects fan rumble).
+  // Dropped preset ids / older Voice Hz → current Voice fundamentals.
   if (
-    band.minHz === 55 &&
-    band.maxHz === 1200 &&
-    (o.pitchRangeId == null || o.pitchRangeId === 'voice' || o.pitchRangeId === 'quartet')
+    (band.minHz === 70 && band.maxHz === 700) ||
+    (band.minHz === 55 && band.maxHz === 1200) ||
+    (band.minHz === 55 && band.maxHz === 450) ||
+    (band.minHz === 180 && band.maxHz === 1600) ||
+    (band.minHz === 40 && band.maxHz === 5000) ||
+    (band.minHz === 30 && band.maxHz === 5000)
   ) {
-    band = { minHz: d.pitchFMinHz, maxHz: d.pitchFMaxHz }
+    const migrated = migratePitchRangeId(o.pitchRangeId) ?? 'voice'
+    const resolved = resolvePitchRange(migrated === 'custom' ? 'voice' : migrated)
+    band = { minHz: resolved.minHz, maxHz: resolved.maxHz }
   }
-  // Legacy "quartet" preset id → voice (same singer band).
-  const rawRangeId = o.pitchRangeId === 'quartet' ? 'voice' : o.pitchRangeId
-  let pitchRangeId: PitchRangeId = isPitchRangeId(rawRangeId)
+  const rawRangeId = migratePitchRangeId(o.pitchRangeId)
+  let pitchRangeId: PitchRangeId = rawRangeId
     ? rawRangeId
     : matchPitchRangeId(band.minHz, band.maxHz)
   if (pitchRangeId !== 'custom') {
@@ -395,12 +396,15 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
     glanceFullscreen: o.glanceFullscreen === true,
     tuneDisplay,
     strobeStyle,
-    sessionStripEnabled: o.sessionStripEnabled !== false,
+    tuneOptionsOpen: o.tuneOptionsOpen === true,
+    fftOptionsOpen: o.fftOptionsOpen === true,
+    specOptionsOpen: o.specOptionsOpen === true,
+    oscOptionsOpen: o.oscOptionsOpen === true,
     keyPc: clampPc(o.keyPc, d.keyPc),
     scaleMode,
     keyGridTemperament,
-    customOffsetsCents: normalizeCustomOffsets(o.customOffsetsCents),
-    chordLockEnabled: o.chordLockEnabled === true,
+    // Chord-tone JI targets require Just temperament.
+    chordLockEnabled: o.chordLockEnabled === true && keyGridTemperament === 'justTriad',
     chordNatureId: typeof o.chordNatureId === 'string' ? o.chordNatureId : null,
     pinnedRootPc: o.pinnedRootPc == null ? null : clampPc(o.pinnedRootPc, 0),
     a4Hz,
@@ -430,6 +434,7 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
     fftSmoothing: o.fftSmoothing !== false,
     fftPeakHold: o.fftPeakHold !== false,
     fftGuideLines: o.fftGuideLines !== false,
+    fftHarmonicsOverlay: o.fftHarmonicsOverlay === true,
     specGridlines: o.specGridlines !== false,
     specGuideLines: o.specGuideLines !== false,
     specScrollSpeed: isSpectrogramScrollSpeed(o.specScrollSpeed) ? o.specScrollSpeed : 'medium',

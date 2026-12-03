@@ -25,9 +25,11 @@ import {
 } from '../../lib/preferences/digitalTuner'
 import type { SpectrogramFreqScale } from '../../audio/tuner/spectrogramRing'
 import {
+  customPitchRangeMenuLabel,
   matchPitchRangeId,
   panPitchBand,
   PITCH_RANGE_PRESETS,
+  pitchRangeMenuLabel,
   zoomPitchBand,
 } from '../../domain/tuner/pitchRange'
 import { formatDisplayCents } from '../../domain/tuner/displayCents'
@@ -44,6 +46,7 @@ import {
 } from '../../lib/tuner/canvasPaint'
 import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
 import TunerChordStatusStrip from './TunerChordStatusStrip.vue'
+import UiSwitch from '../UiSwitch.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -643,6 +646,12 @@ function paint(): void {
   paintReadoutCursor(ctx, { cssW, cssH, fontPx })
 }
 
+function onSpecOptionsToggle(): void {
+  const next = !props.prefs.specOptionsOpen
+  if (!next) editWindow.value = false
+  emit('patch', { specOptionsOpen: next })
+}
+
 onMounted(() => {
   requestPaint()
   if (canvasRef.value && typeof ResizeObserver !== 'undefined') {
@@ -685,133 +694,165 @@ watch(editWindow, (on) => {
       <h2 class="title">{{ tunerAnalyzeHeading('spectrogram') }}</h2>
     </div>
 
-    <div
-      v-if="!glance"
-      class="controls"
-      role="group"
-      :aria-label="`${TUNER_SURFACE_LABELS.spectrogram} options`"
-    >
+    <div v-if="!glance" class="analyze-options" :class="{ open: prefs.specOptionsOpen }">
       <button
         type="button"
-        class="btn edit-win"
-        :class="{ on: editWindow }"
-        :title="
-          editWindow
-            ? 'Done editing — move to read note + Hz'
-            : 'Edit frequency window — drag to pan, scroll to zoom'
-        "
-        :aria-pressed="editWindow"
-        @click="editWindow = !editWindow"
+        class="analyze-options-toggle"
+        :aria-expanded="prefs.specOptionsOpen"
+        aria-controls="spec-options-panel"
+        @click="onSpecOptionsToggle"
       >
-        <span class="edit-win-sizer" aria-hidden="true">Edit window</span>
-        <span class="edit-win-label">{{ editWindow ? 'Done' : 'Edit window' }}</span>
+        <span>Spectrogram options</span>
+        <span class="analyze-options-chevron" aria-hidden="true">{{
+          prefs.specOptionsOpen ? '▾' : '▸'
+        }}</span>
       </button>
-      <button type="button" class="btn" @click="$emit('clear')">Clear</button>
-      <label class="ctrl">
-        <span>Freq axis</span>
-        <select
-          :value="prefs.specFreqScale"
-          @change="setScale(($event.target as HTMLSelectElement).value as SpectrogramFreqScale)"
-        >
-          <option value="log">Log</option>
-          <option value="linear">Linear</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Window</span>
-        <select :value="freqPreset" @change="setFreqPreset(($event.target as HTMLSelectElement).value)">
-          <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
-            {{ p.label }}
-          </option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Resolution</span>
-        <select
-          :value="prefs.specResolution"
-          @change="setResolution(($event.target as HTMLSelectElement).value as SpectrogramResolution)"
-        >
-          <option value="coarse">Coarse</option>
-          <option value="medium">Medium</option>
-          <option value="fine">Fine</option>
-          <option value="ultra">Ultra</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Scroll</span>
-        <select
-          :value="prefs.specScrollSpeed"
-          @change="
-            setScrollSpeed(($event.target as HTMLSelectElement).value as SpectrogramScrollSpeed)
+      <div
+        v-show="prefs.specOptionsOpen"
+        id="spec-options-panel"
+        class="controls"
+        role="group"
+        :aria-label="`${TUNER_SURFACE_LABELS.spectrogram} options`"
+      >
+        <button
+          type="button"
+          class="btn edit-win"
+          :class="{ on: editWindow }"
+          :title="
+            editWindow
+              ? 'Done editing — move to read note + Hz'
+              : 'Edit frequency window — drag to pan, scroll to zoom'
           "
+          :aria-pressed="editWindow"
+          @click="editWindow = !editWindow"
         >
-          <option value="slow">Slow</option>
-          <option value="medium">Medium</option>
-          <option value="fast">Fast</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Color</span>
-        <select
-          :value="prefs.specColormap"
-          @change="setColormap(($event.target as HTMLSelectElement).value as SpectrogramColormap)"
+          <span class="edit-win-sizer" aria-hidden="true">Edit window</span>
+          <span class="edit-win-label">{{ editWindow ? 'Done' : 'Edit window' }}</span>
+        </button>
+        <button type="button" class="btn" @click="$emit('clear')">Clear</button>
+        <label class="ctrl">
+          <span>Freq axis</span>
+          <select
+            :value="prefs.specFreqScale"
+            @change="setScale(($event.target as HTMLSelectElement).value as SpectrogramFreqScale)"
+          >
+            <option value="log">Log</option>
+            <option value="linear">Linear</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Window</span>
+          <select :value="freqPreset" @change="setFreqPreset(($event.target as HTMLSelectElement).value)">
+            <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
+              {{ pitchRangeMenuLabel(p) }}
+            </option>
+            <option value="custom">
+              {{ customPitchRangeMenuLabel(prefs.specFMinHz, prefs.specFMaxHz) }}
+            </option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Resolution</span>
+          <select
+            :value="prefs.specResolution"
+            @change="setResolution(($event.target as HTMLSelectElement).value as SpectrogramResolution)"
+          >
+            <option value="coarse">Coarse</option>
+            <option value="medium">Medium</option>
+            <option value="fine">Fine</option>
+            <option value="ultra">Ultra</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Scroll</span>
+          <select
+            :value="prefs.specScrollSpeed"
+            @change="
+              setScrollSpeed(($event.target as HTMLSelectElement).value as SpectrogramScrollSpeed)
+            "
+          >
+            <option value="slow">Slow</option>
+            <option value="medium">Medium</option>
+            <option value="fast">Fast</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Color</span>
+          <select
+            :value="prefs.specColormap"
+            @change="setColormap(($event.target as HTMLSelectElement).value as SpectrogramColormap)"
+          >
+            <option v-for="m in SPECTROGRAM_COLORMAPS" :key="m.id" :value="m.id">{{ m.label }}</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Guides</span>
+          <select
+            :value="prefs.scaleMode"
+            @change="
+              $emit('patch', {
+                scaleMode: ($event.target as HTMLSelectElement).value as DigitalTunerPrefs['scaleMode'],
+              })
+            "
+          >
+            <option value="off">Off</option>
+            <option value="octaves">Octaves</option>
+            <option value="chromatic">Chromatic</option>
+            <option value="major">Major</option>
+            <option value="minor">Minor</option>
+          </select>
+        </label>
+        <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
+          <span>Root</span>
+          <select
+            :value="prefs.keyPc"
+            :disabled="prefs.scaleMode === 'off'"
+            @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
+          >
+            <option v-for="(n, i) in PC_NAMES" :key="`root-${n}`" :value="i">{{ n }}</option>
+          </select>
+        </label>
+        <div
+          class="check"
+          :class="{ inert: prefs.scaleMode === 'off', on: prefs.specGuideLines }"
+          @click="prefs.scaleMode !== 'off' && setGuideLines(!prefs.specGuideLines)"
         >
-          <option v-for="m in SPECTROGRAM_COLORMAPS" :key="m.id" :value="m.id">{{ m.label }}</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Guides</span>
-        <select
-          :value="prefs.scaleMode"
-          @change="
-            $emit('patch', {
-              scaleMode: ($event.target as HTMLSelectElement).value as DigitalTunerPrefs['scaleMode'],
-            })
-          "
+          <span class="analyze-check-label">Guide lines</span>
+          <UiSwitch
+            :model-value="prefs.specGuideLines"
+            :disabled="prefs.scaleMode === 'off'"
+            aria-label="Guide lines"
+            @click.stop
+            @update:model-value="setGuideLines"
+          />
+        </div>
+        <div
+          class="check"
+          :class="{ on: prefs.specGridlines }"
+          @click="setGrid(!prefs.specGridlines)"
         >
-          <option value="off">Off</option>
-          <option value="octaves">Octaves</option>
-          <option value="chromatic">Chromatic</option>
-          <option value="major">Major</option>
-          <option value="minor">Minor</option>
-        </select>
-      </label>
-      <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
-        <span>Root</span>
-        <select
-          :value="prefs.keyPc"
-          :disabled="prefs.scaleMode === 'off'"
-          @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
+          <span class="analyze-check-label">Grid</span>
+          <UiSwitch
+            :model-value="prefs.specGridlines"
+            aria-label="Grid"
+            @click.stop
+            @update:model-value="setGrid"
+          />
+        </div>
+        <div
+          class="check"
+          :class="{ on: prefs.specShowTracks }"
+          @click="setTracks(!prefs.specShowTracks)"
         >
-          <option v-for="(n, i) in PC_NAMES" :key="`root-${n}`" :value="i">{{ n }}</option>
-        </select>
-      </label>
-      <label class="check" :class="{ inert: prefs.scaleMode === 'off' }">
-        <input
-          type="checkbox"
-          :checked="prefs.specGuideLines"
-          :disabled="prefs.scaleMode === 'off'"
-          @change="setGuideLines(($event.target as HTMLInputElement).checked)"
-        />
-        Guide lines
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          :checked="prefs.specGridlines"
-          @change="setGrid(($event.target as HTMLInputElement).checked)"
-        />
-        Grid
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          :checked="prefs.specShowTracks"
-          @change="setTracks(($event.target as HTMLInputElement).checked)"
-        />
-        Pitch detection
-      </label>
+          <span class="analyze-check-label">Pitch detection</span>
+          <UiSwitch
+            :model-value="prefs.specShowTracks"
+            aria-label="Pitch detection"
+            @click.stop
+            @update:model-value="setTracks"
+          />
+        </div>
+      </div>
     </div>
 
     <canvas
@@ -874,6 +915,7 @@ watch(editWindow, (on) => {
   </section>
 </template>
 
+<style src="./analyze-options.css"></style>
 <style scoped>
 .spec {
   display: grid;
@@ -921,10 +963,10 @@ watch(editWindow, (on) => {
   flex-wrap: wrap;
   gap: 0.45rem 0.65rem;
   align-items: end;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 0.45rem 0.55rem;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
   /* Keep chrome height steady when selects wrap across breakpoints. */
   min-height: 3.6rem;
 }
@@ -1007,13 +1049,22 @@ watch(editWindow, (on) => {
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.85rem;
+  justify-content: space-between;
+  gap: 0.55rem;
   min-height: 36px;
-  color: var(--text);
+  min-width: 9.75rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 70%, var(--border));
+  cursor: pointer;
 }
 .check.inert {
   opacity: 0.45;
+  cursor: default;
+}
+.check.on {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 .canvas {
   display: block;

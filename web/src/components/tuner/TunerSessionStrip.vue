@@ -1,5 +1,5 @@
 /**
- * Phrase pitch history — cents ribbon with in-tune corridor (no % breakdown).
+ * Phrase pitch history — cents ribbon with Pause + canvas cursor (like FFT/Spec readout).
  */
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -11,6 +11,7 @@ import {
   type TuneMood,
 } from '../../domain/tuner/tuneMood'
 import { phrasePathRuns, strokeSmoothRun } from '../../domain/tuner/smoothPhrasePath'
+import { formatDisplayCents } from '../../domain/tuner/displayCents'
 
 const props = defineProps<{
   history: PitchHistoryPoint[]
@@ -28,11 +29,40 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 const paintKey = {}
 let ro: ResizeObserver | null = null
 
+/** Frozen snapshot while paused — null while live. */
+const frozenHistory = ref<PitchHistoryPoint[] | null>(null)
+/** CSS x of the readout cursor on the plot (paused only). */
+const cursorX = ref<number | null>(null)
+let dragging = false
+
+/** Last paint geometry for hit-testing. */
+let plotL = 0
+let plotW = 1
+
+const paused = computed(() => frozenHistory.value != null)
+
+const displayHistory = computed(() => frozenHistory.value ?? props.history)
+
+const cursorPoint = computed((): PitchHistoryPoint | null => {
+  const pts = displayHistory.value
+  if (!pts.length) return null
+  if (!paused.value || cursorX.value == null) return pts[pts.length - 1] ?? null
+  return pointAtX(pts, cursorX.value)
+})
+
 const moodMeh = computed(() =>
   normalizeMoodMehCents(props.moodMehCents, props.windowCents ?? 15),
 )
 
 const status = computed(() => {
+  if (paused.value) {
+    const p = cursorPoint.value
+    if (!p) return 'Paused — empty phrase'
+    const cents = formatDisplayCents(p.cents, { clarity: 0.9 })
+    if (p.zone === 'in') return `Paused · in tune ${cents}`
+    if (p.cents > 0) return `Paused · sharp ${cents}`
+    return `Paused · flat ${cents}`
+  }
   if (!props.hasVoice) return 'Sing to track phrase pitch'
   const last = props.history[props.history.length - 1]
   if (!last) return 'Listening…'
@@ -42,14 +72,16 @@ const status = computed(() => {
 })
 
 const mood = computed((): TuneMood => {
-  const last = props.history[props.history.length - 1]
-  if (!props.hasVoice || !last) return 'wait'
-  return tuneMoodFromCents(last.cents, props.windowCents ?? 15, moodMeh.value)
+  const p = cursorPoint.value
+  if (paused.value) {
+    if (!p) return 'wait'
+    return tuneMoodFromCents(p.cents, props.windowCents ?? 15, moodMeh.value)
+  }
+  if (!props.hasVoice || !p) return 'wait'
+  return tuneMoodFromCents(p.cents, props.windowCents ?? 15, moodMeh.value)
 })
 
 const moodIcon = computed(() => {
-  // Always show a face so the slot doesn't jump when pitch arrives.
-  // Wait uses a grey meh as the idle placeholder.
   if (mood.value === 'smile') return ['fas', 'face-smile'] as const
   if (mood.value === 'frown') return ['fas', 'face-frown'] as const
   return ['fas', 'face-meh'] as const
@@ -61,6 +93,87 @@ const moodLabel = computed(() => {
   if (mood.value === 'frown') return 'Out of tune'
   return 'Listening for pitch'
 })
+
+function pointAtX(pts: PitchHistoryPoint[], xCss: number): PitchHistoryPoint {
+  if (pts.length === 1) return pts[0]!
+  const t0 = pts[0]!.tMs
+  const t1 = pts[pts.length - 1]!.tMs
+  const span = Math.max(1, t1 - t0)
+  const frac = Math.max(0, Math.min(1, (xCss - plotL) / plotW))
+  const targetT = t0 + frac * span
+  let best = pts[0]!
+  let bestDist = Math.abs(best.tMs - targetT)
+  for (let i = 1; i < pts.length; i++) {
+    const p = pts[i]!
+    const d = Math.abs(p.tMs - targetT)
+    if (d < bestDist) {
+      best = p
+      bestDist = d
+    }
+  }
+  return best
+}
+
+function xForPoint(pts: PitchHistoryPoint[], p: PitchHistoryPoint): number {
+  if (pts.length < 2) return plotL + plotW
+  const t0 = pts[0]!.tMs
+  const t1 = pts[pts.length - 1]!.tMs
+  const span = Math.max(1, t1 - t0)
+  return plotL + ((p.tMs - t0) / span) * plotW
+}
+
+function pause(): void {
+  if (!props.history.length) return
+  frozenHistory.value = props.history.slice()
+  const pts = frozenHistory.value
+  const last = pts[pts.length - 1]
+  cursorX.value = last ? xForPoint(pts, last) : plotL + plotW
+  requestPaint()
+}
+
+function resume(): void {
+  frozenHistory.value = null
+  cursorX.value = null
+  dragging = false
+  requestPaint()
+}
+
+function togglePause(): void {
+  if (paused.value) resume()
+  else pause()
+}
+
+function setCursorFromClientX(clientX: number): void {
+  const canvas = canvasRef.value
+  if (!canvas || !paused.value) return
+  const rect = canvas.getBoundingClientRect()
+  const x = Math.max(plotL, Math.min(plotL + plotW, clientX - rect.left))
+  cursorX.value = x
+  requestPaint()
+}
+
+function onPointerDown(ev: PointerEvent): void {
+  if (!paused.value || ev.button !== 0) return
+  const canvas = canvasRef.value
+  if (!canvas) return
+  dragging = true
+  canvas.setPointerCapture(ev.pointerId)
+  setCursorFromClientX(ev.clientX)
+}
+
+function onPointerMove(ev: PointerEvent): void {
+  if (!dragging || !paused.value) return
+  setCursorFromClientX(ev.clientX)
+}
+
+function onPointerUp(ev: PointerEvent): void {
+  if (!dragging) return
+  dragging = false
+  const canvas = canvasRef.value
+  if (canvas?.hasPointerCapture(ev.pointerId)) {
+    canvas.releasePointerCapture(ev.pointerId)
+  }
+}
 
 function paint(): void {
   const canvas = canvasRef.value
@@ -84,12 +197,10 @@ function paint(): void {
   const win = Math.max(1, Math.min(scale, props.windowCents ?? 15))
   const meh = Math.min(scale, Math.max(win, moodMeh.value))
   const amp = h * 0.42
-  // Left gutter for ±¢ axis labels.
   const labelW = Math.min(44, Math.max(32, Math.round(w * 0.09)))
-  const plotL = labelW
-  const plotW = Math.max(8, w - labelW - 4)
+  plotL = labelW
+  plotW = Math.max(8, w - labelW - 4)
 
-  // In-tune corridor (green) + meh band outline via softer wash to meh edge
   const band = (win / scale) * amp
   const mehBand = (meh / scale) * amp
   ctx.fillStyle = `color-mix(in srgb, #c9a227 10%, ${surface})`
@@ -114,7 +225,6 @@ function paint(): void {
     { c: -win },
     { c: -scale, strong: true },
   ]
-  // Drop near-duplicates when window ≈ scale.
   const drawn = new Set<number>()
   ctx.textAlign = 'right'
   ctx.textBaseline = 'middle'
@@ -136,7 +246,7 @@ function paint(): void {
     ctx.globalAlpha = 1
   }
 
-  const pts = props.history
+  const pts = displayHistory.value
   if (pts.length < 2) {
     ctx.fillStyle = muted
     ctx.font = '600 11px system-ui, sans-serif'
@@ -158,7 +268,6 @@ function paint(): void {
     zone: p.zone,
   }))
 
-  // Midpoint quadratic runs — continuous smooth curve, colored by intonation zone.
   ctx.lineWidth = 2.25
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
@@ -167,12 +276,38 @@ function paint(): void {
     strokeSmoothRun(ctx, run.points)
   }
 
-  // Live tip
-  const last = pathPts[pathPts.length - 1]!
-  ctx.fillStyle = last.zone === 'in' ? accent : last.zone === 'near' ? '#c9a227' : text
+  const focus = cursorPoint.value
+  const tip = focus
+    ? {
+        x: xForPoint(pts, focus),
+        y: yAtCents(focus.cents),
+        zone: focus.zone,
+      }
+    : pathPts[pathPts.length - 1]!
+
+  if (paused.value) {
+    const cx = cursorX.value ?? tip.x
+    ctx.strokeStyle = withAlpha(text, 0.45)
+    ctx.lineWidth = 1
+    ctx.setLineDash([3, 3])
+    ctx.beginPath()
+    ctx.moveTo(cx, 4)
+    ctx.lineTo(cx, h - 4)
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
+
+  ctx.fillStyle = tip.zone === 'in' ? accent : tip.zone === 'near' ? '#c9a227' : text
   ctx.beginPath()
-  ctx.arc(Math.min(plotL + plotW - 2, last.x), last.y, 3.5, 0, Math.PI * 2)
+  ctx.arc(Math.min(plotL + plotW - 2, tip.x), tip.y, paused.value ? 4.5 : 3.5, 0, Math.PI * 2)
   ctx.fill()
+}
+
+function withAlpha(color: string, a: number): string {
+  if (color.startsWith('#') && (color.length === 7 || color.length === 4)) {
+    return `color-mix(in srgb, ${color} ${Math.round(a * 100)}%, transparent)`
+  }
+  return color
 }
 
 function requestPaint(): void {
@@ -180,7 +315,15 @@ function requestPaint(): void {
 }
 
 watch(
-  () => [props.history, props.windowCents, props.moodMehCents, props.hasVoice] as const,
+  () =>
+    [
+      props.history,
+      props.windowCents,
+      props.moodMehCents,
+      props.hasVoice,
+      cursorX.value,
+      paused.value,
+    ] as const,
   () => requestPaint(),
   { deep: true },
 )
@@ -202,13 +345,42 @@ onUnmounted(() => {
   <section class="session" aria-label="Phrase pitch">
     <div class="head">
       <p class="label" aria-live="polite">{{ status }}</p>
-      <button type="button" class="btn" @click="emit('reset')">Reset</button>
+      <button
+        type="button"
+        class="btn"
+        :class="{ on: paused }"
+        :disabled="!paused && history.length < 2"
+        :aria-pressed="paused"
+        :title="
+          paused
+            ? 'Resume live phrase tracking'
+            : 'Pause the phrase graph — click or drag to check tuning'
+        "
+        @click="togglePause"
+      >
+        {{ paused ? 'Paused' : 'Pause' }}
+      </button>
+      <button type="button" class="btn" @click="emit('reset'); resume()">Reset</button>
     </div>
     <div class="hold" aria-hidden="true" title="Continuous in-tune hold">
       <div class="hold-fill" :style="{ width: `${Math.round(holdProgress * 100)}%` }" />
     </div>
     <div class="chart-row">
-      <canvas ref="canvasRef" class="ribbon" role="img" aria-label="Recent cents history" />
+      <canvas
+        ref="canvasRef"
+        class="ribbon"
+        :class="{ paused }"
+        role="img"
+        :aria-label="
+          paused
+            ? 'Paused phrase history — click or drag to move the cursor'
+            : 'Recent cents history'
+        "
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+      />
       <div
         class="mood"
         :class="mood"
@@ -254,8 +426,17 @@ onUnmounted(() => {
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--text);
   font: inherit;
   cursor: pointer;
+}
+.btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .hold {
   height: 0.28rem;
@@ -286,6 +467,11 @@ onUnmounted(() => {
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface);
+  touch-action: none;
+}
+.ribbon.paused {
+  cursor: ew-resize;
+  outline: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
 }
 .mood {
   display: grid;

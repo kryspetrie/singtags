@@ -1,0 +1,114 @@
+/* Shared Analyze surface options collapse + (i) tip chrome. */
+
+.analyze-options {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: visible;
+}
+
+.analyze-options-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+
+.analyze-options.open .analyze-options-toggle {
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
+}
+
+.analyze-options-toggle:hover {
+  color: var(--accent-hover, var(--accent));
+}
+
+.analyze-options-chevron {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.analyze-tip {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.analyze-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink, var(--text)) 22%, var(--border));
+  background: color-mix(in srgb, var(--surface) 88%, var(--border));
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.analyze-tip-btn:hover,
+.analyze-tip.open .analyze-tip-btn {
+  color: var(--accent-hover, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.analyze-tip-pop {
+  display: none;
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  width: min(16.5rem, 70vw);
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+}
+
+.analyze-tip.open .analyze-tip-pop {
+  display: block;
+}
+
+.analyze-tip.align-end .analyze-tip-pop {
+  left: auto;
+  right: 0;
+}
+
+.analyze-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.2;
+}

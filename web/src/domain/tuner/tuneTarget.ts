@@ -12,7 +12,6 @@ export type TuneTargetOpts = {
   a4Hz: number
   keyPc: number
   temperament: KeyGridTemperament
-  customOffsetsCents?: readonly number[]
   chordLockEnabled?: boolean
   chordNatureId?: string | null
   /** Root PC for auto role mapping when chord lock is on. Defaults to keyPc. */
@@ -70,7 +69,7 @@ export function tuneReadingFromHz(hz: number, opts: TuneTargetOpts): TuneReading
     }
   }
 
-  const grid = keyGridOffsetCents(pc, opts.keyPc, opts.temperament, opts.customOffsetsCents)
+  const grid = keyGridOffsetCents(pc, opts.keyPc, opts.temperament)
   const targetKind =
     opts.temperament === 'equal' && !(grid !== 0) ? 'equal' : 'keyGrid'
   return {

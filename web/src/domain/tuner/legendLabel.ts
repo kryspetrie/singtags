@@ -10,27 +10,21 @@ export function formatConcertAHz(hz: number): string {
 
 export function tunerLegendLabel(opts: {
   a4Hz: number
-  temperament: 'equal' | 'justTriad' | 'custom'
+  temperament: 'equal' | 'justTriad'
   chordLock: boolean
   chordNatureId?: string | null
   short?: boolean
 }): string {
   const a = `A=${formatConcertAHz(opts.a4Hz)}`
   if (opts.chordLock) {
-    if (opts.short) return `Chord · ${a}`
+    if (opts.short) return `Just chord · ${a}`
     const nature = opts.chordNatureId || 'chord'
-    return `vs Chord lock · ${nature} · ${a}`
+    return `vs Just chord · ${nature} · ${a}`
   }
   if (opts.short) {
     if (opts.temperament === 'justTriad') return `Just · ${a}`
-    if (opts.temperament === 'custom') return `Custom · ${a}`
     return a
   }
-  const grid =
-    opts.temperament === 'equal'
-      ? 'Equal'
-      : opts.temperament === 'justTriad'
-        ? 'Just triad'
-        : 'Custom'
+  const grid = opts.temperament === 'justTriad' ? 'Just triad' : 'Equal'
   return `vs ${grid} · ${a}`
 }

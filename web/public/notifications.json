@@ -2,6 +2,14 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-03-tuner-practice-ux",
+      "kind": "feature",
+      "title": "Digital Tuner polish",
+      "body": "Clearer Tune and Analyze options, analysis windows renamed for voice fundamentals vs harmonics, and Just chord targets only when temperament is Just.",
+      "publishedAt": "2026-12-03",
+      "href": "/tuner"
+    },
+    {
       "id": "2026-12-03-digital-tuner",
       "kind": "feature",
       "title": "Digital Tuner",

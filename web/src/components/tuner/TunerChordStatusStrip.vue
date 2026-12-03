@@ -33,7 +33,7 @@ const label = computed(() => {
   if (props.statusLabel) return props.statusLabel
   const s = props.score
   if (!s) return 'Chord — listening for stack…'
-  if (s.assistedPinRequired) return 'Chord — pin nature/root in Settings'
+  if (s.assistedPinRequired) return 'Chord — pin nature/root in Tuner settings'
   if (s.status === 'wait') return 'Chord — hearing…'
   if (s.status === 'locked') return 'Chord locked'
   if (s.status === 'shifted') return `Chord shifted ${Math.round(s.commonShiftCents)}¢`

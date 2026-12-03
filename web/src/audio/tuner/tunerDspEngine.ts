@@ -144,7 +144,6 @@ export class TunerDspEngine {
       a4Hz: this.config.a4Hz,
       keyPc: this.config.keyPc,
       temperament: this.config.temperament,
-      customOffsetsCents: this.config.customOffsetsCents,
       maxPeaks: 6,
       displayBins: this.config.fftDisplayBins,
       salienceFloor: this.config.salienceFloor,

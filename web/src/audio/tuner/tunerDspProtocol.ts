@@ -30,7 +30,6 @@ export type TunerDspConfig = {
   fftDisplayBins: number
   keyPc: number
   temperament: KeyGridTemperament
-  customOffsetsCents: number[]
   /** Analysis reaction band (Tune / Chord / FFT peaks). */
   analysisFMinHz: number
   analysisFMaxHz: number
@@ -59,7 +58,6 @@ export const DEFAULT_TUNER_DSP_CONFIG: TunerDspConfig = {
   fftDisplayBins: 200,
   keyPc: 0,
   temperament: 'equal',
-  customOffsetsCents: [],
   analysisFMinHz: 70,
   analysisFMaxHz: 700,
   specAnalysisSamples: 4096,

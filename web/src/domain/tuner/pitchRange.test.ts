@@ -1,38 +1,65 @@
 import { describe, expect, it } from 'vitest'
 import {
+  customPitchRangeMenuLabel,
   matchPitchRangeId,
+  migratePitchRangeId,
   normalizePitchBand,
   panPitchBand,
   PITCH_RANGE_PRESETS,
+  pitchRangeMenuLabel,
   resolvePitchRange,
   pitchMaxForSampleRate,
   zoomPitchBand,
 } from './pitchRange'
 
 describe('pitchRange', () => {
-  it('includes full hearing and voice defaults (no quartet)', () => {
+  it('exposes the Voice / Piano / Hearing preset set', () => {
     const ids = PITCH_RANGE_PRESETS.map((p) => p.id)
-    expect(ids).toContain('hearing')
-    expect(ids).toContain('voice')
-    expect(ids).not.toContain('quartet')
-    expect(ids).toContain('piano')
-    const hearing = PITCH_RANGE_PRESETS.find((p) => p.id === 'hearing')!
-    expect(hearing.minHz).toBe(20)
-    expect(hearing.maxHz).toBe(20_000)
-    const voice = PITCH_RANGE_PRESETS.find((p) => p.id === 'voice')!
-    expect(voice.minHz).toBe(70)
-    expect(voice.maxHz).toBe(700)
+    expect(ids).toEqual([
+      'voice',
+      'voiceHarmonics',
+      'piano',
+      'adultHearing',
+      'hearing',
+    ])
+    expect(resolvePitchRange('voice')).toEqual({ id: 'voice', minHz: 65, maxHz: 800 })
+    expect(resolvePitchRange('voiceHarmonics')).toEqual({
+      id: 'voiceHarmonics',
+      minHz: 65,
+      maxHz: 5000,
+    })
+    expect(resolvePitchRange('piano')).toEqual({ id: 'piano', minHz: 27.5, maxHz: 4186 })
+    expect(resolvePitchRange('adultHearing')).toEqual({
+      id: 'adultHearing',
+      minHz: 40,
+      maxHz: 14_000,
+    })
+    expect(resolvePitchRange('hearing')).toEqual({ id: 'hearing', minHz: 20, maxHz: 20_000 })
   })
 
   it('resolves named presets and keeps custom Hz', () => {
-    expect(resolvePitchRange('voice')).toEqual({ id: 'voice', minHz: 70, maxHz: 700 })
-    expect(matchPitchRangeId(70, 700)).toBe('voice')
+    expect(matchPitchRangeId(65, 800)).toBe('voice')
     expect(matchPitchRangeId(100, 800)).toBe('custom')
     expect(resolvePitchRange('custom', 100, 800)).toEqual({
       id: 'custom',
       minHz: 100,
       maxHz: 800,
     })
+  })
+
+  it('migrates dropped preset ids', () => {
+    expect(migratePitchRangeId('bass')).toBe('voice')
+    expect(migratePitchRangeId('treble')).toBe('voice')
+    expect(migratePitchRangeId('wide')).toBe('adultHearing')
+    expect(migratePitchRangeId('music')).toBe('adultHearing')
+    expect(migratePitchRangeId('quartet')).toBe('voice')
+    expect(migratePitchRangeId('voiceHarmonics')).toBe('voiceHarmonics')
+  })
+
+  it('labels ranges with name and Hz band', () => {
+    const voice = PITCH_RANGE_PRESETS.find((p) => p.id === 'voice')!
+    expect(pitchRangeMenuLabel(voice)).toBe('Voice Fundamentals · 65–800 Hz')
+    expect(customPitchRangeMenuLabel(100, 850)).toBe('Custom · 100–850 Hz')
   })
 
   it('normalizes inverted bands', () => {

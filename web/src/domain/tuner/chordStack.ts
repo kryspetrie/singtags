@@ -47,7 +47,6 @@ export type ChordStackScoreOpts = {
   rootPc: number
   keyPc: number
   temperament?: KeyGridTemperament
-  customOffsetsCents?: readonly number[]
   /** JI role green window (default 5). */
   chordLockWindowCents?: number
   /** |common shift| below this ⇒ key-centered (default 8). */
@@ -102,12 +101,7 @@ export function scoreChordStack(
   const selfLocked = relative.every((e) => Math.abs(e) <= window)
 
   // Key centering: common shift vs key-grid offset of the root
-  const rootGrid = keyGridOffsetCents(
-    opts.rootPc,
-    opts.keyPc,
-    temperament,
-    opts.customOffsetsCents,
-  )
+  const rootGrid = keyGridOffsetCents(opts.rootPc, opts.keyPc, temperament)
   const shiftVsKey = commonShift - rootGrid
   const keyCentered = Math.abs(shiftVsKey) <= keyWin
 

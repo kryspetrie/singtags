@@ -46,8 +46,9 @@ import {
   type DigitalTunerPrefs,
   type PitchRangeId,
 } from '../lib/preferences/digitalTuner'
-import { PITCH_RANGE_PRESETS } from '../domain/tuner/pitchRange'
+import { PITCH_RANGE_PRESETS, pitchRangeMenuLabel } from '../domain/tuner/pitchRange'
 import TunerStageCanvas from '../components/tuner/TunerStageCanvas.vue'
+import UiSwitch from '../components/UiSwitch.vue'
 
 /** Analyze / settings surfaces — separate chunks; Tune stage stays eager. */
 const TunerFftView = defineAsyncComponent(() => import('../components/tuner/TunerFftView.vue'))
@@ -139,7 +140,6 @@ const reading = computed(() => {
     a4Hz: a4Hz.value,
     keyPc: tunerPrefs.value.keyPc,
     temperament: tunerPrefs.value.keyGridTemperament,
-    customOffsetsCents: tunerPrefs.value.customOffsetsCents,
     chordLockEnabled: tunerPrefs.value.chordLockEnabled,
     chordNatureId: tunerPrefs.value.chordNatureId,
     chordRootPc: tunerPrefs.value.pinnedRootPc ?? tunerPrefs.value.keyPc,
@@ -228,6 +228,8 @@ const sessionStats = useTunerSessionStats({
   moodMehCents: computed(() => tunerPrefs.value.moodMehCents),
   clarityMin: computed(() => tunerPrefs.value.detectionThreshold),
   smoothMs: computed(() => tunerPrefs.value.pitchSmoothMs),
+  /** Longer ribbon so Pause + cursor can cover a full phrase. */
+  historyMs: 24_000,
 })
 
 const { spectrum: fftSpectrum, applyDsp: applyFftDsp } = useTunerFftSession({
@@ -297,7 +299,6 @@ function syncDspConfig(): void {
     fftDisplayBins: displayBinsForFftSize(p.fftSize),
     keyPc: p.keyPc,
     temperament: p.keyGridTemperament,
-    customOffsetsCents: [...p.customOffsetsCents],
     analysisFMinHz: p.pitchFMinHz,
     analysisFMaxHz: p.pitchFMaxHz,
     specAnalysisSamples: SPEC_ANALYSIS_SAMPLES[p.specResolution],
@@ -462,10 +463,57 @@ function onTuneRangeChange(ev: Event): void {
   void onSettingsPatch(prefsForPitchRange(v))
 }
 
-function onTuneSessionStripChange(ev: Event): void {
+const PC_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const
+
+const justTemperament = computed(() => tunerPrefs.value.keyGridTemperament === 'justTriad')
+
+function onTuneTemperamentChange(ev: Event): void {
+  const v = (ev.target as HTMLSelectElement).value
+  if (v !== 'equal' && v !== 'justTriad') return
+  // Just chord targets only make sense with Just temperament.
+  void onSettingsPatch(
+    v === 'equal'
+      ? { keyGridTemperament: 'equal', chordLockEnabled: false }
+      : { keyGridTemperament: 'justTriad' },
+  )
+}
+
+function onTuneKeyPcChange(ev: Event): void {
+  const v = Number((ev.target as HTMLSelectElement).value)
+  if (!Number.isFinite(v)) return
+  void onSettingsPatch({ keyPc: ((Math.round(v) % 12) + 12) % 12 })
+}
+
+function onTuneChordLockChange(on: boolean): void {
+  if (on && !justTemperament.value) return
+  void onSettingsPatch({ chordLockEnabled: on })
+}
+
+function onTuneOptionsToggle(): void {
+  closeTuneTips()
   void onSettingsPatch({
-    sessionStripEnabled: (ev.target as HTMLInputElement).checked,
+    tuneOptionsOpen: !tunerPrefs.value.tuneOptionsOpen,
   })
+}
+
+type TuneTipId = 'temperament' | 'key' | 'justChord' | 'smoothing' | 'inTune' | null
+const tuneTipOpen = ref<TuneTipId>(null)
+
+function toggleTuneTip(id: Exclude<TuneTipId, null>, ev?: Event): void {
+  ev?.preventDefault()
+  ev?.stopPropagation()
+  tuneTipOpen.value = tuneTipOpen.value === id ? null : id
+}
+
+function closeTuneTips(): void {
+  tuneTipOpen.value = null
+}
+
+function onTuneTipDocPointer(ev: PointerEvent): void {
+  if (!tuneTipOpen.value) return
+  const t = ev.target
+  if (t instanceof Element && t.closest('.tune-tip')) return
+  closeTuneTips()
 }
 
 const tuneRangeId = computed((): PitchRangeId => {
@@ -507,6 +555,11 @@ function onKeydown(ev: KeyboardEvent): void {
   const tag = (ev.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
   if (ev.key === 'Escape') {
+    if (tuneTipOpen.value) {
+      closeTuneTips()
+      ev.preventDefault()
+      return
+    }
     if (exportOpen.value) {
       exportOpen.value = false
       ev.preventDefault()
@@ -593,7 +646,6 @@ watch(
       tunerPrefs.value.fftSize,
       tunerPrefs.value.keyPc,
       tunerPrefs.value.keyGridTemperament,
-      tunerPrefs.value.customOffsetsCents,
       tunerPrefs.value.specResolution,
       tunerPrefs.value.specScrollSpeed,
       tunerPrefs.value.pitchFMinHz,
@@ -615,6 +667,7 @@ onMounted(() => {
   reducedMotion.value = motionMq.matches
   motionMq.addEventListener('change', onMotionMqChange)
   window.addEventListener('keydown', onKeydown)
+  document.addEventListener('pointerdown', onTuneTipDocPointer, true)
   void capture.refreshDevices()
   syncAnalysisOpts()
   removeDspListener = capture.addDspListener(onDspResult)
@@ -641,6 +694,7 @@ onUnmounted(() => {
   motionMq?.removeEventListener('change', onMotionMqChange)
   motionMq = null
   window.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('pointerdown', onTuneTipDocPointer, true)
   removeDspListener?.()
   removeWaveformListener?.()
   removeWaveformListener = null
@@ -715,80 +769,220 @@ onUnmounted(() => {
 
     <template v-if="!glanceOpen">
       <template v-if="surface === 'hidden'">
-        <div class="tune-chrome" role="group" aria-label="Tune options">
-          <label class="tune-ctrl">
-            <span class="tune-ctrl-label">Display</span>
-            <select
-              class="tune-select"
-              :value="tunerPrefs.tuneDisplay"
-              @change="onTuneDisplayChange"
-            >
-              <option value="needle">Meter</option>
-              <option value="strobe">Strobe</option>
-              <option value="scope">Scope</option>
-            </select>
-          </label>
-          <label v-if="tunerPrefs.tuneDisplay === 'strobe'" class="tune-ctrl">
-            <span class="tune-ctrl-label">Strobe</span>
-            <select
-              class="tune-select"
-              :value="tunerPrefs.strobeStyle"
-              @change="onTuneStrobeStyleChange"
-            >
-              <option value="horizontal">Horizontal</option>
-              <option value="radial">Radial</option>
-            </select>
-          </label>
-          <label class="tune-ctrl">
-            <span class="tune-ctrl-label">Range</span>
-            <select class="tune-select" :value="tuneRangeId" @change="onTuneRangeChange">
-              <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
-                {{ p.label }}
-              </option>
-            </select>
-          </label>
-          <label class="tune-ctrl">
-            <span class="tune-ctrl-label">
-              Smoothing
-              <span class="tune-ctrl-val">{{
-                `${(tunerPrefs.pitchSmoothMs / 1000).toFixed(1)}s`
-              }}</span>
-            </span>
-            <input
-              class="tune-range"
-              type="range"
-              min="100"
-              max="3000"
-              step="100"
-              :value="tunerPrefs.pitchSmoothMs"
-              :aria-valuetext="`${(tunerPrefs.pitchSmoothMs / 1000).toFixed(1)} seconds`"
-              @input="onTuneSmoothInput"
-            />
-          </label>
-          <label class="tune-ctrl">
-            <span class="tune-ctrl-label">
-              In tune
-              <span class="tune-ctrl-val">±{{ tunerPrefs.inTuneWindowCents }}¢</span>
-            </span>
-            <input
-              class="tune-range"
-              type="range"
-              min="1"
-              max="40"
-              step="1"
-              :value="tunerPrefs.inTuneWindowCents"
-              :aria-valuetext="`plus or minus ${tunerPrefs.inTuneWindowCents} cents`"
-              @input="onTuneWindowInput"
-            />
-          </label>
-          <label class="tune-check">
-            <input
-              type="checkbox"
-              :checked="tunerPrefs.sessionStripEnabled"
-              @change="onTuneSessionStripChange"
-            />
-            Phrase graph
-          </label>
+        <div class="tune-options" :class="{ open: tunerPrefs.tuneOptionsOpen }">
+          <button
+            type="button"
+            class="tune-options-toggle"
+            :aria-expanded="tunerPrefs.tuneOptionsOpen"
+            aria-controls="tune-options-panel"
+            @click="onTuneOptionsToggle"
+          >
+            <span>Tune options</span>
+            <span class="tune-options-chevron" aria-hidden="true">{{
+              tunerPrefs.tuneOptionsOpen ? '▾' : '▸'
+            }}</span>
+          </button>
+          <div
+            v-show="tunerPrefs.tuneOptionsOpen"
+            id="tune-options-panel"
+            class="tune-chrome"
+            role="group"
+            aria-label="Tune options"
+          >
+            <label class="tune-ctrl">
+              <span class="tune-ctrl-label">Display</span>
+              <select
+                class="tune-select"
+                :value="tunerPrefs.tuneDisplay"
+                @change="onTuneDisplayChange"
+              >
+                <option value="needle">Meter</option>
+                <option value="strobe">Strobe</option>
+                <option value="scope">Scope</option>
+              </select>
+            </label>
+            <label class="tune-ctrl" :class="{ inert: tunerPrefs.tuneDisplay !== 'strobe' }">
+              <span class="tune-ctrl-label">Strobe style</span>
+              <select
+                class="tune-select"
+                :value="tunerPrefs.strobeStyle"
+                :disabled="tunerPrefs.tuneDisplay !== 'strobe'"
+                @change="onTuneStrobeStyleChange"
+              >
+                <option value="horizontal">Horizontal</option>
+                <option value="radial">Radial</option>
+              </select>
+            </label>
+            <label class="tune-ctrl">
+              <span class="tune-ctrl-label">Range</span>
+              <select class="tune-select" :value="tuneRangeId" @change="onTuneRangeChange">
+                <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
+                  {{ pitchRangeMenuLabel(p) }}
+                </option>
+              </select>
+            </label>
+            <label class="tune-ctrl">
+              <span class="tune-ctrl-label">
+                <span class="tune-ctrl-title">
+                  Smoothing
+                  <span class="tune-tip" :class="{ open: tuneTipOpen === 'smoothing' }">
+                    <button
+                      type="button"
+                      class="tune-tip-btn"
+                      aria-label="About smoothing"
+                      :aria-expanded="tuneTipOpen === 'smoothing'"
+                      @click="toggleTuneTip('smoothing', $event)"
+                    >
+                      i
+                    </button>
+                    <span class="tune-tip-pop" role="tooltip">
+                      How long to average pitch for a steady center. Higher values calm vibrato;
+                      lower values track faster.
+                    </span>
+                  </span>
+                </span>
+                <span class="tune-ctrl-val">{{
+                  `${(tunerPrefs.pitchSmoothMs / 1000).toFixed(1)}s`
+                }}</span>
+              </span>
+              <input
+                class="tune-range"
+                type="range"
+                min="100"
+                max="3000"
+                step="100"
+                :value="tunerPrefs.pitchSmoothMs"
+                :aria-valuetext="`${(tunerPrefs.pitchSmoothMs / 1000).toFixed(1)} seconds`"
+                @input="onTuneSmoothInput"
+              />
+            </label>
+            <label class="tune-ctrl">
+              <span class="tune-ctrl-label">
+                <span class="tune-ctrl-title">
+                  In tune
+                  <span class="tune-tip" :class="{ open: tuneTipOpen === 'inTune' }">
+                    <button
+                      type="button"
+                      class="tune-tip-btn"
+                      aria-label="About in-tune window"
+                      :aria-expanded="tuneTipOpen === 'inTune'"
+                      @click="toggleTuneTip('inTune', $event)"
+                    >
+                      i
+                    </button>
+                    <span class="tune-tip-pop" role="tooltip">
+                      Green band width in cents. Yellow (“close”) automatically sits at twice this
+                      window.
+                    </span>
+                  </span>
+                </span>
+                <span class="tune-ctrl-val">±{{ tunerPrefs.inTuneWindowCents }}¢</span>
+              </span>
+              <input
+                class="tune-range"
+                type="range"
+                min="1"
+                max="40"
+                step="1"
+                :value="tunerPrefs.inTuneWindowCents"
+                :aria-valuetext="`plus or minus ${tunerPrefs.inTuneWindowCents} cents`"
+                @input="onTuneWindowInput"
+              />
+            </label>
+            <label class="tune-ctrl">
+              <span class="tune-ctrl-label">
+                <span class="tune-ctrl-title">
+                  Temperament
+                  <span class="tune-tip" :class="{ open: tuneTipOpen === 'temperament' }">
+                    <button
+                      type="button"
+                      class="tune-tip-btn"
+                      aria-label="About temperament"
+                      :aria-expanded="tuneTipOpen === 'temperament'"
+                      @click="toggleTuneTip('temperament', $event)"
+                    >
+                      i
+                    </button>
+                    <span class="tune-tip-pop" role="tooltip">
+                      Equal: piano-style 12 equal steps. Just: key-centered pure thirds/fifths for
+                      ringing — unlocks just chord targets.
+                    </span>
+                  </span>
+                </span>
+              </span>
+              <select
+                class="tune-select"
+                :value="tunerPrefs.keyGridTemperament"
+                @change="onTuneTemperamentChange"
+              >
+                <option value="equal">Equal</option>
+                <option value="justTriad">Just</option>
+              </select>
+            </label>
+            <label v-if="justTemperament" class="tune-ctrl">
+              <span class="tune-ctrl-label">
+                <span class="tune-ctrl-title">
+                  Key
+                  <span class="tune-tip" :class="{ open: tuneTipOpen === 'key' }">
+                    <button
+                      type="button"
+                      class="tune-tip-btn"
+                      aria-label="About key center"
+                      :aria-expanded="tuneTipOpen === 'key'"
+                      @click="toggleTuneTip('key', $event)"
+                    >
+                      i
+                    </button>
+                    <span class="tune-tip-pop" role="tooltip">
+                      Tonic for Just temperament (and the default root for just chord targets).
+                    </span>
+                  </span>
+                </span>
+              </span>
+              <select
+                class="tune-select"
+                :value="tunerPrefs.keyPc"
+                @change="onTuneKeyPcChange"
+              >
+                <option v-for="(n, i) in PC_NAMES" :key="`tune-key-${n}`" :value="i">{{ n }}</option>
+              </select>
+            </label>
+            <div v-if="justTemperament" class="tune-ctrl tune-switch">
+              <span class="tune-ctrl-label">
+                <span class="tune-ctrl-title">
+                  Just chord targets
+                  <span class="tune-tip" :class="{ open: tuneTipOpen === 'justChord' }">
+                    <button
+                      type="button"
+                      class="tune-tip-btn"
+                      aria-label="About just chord targets"
+                      :aria-expanded="tuneTipOpen === 'justChord'"
+                      @click="toggleTuneTip('justChord', $event)"
+                    >
+                      i
+                    </button>
+                    <span class="tune-tip-pop" role="tooltip">
+                      With Just temperament, retargets the Tune meter to barbershop chord-tone
+                      intervals (for example a harmonic 7th ~31¢ flat of equal). Pin nature and root
+                      in Settings.
+                    </span>
+                  </span>
+                </span>
+              </span>
+              <div
+                class="tune-switch-row"
+                @click="onTuneChordLockChange(!tunerPrefs.chordLockEnabled)"
+              >
+                <span>{{ tunerPrefs.chordLockEnabled ? 'On' : 'Off' }}</span>
+                <UiSwitch
+                  :model-value="tunerPrefs.chordLockEnabled"
+                  aria-label="Just chord targets"
+                  @click.stop
+                  @update:model-value="onTuneChordLockChange"
+                />
+              </div>
+            </div>
+          </div>
         </div>
         <TunerStageCanvas
           :cents="meterCents"
@@ -858,7 +1052,7 @@ onUnmounted(() => {
       />
 
       <TunerSessionStrip
-        v-if="tunerPrefs.sessionStripEnabled && surface === 'hidden'"
+        v-if="surface === 'hidden'"
         :history="sessionStats.history.value"
         :has-voice="sessionStats.hasVoice.value"
         :hold-progress="sessionStats.holdProgress.value"
@@ -918,7 +1112,6 @@ onUnmounted(() => {
         :hold-progress="sessionStats.holdProgress.value"
         :window-cents="windowCents"
         :mood-meh-cents="tunerPrefs.moodMehCents"
-        :session-strip-enabled="tunerPrefs.sessionStripEnabled"
         :history="sessionStats.history.value"
         :has-voice="sessionStats.hasVoice.value"
         :score="spectrumChordScore"

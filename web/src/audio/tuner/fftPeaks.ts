@@ -33,7 +33,6 @@ export type FftPeaksOpts = {
   a4Hz?: number
   keyPc?: number
   temperament?: KeyGridTemperament
-  customOffsetsCents?: readonly number[]
   maxPeaks?: number
   fMinHz?: number
   fMaxHz?: number
@@ -95,12 +94,7 @@ function annotatePeak(
   const n = noteFromHz(hz, a4)
   if (!n) return { hz, salience, note: null, errorCents: null }
   const pc = ((n.midi % 12) + 12) % 12
-  const grid = keyGridOffsetCents(
-    pc,
-    opts.keyPc ?? 0,
-    opts.temperament ?? 'equal',
-    opts.customOffsetsCents,
-  )
+  const grid = keyGridOffsetCents(pc, opts.keyPc ?? 0, opts.temperament ?? 'equal')
   return {
     hz,
     salience,

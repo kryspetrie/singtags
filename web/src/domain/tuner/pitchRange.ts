@@ -1,14 +1,13 @@
 /**
- * Analysis pitch-range presets — Tune / Chord / FFT / Spec reaction band.
+ * Analysis pitch-range presets — Tune / FFT / Spec reaction band.
  * Users may choose full hearing (20 Hz–20 kHz); nothing is locked to voice-only.
  */
 
 export type PitchRangeId =
-  | 'bass'
   | 'voice'
-  | 'treble'
+  | 'voiceHarmonics'
   | 'piano'
-  | 'wide'
+  | 'adultHearing'
   | 'hearing'
   | 'custom'
 
@@ -21,49 +20,50 @@ export type PitchRangePreset = {
   hint: string
 }
 
-/** Named defaults — order is Settings / Spec UI order. */
+/**
+ * Named analysis bands (fundamentals / spectrum windows).
+ *
+ * - Voice fundamentals: barbershop/classical singer F0 ~C2–G5
+ * - Voice & harmonics: same floor through singer’s-formant cluster (~2.5–5 kHz)
+ * - Piano: 88-key A0–C8
+ * - Adult hearing: practical adult audibility (~40 Hz–14 kHz)
+ * - Full hearing: young / ideal 20 Hz–20 kHz
+ */
 export const PITCH_RANGE_PRESETS: readonly PitchRangePreset[] = [
   {
-    id: 'bass',
-    label: 'Bass',
-    minHz: 55,
-    maxHz: 450,
-    hint: 'Low voices / bass instruments',
-  },
-  {
     id: 'voice',
-    label: 'Voice',
-    minHz: 70,
-    maxHz: 700,
-    hint: 'Singer fundamentals (default)',
+    label: 'Voice Fundamentals',
+    minHz: 65,
+    maxHz: 800,
+    hint: 'Singer fundamentals (F0)',
   },
   {
-    id: 'treble',
-    label: 'Treble',
-    minHz: 180,
-    maxHz: 1600,
-    hint: 'Higher voices / lead–tenor focus',
+    id: 'voiceHarmonics',
+    label: 'Voice & Harmonics',
+    minHz: 65,
+    maxHz: 5000,
+    hint: 'Voice F0 plus formants / singer’s formant',
   },
   {
     id: 'piano',
     label: 'Piano',
     minHz: 27.5,
     maxHz: 4186,
-    hint: 'Approx. 88-key piano',
+    hint: '88-key piano A0–C8',
   },
   {
-    id: 'wide',
-    label: 'Wide',
+    id: 'adultHearing',
+    label: 'Adult hearing',
     minHz: 40,
-    maxHz: 5000,
-    hint: 'Broad analysis without ultrasonic',
+    maxHz: 14_000,
+    hint: 'Practical adult audibility ~40 Hz–14 kHz',
   },
   {
     id: 'hearing',
     label: 'Full hearing',
     minHz: 20,
     maxHz: 20_000,
-    hint: 'Human hearing ~20 Hz–20 kHz',
+    hint: 'Ideal / young hearing ~20 Hz–20 kHz',
   },
 ] as const
 
@@ -78,21 +78,44 @@ export function clampPitchHz(n: unknown, fallback: number): number {
   return Math.max(PITCH_HZ_ABS_MIN, Math.min(PITCH_HZ_ABS_MAX, Math.round(v * 10) / 10))
 }
 
+export function pitchRangePreset(id: string): PitchRangePreset | null {
+  return PITCH_RANGE_PRESETS.find((p) => p.id === id) ?? null
+}
+
 export function normalizePitchBand(
   minHz: number,
   maxHz: number,
 ): { minHz: number; maxHz: number } {
-  let min = clampPitchHz(minHz, 70)
-  let max = clampPitchHz(maxHz, 700)
+  const voice = pitchRangePreset('voice')!
+  let min = clampPitchHz(minHz, voice.minHz)
+  let max = clampPitchHz(maxHz, voice.maxHz)
   if (max <= min + 5) {
-    min = 70
-    max = 700
+    min = voice.minHz
+    max = voice.maxHz
   }
   return { minHz: min, maxHz: max }
 }
 
-export function pitchRangePreset(id: string): PitchRangePreset | null {
-  return PITCH_RANGE_PRESETS.find((p) => p.id === id) ?? null
+/** Compact Hz for menus — keep Hz units so min/max stay comparable. */
+export function formatPitchHz(hz: number): string {
+  if (!Number.isFinite(hz)) return '—'
+  const rounded = Math.round(hz * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+}
+
+/** e.g. `65–800 Hz`. */
+export function formatPitchBandHz(minHz: number, maxHz: number): string {
+  return `${formatPitchHz(minHz)}–${formatPitchHz(maxHz)} Hz`
+}
+
+/** Named preset menu label, e.g. `Voice Fundamentals · 65–800 Hz`. */
+export function pitchRangeMenuLabel(preset: Pick<PitchRangePreset, 'label' | 'minHz' | 'maxHz'>): string {
+  return `${preset.label} · ${formatPitchBandHz(preset.minHz, preset.maxHz)}`
+}
+
+/** Custom band menu label, e.g. `Custom · 95–812 Hz`. */
+export function customPitchRangeMenuLabel(minHz: number, maxHz: number): string {
+  return `Custom · ${formatPitchBandHz(minHz, maxHz)}`
 }
 
 /** Match stored Hz to a named preset (else custom). */
@@ -105,9 +128,16 @@ export function matchPitchRangeId(minHz: number, maxHz: number): PitchRangeId {
 
 export function isPitchRangeId(raw: unknown): raw is PitchRangeId {
   if (raw === 'custom') return true
-  // Legacy "quartet" id → voice (same singer band).
-  if (raw === 'quartet') return false
   return typeof raw === 'string' && PITCH_RANGE_PRESETS.some((p) => p.id === raw)
+}
+
+/** Map dropped / legacy preset ids onto the current set. */
+export function migratePitchRangeId(raw: unknown): PitchRangeId | null {
+  if (isPitchRangeId(raw)) return raw
+  if (raw === 'quartet' || raw === 'bass' || raw === 'treble') return 'voice'
+  // Former Music / wide bands → Adult hearing (closest remaining span).
+  if (raw === 'music' || raw === 'wide') return 'adultHearing'
+  return null
 }
 
 /** Resolve id + optional Hz into a concrete band. */
@@ -121,7 +151,8 @@ export function resolvePitchRange(
     if (p) return { id: p.id, minHz: p.minHz, maxHz: p.maxHz }
   }
   // Intentional custom keeps the supplied Hz (does not snap back to a named preset).
-  const band = normalizePitchBand(minHz ?? 70, maxHz ?? 700)
+  const voice = pitchRangePreset('voice')!
+  const band = normalizePitchBand(minHz ?? voice.minHz, maxHz ?? voice.maxHz)
   return { id: 'custom', minHz: band.minHz, maxHz: band.maxHz }
 }
 

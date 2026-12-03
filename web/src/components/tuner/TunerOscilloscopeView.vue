@@ -433,77 +433,95 @@ onUnmounted(() => {
       <p v-if="paused" class="freeze-hint">Frozen</p>
     </div>
 
-    <div
-      v-if="!glance"
-      class="controls"
-      role="group"
-      :aria-label="`${TUNER_SURFACE_LABELS.oscilloscope} options`"
-    >
-      <label class="ctrl">
-        <span>Time window</span>
-        <select
-          :value="prefs.oscTimeWindowMs"
-          @change="
-            $emit('patch', {
-              oscTimeWindowMs: Number(($event.target as HTMLSelectElement).value),
-            })
-          "
-        >
-          <option v-for="ms in OSC_TIME_WINDOW_PRESETS_MS" :key="ms" :value="ms">
-            {{ ms }} ms
-          </option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Amplitude</span>
-        <select
-          :value="prefs.oscAmplitudeRange"
-          @change="
-            $emit('patch', {
-              oscAmplitudeRange: Number(($event.target as HTMLSelectElement).value),
-            })
-          "
-        >
-          <option v-for="a in OSC_AMPLITUDE_PRESETS" :key="a" :value="a">
-            ±{{ Math.round(a * 100) }}%
-          </option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Trigger</span>
-        <select
-          :value="prefs.oscTriggerMode"
-          @change="setMode(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="off">Off</option>
-          <option value="auto">Auto</option>
-          <option value="normal">Normal</option>
-        </select>
-      </label>
-      <label class="ctrl" :class="{ dim: prefs.oscTriggerMode === 'off' }">
-        <span>Edge</span>
-        <select
-          :value="prefs.oscTriggerEdge"
-          :disabled="prefs.oscTriggerMode === 'off'"
-          @change="setEdge(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="rising">Rising</option>
-          <option value="falling">Falling</option>
-        </select>
-      </label>
-      <label class="ctrl level" :class="{ dim: prefs.oscTriggerMode === 'off' }">
-        <span>Level {{ prefs.oscTriggerLevel >= 0 ? '+' : '' }}{{ prefs.oscTriggerLevel.toFixed(2) }}</span>
-        <input
-          type="range"
-          min="-1"
-          max="1"
-          step="0.01"
-          :value="prefs.oscTriggerLevel"
-          :disabled="prefs.oscTriggerMode === 'off'"
-          :aria-valuetext="`Trigger level ${prefs.oscTriggerLevel}`"
-          @input="setLevelFromInput(($event.target as HTMLInputElement).value)"
-        />
-      </label>
+    <div v-if="!glance" class="analyze-options" :class="{ open: prefs.oscOptionsOpen }">
+      <button
+        type="button"
+        class="analyze-options-toggle"
+        :aria-expanded="prefs.oscOptionsOpen"
+        aria-controls="osc-options-panel"
+        @click="$emit('patch', { oscOptionsOpen: !prefs.oscOptionsOpen })"
+      >
+        <span>Oscilloscope options</span>
+        <span class="analyze-options-chevron" aria-hidden="true">{{
+          prefs.oscOptionsOpen ? '▾' : '▸'
+        }}</span>
+      </button>
+      <div
+        v-show="prefs.oscOptionsOpen"
+        id="osc-options-panel"
+        class="controls"
+        role="group"
+        :aria-label="`${TUNER_SURFACE_LABELS.oscilloscope} options`"
+      >
+        <label class="ctrl">
+          <span>Time window</span>
+          <select
+            :value="prefs.oscTimeWindowMs"
+            @change="
+              $emit('patch', {
+                oscTimeWindowMs: Number(($event.target as HTMLSelectElement).value),
+              })
+            "
+          >
+            <option v-for="ms in OSC_TIME_WINDOW_PRESETS_MS" :key="ms" :value="ms">
+              {{ ms }} ms
+            </option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Amplitude</span>
+          <select
+            :value="prefs.oscAmplitudeRange"
+            @change="
+              $emit('patch', {
+                oscAmplitudeRange: Number(($event.target as HTMLSelectElement).value),
+              })
+            "
+          >
+            <option v-for="a in OSC_AMPLITUDE_PRESETS" :key="a" :value="a">
+              ±{{ Math.round(a * 100) }}%
+            </option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Trigger</span>
+          <select
+            :value="prefs.oscTriggerMode"
+            @change="setMode(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="off">Off</option>
+            <option value="auto">Auto</option>
+            <option value="normal">Normal</option>
+          </select>
+        </label>
+        <label class="ctrl" :class="{ dim: prefs.oscTriggerMode === 'off' }">
+          <span>Edge</span>
+          <select
+            :value="prefs.oscTriggerEdge"
+            :disabled="prefs.oscTriggerMode === 'off'"
+            @change="setEdge(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="rising">Rising</option>
+            <option value="falling">Falling</option>
+          </select>
+        </label>
+        <label class="ctrl level" :class="{ dim: prefs.oscTriggerMode === 'off' }">
+          <span
+            >Level {{ prefs.oscTriggerLevel >= 0 ? '+' : ''
+            }}{{ prefs.oscTriggerLevel.toFixed(2) }}</span
+          >
+          <input
+            type="range"
+            min="-1"
+            max="1"
+            step="0.01"
+            :value="prefs.oscTriggerLevel"
+            :disabled="prefs.oscTriggerMode === 'off'"
+            :aria-valuetext="`Trigger level ${prefs.oscTriggerLevel}`"
+            @input="setLevelFromInput(($event.target as HTMLInputElement).value)"
+          />
+        </label>
+      </div>
     </div>
 
     <canvas
@@ -529,6 +547,7 @@ onUnmounted(() => {
   </section>
 </template>
 
+<style src="./analyze-options.css"></style>
 <style scoped>
 .osc {
   display: grid;
@@ -557,10 +576,10 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 0.45rem 0.75rem;
   align-items: end;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 0.45rem 0.55rem;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
   min-height: 3.6rem;
 }
 .ctrl {

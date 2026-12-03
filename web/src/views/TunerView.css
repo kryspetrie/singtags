@@ -117,15 +117,52 @@
 .hint.ghost {
   visibility: hidden;
 }
-.tune-chrome {
+.tune-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 0.45rem 0.85rem;
-  align-items: end;
-  padding: 0.35rem 0.55rem;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  overflow: visible;
+}
+.tune-options-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+.tune-options.open .tune-options-toggle {
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
+}
+.tune-options-toggle:hover {
+  color: var(--accent-hover, var(--accent));
+}
+.tune-options-chevron {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.tune-chrome {
+  display: grid;
+  /* Fixed tracks — toggles must not reflow the meter stage. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem 0.85rem;
+  align-items: end;
+  padding: 0.45rem 0.55rem;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
 }
 .tune-ctrl {
   display: grid;
@@ -135,11 +172,21 @@
   color: var(--muted);
   font-weight: 600;
 }
+.tune-ctrl.inert {
+  opacity: 0.45;
+}
 .tune-ctrl-label {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem;
+  min-height: 1.15rem;
+}
+.tune-ctrl-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-width: 0;
 }
 .tune-ctrl-val {
   color: var(--text);
@@ -159,14 +206,100 @@
   color: var(--text);
   font: inherit;
 }
-.tune-check {
+.tune-switch {
+  align-content: stretch;
+}
+.tune-switch-row {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  justify-content: space-between;
+  gap: 0.55rem;
   min-height: 36px;
-  font-size: 0.85rem;
-  font-weight: 600;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 70%, var(--border));
+  cursor: pointer;
+}
+.tune-switch-row:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.tune-tip {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.tune-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink, var(--text)) 22%, var(--border));
+  background: color-mix(in srgb, var(--surface) 88%, var(--border));
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.tune-tip-btn:hover,
+.tune-tip.open .tune-tip-btn {
+  color: var(--accent-hover, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.tune-tip-pop {
+  display: none;
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  width: min(16.5rem, 70vw);
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+}
+.tune-tip.open .tune-tip-pop {
+  display: block;
+}
+.tune-chrome > :nth-child(3n) .tune-tip-pop {
+  left: auto;
+  right: 0;
+}
+@media (max-width: 720px) {
+  .tune-chrome {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tune-chrome > :nth-child(3n) .tune-tip-pop {
+    left: 0;
+    right: auto;
+  }
+  .tune-chrome > :nth-child(2n) .tune-tip-pop {
+    left: auto;
+    right: 0;
+  }
+}
+@media (max-width: 420px) {
+  .tune-chrome {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tune-chrome > :nth-child(2n) .tune-tip-pop {
+    left: 0;
+    right: auto;
+  }
 }
 .level {
   height: 8px;

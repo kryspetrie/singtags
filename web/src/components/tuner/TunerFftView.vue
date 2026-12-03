@@ -19,9 +19,11 @@ import {
   type PitchRangeId,
 } from '../../lib/preferences/digitalTuner'
 import {
+  customPitchRangeMenuLabel,
   matchPitchRangeId,
   panPitchBand,
   PITCH_RANGE_PRESETS,
+  pitchRangeMenuLabel,
   zoomPitchBand,
 } from '../../domain/tuner/pitchRange'
 import {
@@ -32,7 +34,9 @@ import {
   type TunerCanvasTheme,
 } from '../../lib/tuner/canvasPaint'
 import { tunerAnalyzeHeading, TUNER_SURFACE_LABELS } from '../../domain/tuner/surfaceLabels'
+import { harmonicSeriesFromLogBins } from '../../domain/tuner/harmonicSeries'
 import TunerChordStatusStrip from './TunerChordStatusStrip.vue'
+import UiSwitch from '../UiSwitch.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -710,6 +714,38 @@ function paint(): void {
     cssH < 160 ? 1.25 : 1.75,
   )
 
+  // Harmonic teaching overlay — n×f0 of the strongest peak (or first peak).
+  if (props.prefs.fftHarmonicsOverlay) {
+    const seed =
+      spec.peaks.slice().sort((a, b) => b.salience - a.salience)[0] ?? spec.peaks[0] ?? null
+    if (seed && seed.hz > 0) {
+      const series = harmonicSeriesFromLogBins(bins, {
+        f0Hz: seed.hz,
+        fMinHz: spec.fMinHz,
+        fMaxHz: spec.fMaxHz,
+        maxPartials: 10,
+      })
+      ctx.save()
+      ctx.setLineDash([4, 4])
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'bottom'
+      ctx.font = `700 ${Math.max(9, fontPx - 1)}px system-ui, sans-serif`
+      for (const partial of series) {
+        const x = Math.round(hzToX(partial.hz, cssW, spec.fMinHz, spec.fMaxHz))
+        const tipY = baseY - partial.energy * usable
+        ctx.strokeStyle = withAlpha(text, partial.n === 1 ? 0.55 : 0.35)
+        ctx.lineWidth = partial.n === 1 ? 1.6 : 1
+        ctx.beginPath()
+        ctx.moveTo(x, labelBand)
+        ctx.lineTo(x, baseY)
+        ctx.stroke()
+        ctx.fillStyle = withAlpha(text, 0.75)
+        ctx.fillText(`${partial.n}×`, x, Math.max(labelBand + 12, tipY - 4))
+      }
+      ctx.restore()
+    }
+  }
+
   ctx.strokeStyle = border
   ctx.lineWidth = 1
   ctx.beginPath()
@@ -842,6 +878,38 @@ watch(
   },
 )
 
+const harmonicsTipOpen = ref(false)
+
+function toggleHarmonicsTip(ev?: Event): void {
+  ev?.preventDefault()
+  ev?.stopPropagation()
+  harmonicsTipOpen.value = !harmonicsTipOpen.value
+}
+
+function closeHarmonicsTip(): void {
+  harmonicsTipOpen.value = false
+}
+
+function onHarmonicsTipDocPointer(ev: PointerEvent): void {
+  if (!harmonicsTipOpen.value) return
+  const t = ev.target
+  if (t instanceof Element && t.closest('.analyze-tip')) return
+  closeHarmonicsTip()
+}
+
+function onHarmonicsTipKeydown(ev: KeyboardEvent): void {
+  if (ev.key !== 'Escape' || !harmonicsTipOpen.value) return
+  closeHarmonicsTip()
+  ev.preventDefault()
+}
+
+function onFftOptionsToggle(): void {
+  closeHarmonicsTip()
+  const next = !props.prefs.fftOptionsOpen
+  if (!next) editWindow.value = false
+  emit('patch', { fftOptionsOpen: next })
+}
+
 onMounted(() => {
   requestPaint()
   if (canvasRef.value && typeof ResizeObserver !== 'undefined') {
@@ -851,9 +919,13 @@ onMounted(() => {
     })
     ro.observe(canvasRef.value)
   }
+  document.addEventListener('pointerdown', onHarmonicsTipDocPointer, true)
+  window.addEventListener('keydown', onHarmonicsTipKeydown)
 })
 
 onUnmounted(() => {
+  document.removeEventListener('pointerdown', onHarmonicsTipDocPointer, true)
+  window.removeEventListener('keydown', onHarmonicsTipKeydown)
   if (holdingTone.value || stackHoldActive) {
     holdingTone.value = false
     stackHoldActive = false
@@ -874,116 +946,170 @@ onUnmounted(() => {
       <p v-if="paused" class="freeze-hint">Frozen</p>
     </div>
 
-    <div
-      v-if="!glance"
-      class="controls"
-      role="group"
-      :aria-label="`${TUNER_SURFACE_LABELS.fft} options`"
-    >
+    <div v-if="!glance" class="analyze-options" :class="{ open: prefs.fftOptionsOpen }">
       <button
         type="button"
-        class="btn edit-win"
-        :class="{ on: editWindow }"
-        :title="
-          editWindow
-            ? 'Done editing — press-hold to sound pitch under cursor'
-            : 'Edit frequency window — drag to pan, scroll to zoom'
-        "
-        :aria-pressed="editWindow"
-        @click="editWindow = !editWindow"
+        class="analyze-options-toggle"
+        :aria-expanded="prefs.fftOptionsOpen"
+        aria-controls="fft-options-panel"
+        @click="onFftOptionsToggle"
       >
-        <span class="edit-win-sizer" aria-hidden="true">Edit window</span>
-        <span class="edit-win-label">{{ editWindow ? 'Done' : 'Edit window' }}</span>
+        <span>FFT options</span>
+        <span class="analyze-options-chevron" aria-hidden="true">{{
+          prefs.fftOptionsOpen ? '▾' : '▸'
+        }}</span>
       </button>
-      <label class="ctrl">
-        <span>Window</span>
-        <select :value="freqPreset" @change="setFreqPreset(($event.target as HTMLSelectElement).value)">
-          <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
-            {{ p.label }}
-          </option>
-          <option value="custom">Custom</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Resolution</span>
-        <select
-          :value="prefs.fftSize"
-          @change="
-            $emit('patch', {
-              fftSize: Number(($event.target as HTMLSelectElement).value),
-            })
+      <div
+        v-show="prefs.fftOptionsOpen"
+        id="fft-options-panel"
+        class="controls"
+        role="group"
+        :aria-label="`${TUNER_SURFACE_LABELS.fft} options`"
+      >
+        <button
+          type="button"
+          class="btn edit-win"
+          :class="{ on: editWindow }"
+          :title="
+            editWindow
+              ? 'Done editing — press-hold to sound pitch under cursor'
+              : 'Edit frequency window — drag to pan, scroll to zoom'
+          "
+          :aria-pressed="editWindow"
+          @click="editWindow = !editWindow"
+        >
+          <span class="edit-win-sizer" aria-hidden="true">Edit window</span>
+          <span class="edit-win-label">{{ editWindow ? 'Done' : 'Edit window' }}</span>
+        </button>
+        <label class="ctrl">
+          <span>Window</span>
+          <select :value="freqPreset" @change="setFreqPreset(($event.target as HTMLSelectElement).value)">
+            <option v-for="p in PITCH_RANGE_PRESETS" :key="p.id" :value="p.id">
+              {{ pitchRangeMenuLabel(p) }}
+            </option>
+            <option value="custom">
+              {{ customPitchRangeMenuLabel(prefs.pitchFMinHz, prefs.pitchFMaxHz) }}
+            </option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Resolution</span>
+          <select
+            :value="prefs.fftSize"
+            @change="
+              $emit('patch', {
+                fftSize: Number(($event.target as HTMLSelectElement).value),
+              })
+            "
+          >
+            <option :value="2048">2048</option>
+            <option :value="4096">4096</option>
+            <option :value="8192">8192</option>
+            <option :value="16384">16384</option>
+          </select>
+        </label>
+        <label class="ctrl">
+          <span>Guides</span>
+          <select
+            :value="prefs.scaleMode"
+            @change="
+              $emit('patch', {
+                scaleMode: ($event.target as HTMLSelectElement).value as DigitalTunerPrefs['scaleMode'],
+              })
+            "
+          >
+            <option value="off">Off</option>
+            <option value="octaves">Octaves</option>
+            <option value="chromatic">Chromatic</option>
+            <option value="major">Major</option>
+            <option value="minor">Minor</option>
+          </select>
+        </label>
+        <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
+          <span>Root</span>
+          <select
+            :value="prefs.keyPc"
+            :disabled="prefs.scaleMode === 'off'"
+            @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
+          >
+            <option v-for="(n, i) in PC_NAMES" :key="`fft-root-${n}`" :value="i">{{ n }}</option>
+          </select>
+        </label>
+        <div
+          class="check"
+          :class="{ inert: prefs.scaleMode === 'off', on: prefs.fftGuideLines }"
+          @click="
+            prefs.scaleMode !== 'off' &&
+              $emit('patch', { fftGuideLines: !prefs.fftGuideLines })
           "
         >
-          <option :value="2048">2048</option>
-          <option :value="4096">4096</option>
-          <option :value="8192">8192</option>
-          <option :value="16384">16384</option>
-        </select>
-      </label>
-      <label class="ctrl">
-        <span>Guides</span>
-        <select
-          :value="prefs.scaleMode"
-          @change="
-            $emit('patch', {
-              scaleMode: ($event.target as HTMLSelectElement).value as DigitalTunerPrefs['scaleMode'],
-            })
-          "
+          <span class="analyze-check-label">Guide lines</span>
+          <UiSwitch
+            :model-value="prefs.fftGuideLines"
+            :disabled="prefs.scaleMode === 'off'"
+            aria-label="Guide lines"
+            @click.stop
+            @update:model-value="$emit('patch', { fftGuideLines: $event })"
+          />
+        </div>
+        <div
+          class="check"
+          :class="{ on: prefs.fftSmoothing }"
+          @click="$emit('patch', { fftSmoothing: !prefs.fftSmoothing })"
         >
-          <option value="off">Off</option>
-          <option value="octaves">Octaves</option>
-          <option value="chromatic">Chromatic</option>
-          <option value="major">Major</option>
-          <option value="minor">Minor</option>
-        </select>
-      </label>
-      <label class="ctrl" :class="{ inert: prefs.scaleMode === 'off' }">
-        <span>Root</span>
-        <select
-          :value="prefs.keyPc"
-          :disabled="prefs.scaleMode === 'off'"
-          @change="$emit('patch', { keyPc: Number(($event.target as HTMLSelectElement).value) })"
+          <span class="analyze-check-label">Smooth bars</span>
+          <UiSwitch
+            :model-value="prefs.fftSmoothing"
+            aria-label="Smooth bars"
+            @click.stop
+            @update:model-value="$emit('patch', { fftSmoothing: $event })"
+          />
+        </div>
+        <div
+          class="check"
+          :class="{ on: prefs.fftPeakHold }"
+          @click="$emit('patch', { fftPeakHold: !prefs.fftPeakHold })"
         >
-          <option v-for="(n, i) in PC_NAMES" :key="`fft-root-${n}`" :value="i">{{ n }}</option>
-        </select>
-      </label>
-      <label class="check" :class="{ inert: prefs.scaleMode === 'off' }">
-        <input
-          type="checkbox"
-          :checked="prefs.fftGuideLines"
-          :disabled="prefs.scaleMode === 'off'"
-          @change="
-            $emit('patch', {
-              fftGuideLines: ($event.target as HTMLInputElement).checked,
-            })
-          "
-        />
-        Guide lines
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          :checked="prefs.fftSmoothing"
-          @change="
-            $emit('patch', {
-              fftSmoothing: ($event.target as HTMLInputElement).checked,
-            })
-          "
-        />
-        Smooth bars
-      </label>
-      <label class="check">
-        <input
-          type="checkbox"
-          :checked="prefs.fftPeakHold"
-          @change="
-            $emit('patch', {
-              fftPeakHold: ($event.target as HTMLInputElement).checked,
-            })
-          "
-        />
-        Peak hold
-      </label>
+          <span class="analyze-check-label">Peak hold</span>
+          <UiSwitch
+            :model-value="prefs.fftPeakHold"
+            aria-label="Peak hold"
+            @click.stop
+            @update:model-value="$emit('patch', { fftPeakHold: $event })"
+          />
+        </div>
+        <div
+          class="check"
+          :class="{ on: prefs.fftHarmonicsOverlay }"
+          @click="$emit('patch', { fftHarmonicsOverlay: !prefs.fftHarmonicsOverlay })"
+        >
+          <span class="analyze-check-label">
+            Harmonic markers
+            <span class="analyze-tip align-end" :class="{ open: harmonicsTipOpen }">
+              <button
+                type="button"
+                class="analyze-tip-btn"
+                aria-label="About harmonic markers"
+                :aria-expanded="harmonicsTipOpen"
+                @click="toggleHarmonicsTip($event)"
+              >
+                i
+              </button>
+              <span class="analyze-tip-pop" role="tooltip">
+                Draws 1×, 2×, 3×… markers on integer multiples of the strongest peak’s frequency.
+                Use it to check whether energy at higher frequencies is overtones of that note
+                versus separate pitches.
+              </span>
+            </span>
+          </span>
+          <UiSwitch
+            :model-value="prefs.fftHarmonicsOverlay"
+            aria-label="Harmonic markers"
+            @click.stop
+            @update:model-value="$emit('patch', { fftHarmonicsOverlay: $event })"
+          />
+        </div>
+      </div>
     </div>
 
     <canvas
@@ -1089,6 +1215,7 @@ onUnmounted(() => {
   </section>
 </template>
 
+<style src="./analyze-options.css"></style>
 <style scoped>
 .fft {
   display: grid;
@@ -1118,10 +1245,10 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 0.45rem 0.75rem;
   align-items: end;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 0.45rem 0.55rem;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
   /* Keep chrome height steady when selects wrap across breakpoints. */
   min-height: 3.6rem;
 }
@@ -1150,12 +1277,22 @@ onUnmounted(() => {
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.85rem;
+  justify-content: space-between;
+  gap: 0.55rem;
   min-height: 36px;
+  min-width: 9.75rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 70%, var(--border));
+  cursor: pointer;
 }
 .check.inert {
   opacity: 0.45;
+  cursor: default;
+}
+.check.on {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 .btn {
   min-height: 40px;

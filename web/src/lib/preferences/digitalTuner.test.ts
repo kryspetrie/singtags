@@ -20,13 +20,11 @@ describe('digitalTuner prefs', () => {
     const n = normalizeDigitalTunerPrefs({
       fftSize: 999,
       inTuneWindowCents: -3,
-      customOffsetsCents: [1, 2],
       a4Hz: 'nope',
       keyPc: 15,
     })
     expect(n.fftSize).toBe(4096)
     expect(n.inTuneWindowCents).toBe(1)
-    expect(n.customOffsetsCents).toHaveLength(12)
     expect(n.a4Hz).toBe('followPitchPipe')
     expect(n.keyPc).toBe(3)
   })
@@ -68,15 +66,29 @@ describe('digitalTuner prefs', () => {
     ).toBe(0.5)
   })
 
-  it('normalizes session / strobe prefs', () => {
+  it('normalizes strobe prefs', () => {
     const n = normalizeDigitalTunerPrefs({
       strobeStyle: 'radial',
-      sessionStripEnabled: false,
       analyzeSurface: 'spectrogram',
     })
     expect(n.strobeStyle).toBe('radial')
-    expect(n.sessionStripEnabled).toBe(false)
     expect(n.analyzeSurface).toBe('spectrogram')
+  })
+
+  it('defaults harmonics overlay off and accepts opt-in', () => {
+    expect(defaultDigitalTunerPrefs().fftHarmonicsOverlay).toBe(false)
+    expect(normalizeDigitalTunerPrefs({ fftHarmonicsOverlay: true }).fftHarmonicsOverlay).toBe(true)
+  })
+
+  it('defaults analyze option panels collapsed and accepts open', () => {
+    const d = defaultDigitalTunerPrefs()
+    expect(d.tuneOptionsOpen).toBe(false)
+    expect(d.fftOptionsOpen).toBe(false)
+    expect(d.specOptionsOpen).toBe(false)
+    expect(d.oscOptionsOpen).toBe(false)
+    expect(normalizeDigitalTunerPrefs({ fftOptionsOpen: true }).fftOptionsOpen).toBe(true)
+    expect(normalizeDigitalTunerPrefs({ specOptionsOpen: true }).specOptionsOpen).toBe(true)
+    expect(normalizeDigitalTunerPrefs({ oscOptionsOpen: true }).oscOptionsOpen).toBe(true)
   })
 
   it('accepts octaves and off scale guide modes', () => {

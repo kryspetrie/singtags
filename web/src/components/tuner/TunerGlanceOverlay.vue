@@ -37,7 +37,6 @@ const props = defineProps<{
   holdProgress: number
   windowCents: number
   moodMehCents: number
-  sessionStripEnabled: boolean
   history: PitchHistoryPoint[]
   hasVoice: boolean
   score: ChordStackScore | null
@@ -220,7 +219,6 @@ onUnmounted(() => {
           :mood-meh-cents="moodMehCents"
         />
         <TunerSessionStrip
-          v-if="sessionStripEnabled"
           class="session"
           :history="history"
           :has-voice="hasVoice"
