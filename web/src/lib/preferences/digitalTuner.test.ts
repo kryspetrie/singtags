@@ -66,12 +66,12 @@ describe('digitalTuner prefs', () => {
     ).toBe(0.5)
   })
 
-  it('normalizes strobe prefs', () => {
+  it('migrates legacy strobe display to needle', () => {
     const n = normalizeDigitalTunerPrefs({
-      strobeStyle: 'radial',
+      tuneDisplay: 'strobe',
       analyzeSurface: 'spectrogram',
     })
-    expect(n.strobeStyle).toBe('radial')
+    expect(n.tuneDisplay).toBe('needle')
     expect(n.analyzeSurface).toBe('spectrogram')
   })
 

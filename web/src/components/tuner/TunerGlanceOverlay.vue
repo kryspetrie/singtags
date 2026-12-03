@@ -32,8 +32,7 @@ const props = defineProps<{
   legend: string
   statusWord: string
   level: number
-  tuneMode: 'needle' | 'strobe' | 'scope'
-  strobeStyle: DigitalTunerPrefs['strobeStyle']
+  tuneMode: 'needle' | 'scope'
   holdProgress: number
   windowCents: number
   moodMehCents: number
@@ -197,7 +196,6 @@ onUnmounted(() => {
           :status-word="statusWord"
           :level="level"
           :mode="tuneMode"
-          :strobe-style="strobeStyle"
           :hold-progress="holdProgress"
           :active="true"
           :window-cents="windowCents"

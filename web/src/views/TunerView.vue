@@ -198,10 +198,9 @@ const legendShort = computed(() =>
 )
 
 /** Animated Tune displays collapse to needle under reduced motion. */
-const tuneStageMode = computed((): 'needle' | 'strobe' | 'scope' => {
+const tuneStageMode = computed((): 'needle' | 'scope' => {
   if (reducedMotion.value) return 'needle'
-  const d = tunerPrefs.value.tuneDisplay
-  return d === 'strobe' || d === 'scope' ? d : 'needle'
+  return tunerPrefs.value.tuneDisplay === 'scope' ? 'scope' : 'needle'
 })
 
 const surface = computed(() => tunerPrefs.value.analyzeSurface)
@@ -462,14 +461,8 @@ function onTuneWindowInput(ev: Event): void {
 
 function onTuneDisplayChange(ev: Event): void {
   const v = (ev.target as HTMLSelectElement).value
-  if (v !== 'needle' && v !== 'strobe' && v !== 'scope') return
+  if (v !== 'needle' && v !== 'scope') return
   void onSettingsPatch({ tuneDisplay: v })
-}
-
-function onTuneStrobeStyleChange(ev: Event): void {
-  const v = (ev.target as HTMLSelectElement).value
-  if (v !== 'horizontal' && v !== 'radial') return
-  void onSettingsPatch({ strobeStyle: v })
 }
 
 function onTuneRangeChange(ev: Event): void {
@@ -819,20 +812,7 @@ onUnmounted(() => {
                 @change="onTuneDisplayChange"
               >
                 <option value="needle">Meter</option>
-                <option value="strobe">Strobe</option>
                 <option value="scope">Scope</option>
-              </select>
-            </label>
-            <label class="tune-ctrl" :class="{ inert: tunerPrefs.tuneDisplay !== 'strobe' }">
-              <span class="tune-ctrl-label">Strobe style</span>
-              <select
-                class="tune-select"
-                :value="tunerPrefs.strobeStyle"
-                :disabled="tunerPrefs.tuneDisplay !== 'strobe'"
-                @change="onTuneStrobeStyleChange"
-              >
-                <option value="horizontal">Horizontal</option>
-                <option value="radial">Radial</option>
               </select>
             </label>
             <label class="tune-ctrl">
@@ -927,7 +907,7 @@ onUnmounted(() => {
                     </button>
                     <span class="tune-tip-pop" role="tooltip">
                       Equal: piano-style 12 equal steps. Just: key-centered pure thirds/fifths for
-                      ringing — unlocks just chord targets.
+                      ringing.
                     </span>
                   </span>
                 </span>
@@ -956,7 +936,7 @@ onUnmounted(() => {
                       i
                     </button>
                     <span class="tune-tip-pop" role="tooltip">
-                      Tonic for Just temperament (and the default root for just chord targets).
+                      Tonic for Just temperament.
                     </span>
                   </span>
                 </span>
@@ -985,8 +965,8 @@ onUnmounted(() => {
                     </button>
                     <span class="tune-tip-pop" role="tooltip">
                       With Just temperament, retargets the Tune meter to barbershop chord-tone
-                      intervals (for example a harmonic 7th ~31¢ flat of equal). Pin nature and root
-                      in Settings.
+                      intervals (for example a harmonic 7th ~31¢ flat of equal). Nature and root
+                      follow the live spectrum (Auto).
                     </span>
                   </span>
                 </span>
@@ -1017,7 +997,6 @@ onUnmounted(() => {
           :status-word="tuneStatusWord"
           :level="capture.reading.value.level"
           :mode="tuneStageMode"
-          :strobe-style="tunerPrefs.strobeStyle"
           :hold-progress="sessionStats.holdProgress.value"
           :active="capture.running.value"
           :window-cents="windowCents"
@@ -1145,7 +1124,6 @@ onUnmounted(() => {
         :status-word="tuneStatusWord"
         :level="capture.reading.value.level"
         :tune-mode="tuneStageMode"
-        :strobe-style="tunerPrefs.strobeStyle"
         :hold-progress="sessionStats.holdProgress.value"
         :window-cents="windowCents"
         :mood-meh-cents="tunerPrefs.moodMehCents"

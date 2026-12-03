@@ -1,10 +1,9 @@
 <script setup lang="ts">
 /**
- * Tune Detail stage — one canvas: needle / strobe / locking scope + note/¢/legend/level.
+ * Tune Detail stage — one canvas: needle / locking scope + note/¢/legend/level.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { advanceScopePhase, scopeWavePoints } from '../../audio/tuner/lockingScope'
-import { advanceStrobePhase } from '../../audio/tuner/strobe'
 import { formatDisplayCents } from '../../domain/tuner/displayCents'
 import {
   noteDisplayPartsFromMidi,
@@ -30,10 +29,8 @@ const props = withDefaults(
     /** Room-scale status: WAIT / IN TUNE / SHARP / FLAT */
     statusWord?: string
     level: number
-    /** needle (= horizontal meter) | strobe | scope (phase-locked sine) */
-    mode: 'needle' | 'strobe' | 'scope'
-    /** horizontal bands (default) or radial spokes */
-    strobeStyle?: 'horizontal' | 'radial'
+    /** needle (= horizontal meter) | scope (phase-locked sine) */
+    mode: 'needle' | 'scope'
     /** 0…1 continuous in-window hold (Detail only). */
     holdProgress?: number
     active: boolean
@@ -47,7 +44,6 @@ const props = withDefaults(
   {
     windowCents: 10,
     scaleCents: 50,
-    strobeStyle: 'horizontal',
     holdProgress: 0,
     statusWord: '',
     glance: false,
@@ -76,7 +72,7 @@ const TRAIL_MAX = 48
 
 function animates(): boolean {
   if (!props.active) return false
-  if (props.mode === 'strobe' || props.mode === 'scope') return true
+  if (props.mode === 'scope') return true
   // Keep easing the needle until it catches the target.
   if (props.mode === 'needle' && props.cents != null) {
     if (displayCents == null) return true
@@ -165,35 +161,7 @@ function paint(ts: number): void {
   const visualBottom = h - levelH - 10
   const visualH = Math.max(40, visualBottom - visualTop)
 
-  // Cents trail behind strobe only (meter / scope paint their own guides)
-  if (props.mode === 'strobe' && trail.length > 1) {
-    const midY = visualTop + visualH * 0.55
-    const amp = visualH * 0.35
-    const scale = Math.max(10, props.scaleCents)
-    ctx.strokeStyle = `color-mix(in srgb, ${theme.accent} 45%, ${theme.border})`
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    for (let i = 0; i < trail.length; i++) {
-      const x = pad + (i / (TRAIL_MAX - 1)) * (w - pad * 2)
-      const c = Math.max(-scale, Math.min(scale, trail[i]!))
-      const y = midY - (c / scale) * amp
-      if (i === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    }
-    ctx.stroke()
-  }
-
-  if (props.mode === 'strobe' && props.active) {
-    if (centsNow != null) {
-      const sample = advanceStrobePhase(phase, centsNow, dt)
-      phase = sample.phase01
-    }
-    if (props.strobeStyle === 'radial') {
-      paintRadialStrobe(ctx, w, visualTop, visualH, phase, theme)
-    } else {
-      paintStrobe(ctx, w, visualTop, visualH, phase, theme)
-    }
-  } else if (props.mode === 'scope') {
+  if (props.mode === 'scope') {
     if (props.active && centsNow != null) {
       const sample = advanceScopePhase(phase, centsNow, dt)
       phase = sample.phase01
@@ -251,77 +219,6 @@ function paint(ts: number): void {
   const lw = Math.max(0, Math.min(1, props.level)) * (w - pad * 2)
   ctx.fillStyle = theme.accent
   ctx.fillRect(pad, h - levelH - 4, lw, levelH)
-}
-
-function paintStrobe(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  top: number,
-  height: number,
-  phase01: number,
-  theme: ReturnType<typeof readTunerCanvasTheme>,
-): void {
-  const stripeH = Math.max(6, height / 8)
-  const band = w
-  const shift = phase01 * band
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, top, w, height)
-  ctx.clip()
-  ctx.globalAlpha = 0.5
-  ctx.fillStyle = props.inTune ? theme.accent : theme.text
-  for (let y = top; y < top + height + stripeH; y += stripeH * 2) {
-    ctx.fillRect(-shift, y, band, stripeH)
-    ctx.fillRect(band - shift, y, band, stripeH)
-  }
-  ctx.globalAlpha = 1
-  ctx.strokeStyle = theme.border
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(w / 2, top)
-  ctx.lineTo(w / 2, top + height)
-  ctx.stroke()
-  ctx.restore()
-}
-
-/** Same strobe phase model; spokes rotate around center. */
-function paintRadialStrobe(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  top: number,
-  height: number,
-  phase01: number,
-  theme: ReturnType<typeof readTunerCanvasTheme>,
-): void {
-  const cx = w / 2
-  const cy = top + height / 2
-  const r = Math.min(w * 0.48, height * 0.48)
-  const spokes = 16
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, top, w, height)
-  ctx.clip()
-  ctx.translate(cx, cy)
-  ctx.rotate(phase01 * Math.PI * 2)
-  ctx.fillStyle = props.inTune ? theme.accent : theme.text
-  ctx.globalAlpha = 0.42
-  for (let i = 0; i < spokes; i++) {
-    if (i % 2 !== 0) continue
-    const a0 = (i / spokes) * Math.PI * 2
-    const a1 = ((i + 1) / spokes) * Math.PI * 2
-    ctx.beginPath()
-    ctx.moveTo(0, 0)
-    ctx.arc(0, 0, r, a0, a1)
-    ctx.closePath()
-    ctx.fill()
-  }
-  ctx.globalAlpha = 1
-  ctx.strokeStyle = theme.border
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.arc(0, 0, 4, 0, Math.PI * 2)
-  ctx.stroke()
-  ctx.restore()
 }
 
 /**
@@ -619,7 +516,6 @@ watch(
       props.statusWord,
       props.level,
       props.mode,
-      props.strobeStyle,
       props.holdProgress,
       props.active,
       props.windowCents,

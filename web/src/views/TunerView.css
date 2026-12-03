@@ -160,7 +160,7 @@
   font-size: 0.85rem;
   color: var(--muted);
   line-height: 1.35;
-  /* Always reserve one line under Tune so needle/strobe/scope swaps don't jump. */
+  /* Always reserve one line under Tune so meter/scope swaps don't jump. */
   min-height: 1.35em;
 }
 .hint.ghost {

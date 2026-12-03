@@ -28,9 +28,8 @@ export type { PitchRangeId } from '../../domain/tuner/pitchRange'
 export type { OscTriggerEdge, OscTriggerMode }
 
 export type DigitalTunerA4 = number | 'followPitchPipe'
-export type DigitalTunerTuneDisplay = 'needle' | 'strobe' | 'scope'
-/** Strobe paint family when tuneDisplay is strobe. */
-export type DigitalTunerStrobeStyle = 'horizontal' | 'radial'
+/** Tune stage display — Meter (needle) or Scope. Legacy `strobe` remaps to needle. */
+export type DigitalTunerTuneDisplay = 'needle' | 'scope'
 /** Live Analyze surfaces — Tune is `hidden`. Legacy chord/harmonics/staff remap in normalize. */
 export type DigitalTunerAnalyzeSurface = 'hidden' | 'fft' | 'spectrogram' | 'oscilloscope'
 /**
@@ -58,7 +57,6 @@ export type DigitalTunerPrefs = {
   /** Sticky 10-foot / Rehearsal fullscreen preference. */
   glanceFullscreen: boolean
   tuneDisplay: DigitalTunerTuneDisplay
-  strobeStyle: DigitalTunerStrobeStyle
   /** Tune panel options row expanded (persisted). */
   tuneOptionsOpen: boolean
   /** FFT Analyze options row expanded (persisted). */
@@ -189,7 +187,6 @@ export function defaultDigitalTunerPrefs(): DigitalTunerPrefs {
     analyzeSurface: 'hidden',
     glanceFullscreen: false,
     tuneDisplay: 'needle',
-    strobeStyle: 'horizontal',
     tuneOptionsOpen: false,
     fftOptionsOpen: false,
     specOptionsOpen: false,
@@ -329,9 +326,9 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
             o.analyzeSurface === 'hidden'
           ? o.analyzeSurface
           : d.analyzeSurface
-  const tuneDisplay =
-    o.tuneDisplay === 'strobe' || o.tuneDisplay === 'scope' ? o.tuneDisplay : 'needle'
-  const strobeStyle = o.strobeStyle === 'radial' ? 'radial' : 'horizontal'
+  // Dropped strobe display — treat legacy strobe as Meter.
+  const tuneDisplay: DigitalTunerTuneDisplay =
+    o.tuneDisplay === 'scope' ? 'scope' : 'needle'
   const keyGridTemperament = o.keyGridTemperament === 'justTriad' ? 'justTriad' : 'equal'
   const scaleMode: DigitalTunerScaleMode =
     o.scaleMode === 'off' ||
@@ -410,7 +407,6 @@ export function normalizeDigitalTunerPrefs(raw: unknown): DigitalTunerPrefs {
     analyzeSurface,
     glanceFullscreen: o.glanceFullscreen === true,
     tuneDisplay,
-    strobeStyle,
     tuneOptionsOpen: o.tuneOptionsOpen === true,
     fftOptionsOpen: o.fftOptionsOpen === true,
     specOptionsOpen: o.specOptionsOpen === true,

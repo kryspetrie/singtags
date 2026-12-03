@@ -1004,16 +1004,22 @@ async function acceptReconnectPrompt(): Promise<void> {
         <RouterLink
           v-else
           class="side-link"
-          :class="{ 'router-link-active': isPinnedNavActive(slotId) }"
+          :class="{
+            'router-link-active': isPinnedNavActive(slotId),
+            'side-link-wrap': slotId === 'queue',
+          }"
           :to="PRIMARY_NAV_ITEMS[slotId].path"
           :title="sideLinkTitle(PRIMARY_NAV_ITEMS[slotId].label, PRIMARY_NAV_ITEMS[slotId].desc)"
           :aria-label="PRIMARY_NAV_ITEMS[slotId].label"
           @click="onPinnedNavClick(slotId, $event)"
         >
           <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS[slotId]" icon-class="side-ico" />
-          <span v-if="!sidebarCollapsed" class="side-label">{{
-            PRIMARY_NAV_ITEMS[slotId].label
-          }}</span>
+          <span
+            v-if="!sidebarCollapsed"
+            class="side-label"
+            :class="{ wrap: slotId === 'queue' }"
+            >{{ PRIMARY_NAV_ITEMS[slotId].label }}</span
+          >
           <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
             PRIMARY_NAV_ITEMS[slotId].label
           }}</span>
@@ -2338,6 +2344,20 @@ main.main-wide {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Downloads & Exports — grow the row instead of truncating with … */
+  .app.desktop-sidebar .side-label.wrap {
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
+    line-height: 1.2;
+    hyphens: auto;
+  }
+  .app.desktop-sidebar .side-link-wrap {
+    align-items: flex-start;
+  }
+  .app.desktop-sidebar .side-link-wrap .side-ico {
+    margin-top: 0.15rem;
   }
   .app.desktop-sidebar .side-link .n {
     flex: 0 0 auto;
