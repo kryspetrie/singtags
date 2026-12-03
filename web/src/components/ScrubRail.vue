@@ -63,7 +63,8 @@ const props = withDefaults(
   }>(),
   {
     ariaLabel: 'Scrub through results',
-    reverseAxis: true,
+    // Left = result index 0 (top of the current list); reverse sort reorders the list.
+    reverseAxis: false,
     landmarkGap: 0.1,
     activeIndex: null,
     axisBlend: DEFAULT_AXIS_BLEND,

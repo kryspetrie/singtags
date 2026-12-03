@@ -65,6 +65,7 @@ const emit = defineEmits<{
 
 const store = useTagRollStore()
 const prefs = usePreferencesStore()
+const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
 
 /** Mobile: collapse to a single transport row; expand for mixer / lanes / zoom. */
 const MEDIA_COLLAPSE_MQ = '(max-width: 900px)'
@@ -882,7 +883,7 @@ onUnmounted(() => {
               @click="prefs.toggleTagRollLane('lyrics')">Lyrics</button>
             <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollChordsLaneCollapsed }"
               :aria-pressed="!prefs.tagRollChordsLaneCollapsed"
-              :title="tagRollTip('Show Sketch lane — locked harmony map')"
+              :title="tagRollTip('Show Sketch lane — optional harmony map')"
               @click="prefs.toggleTagRollLane('chords')">Sketch</button>
           </div>
           <div class="lane-col">
@@ -896,12 +897,21 @@ onUnmounted(() => {
               @click="prefs.toggleTagRollLane('mods')">Mods</button>
           </div>
           <div class="lane-col">
-            <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollCoachLaneCollapsed }"
+            <button
+              v-if="betaFeatures"
+              type="button"
+              class="lane-tog"
+              :class="{ on: !prefs.tagRollCoachLaneCollapsed }"
               :aria-pressed="!prefs.tagRollCoachLaneCollapsed"
               :title="tagRollTip('Show Coach lane')"
-              @click="prefs.toggleTagRollLane('coach')">Coach</button>
-            <InfoTips class="lane-howto" label="How to use bottom lanes"
-              title="Sketch, Detected, Mods, Coach, and Lyrics">
+              @click="prefs.toggleTagRollLane('coach')"
+            >Coach</button>
+            <InfoTips
+              v-if="betaFeatures"
+              class="lane-howto"
+              label="How to use bottom lanes"
+              title="Sketch, Detected, Mods, Coach, and Lyrics"
+            >
               <HarmonyHowToSections :sections="HARMONY_STRIP_HOWTO" />
             </InfoTips>
           </div>

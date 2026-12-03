@@ -115,6 +115,8 @@ const inputOpen = ref(false)
 const insertBarOpen = ref(false)
 const settingsOpen = ref(false)
 const checkpointsDialogOpen = ref(false)
+/** When true, dialog opens focused on the named-create form. */
+const checkpointsDialogCreateNamed = ref(false)
 const checkpointsMenuOpen = ref(false)
 const checkpointDialogError = ref('')
 const checkpointsBtnRef = ref<HTMLButtonElement | null>(null)
@@ -128,15 +130,20 @@ function closeMenus(
   if (except !== 'checkpoints') checkpointsMenuOpen.value = false
 }
 
-async function openCheckpointsDialog(): Promise<void> {
+async function openCheckpointsDialog(opts?: { createNamed?: boolean }): Promise<void> {
   checkpointsMenuOpen.value = false
   checkpointDialogError.value = ''
+  checkpointsDialogCreateNamed.value = !!opts?.createNamed
   checkpointsDialogOpen.value = true
   try {
     await store.refreshCheckpoints()
   } catch {
     checkpointDialogError.value = store.error || 'Could not load checkpoints'
   }
+}
+
+async function openNamedCheckpointDialog(): Promise<void> {
+  await openCheckpointsDialog({ createNamed: true })
 }
 
 async function onQuickCheckpoint(): Promise<void> {
@@ -156,6 +163,7 @@ async function onQuickCheckpoint(): Promise<void> {
 
 function closeCheckpointsDialog(): void {
   checkpointsDialogOpen.value = false
+  checkpointsDialogCreateNamed.value = false
 }
 
 watch(checkpointsDialogOpen, async (open, wasOpen) => {
@@ -249,6 +257,7 @@ const partsOpen = computed(() => !!props.partsOpen)
 const coachOpen = computed(() => !!props.coachOpen)
 const sheetFormatOpen = computed(() => !!props.sheetFormatOpen)
 const arrangingEnabled = computed(() => !!props.arrangingEnabled)
+const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
 const selectedNote = computed(() => store.selectedNote)
 
 const MODES: { id: TagRollEditorMode; label: string }[] = [
@@ -919,7 +928,7 @@ onUnmounted(() => {
       </button>
 
       <button
-        v-if="!isView"
+        v-if="!isView && betaFeatures"
         type="button"
         class="btn sm"
         :class="{ on: keyChangeOpen }"
@@ -955,7 +964,7 @@ onUnmounted(() => {
       </button>
 
       <button
-        v-if="!isView && arrangingEnabled"
+        v-if="!isView && arrangingEnabled && betaFeatures"
         type="button"
         class="btn sm"
         :class="{ on: coachOpen }"
@@ -1052,7 +1061,24 @@ onUnmounted(() => {
           Settings ▾
         </button>
         <div v-if="settingsOpen" class="menu settings-menu-pop" role="menu">
+          <label
+            class="beta-row"
+            :title="tagRollTip('Enable Beta Features — Coach, Key change, learning tips, Detected Tweaks')"
+            @pointerdown.stop
+          >
+            <input
+              type="checkbox"
+              :checked="betaFeatures"
+              @change="
+                prefs.setTagRollBetaFeaturesEnabled(
+                  ($event.target as HTMLInputElement).checked,
+                )
+              "
+            />
+            <span>Beta features</span>
+          </label>
           <button
+            v-if="betaFeatures"
             type="button"
             role="menuitem"
             :aria-pressed="tweaksOpen"
@@ -1070,7 +1096,7 @@ onUnmounted(() => {
           type="button"
           class="btn sm"
           :class="{ on: checkpointsMenuOpen || checkpointsDialogOpen }"
-          :title="tagRollTip('Quick-save or manage named arrangement checkpoints')"
+          :title="tagRollTip('Quick-save, add a named checkpoint, or view checkpoints')"
           :aria-expanded="checkpointsMenuOpen || checkpointsDialogOpen"
           :disabled="!project"
           @click="
@@ -1093,10 +1119,18 @@ onUnmounted(() => {
           <button
             type="button"
             role="menuitem"
-            :title="tagRollTip('Name, restore, delete, or copy checkpoints')"
-            @click="openCheckpointsDialog"
+            :title="tagRollTip('Save a checkpoint with a custom name and description')"
+            @click="openNamedCheckpointDialog"
           >
-            Manage…
+            Add named checkpoint…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            :title="tagRollTip('View, restore, rename, or delete checkpoints')"
+            @click="() => openCheckpointsDialog()"
+          >
+            View Checkpoints…
           </button>
         </div>
       </div>
@@ -1232,6 +1266,7 @@ onUnmounted(() => {
     :busy="store.checkpointsBusy || store.busy"
     :error="checkpointDialogError"
     :project-title="project?.title ?? ''"
+    :start-named-create="checkpointsDialogCreateNamed"
     @close="closeCheckpointsDialog"
     @save="onSaveCheckpoint"
     @update="onUpdateCheckpoint"
@@ -1497,6 +1532,23 @@ onUnmounted(() => {
   user-select: none;
 }
 .bake-row input {
+  accent-color: var(--accent);
+}
+.beta-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.55rem 0.35rem;
+  font-size: 0.86rem;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.15rem;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.beta-row input {
+  margin: 0;
   accent-color: var(--accent);
 }
 .btn {

@@ -19,15 +19,18 @@ describe('LabsView', () => {
     vi.unstubAllEnvs()
   })
 
-  it('does not expose Optical Transfer or Audio Recorder labs toggles', async () => {
+  it('does not expose Optical Transfer, Audio Recorder, or Digital Tuner labs toggles', async () => {
     const w = mount(LabsView, {
       global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
     })
     await flushPromises()
     expect(w.find('input[aria-label="Optical Transfer"]').exists()).toBe(false)
     expect(w.find('input[aria-label="Audio Recorder"]').exists()).toBe(false)
+    expect(w.find('input[aria-label="Digital Tuner"]').exists()).toBe(false)
     expect(w.find('input[aria-label="OS Share Handoff"]').exists()).toBe(false)
-    expect(w.text()).toMatch(/Optical Transfer and Audio Recorder live under More/)
+    expect(w.text()).toMatch(
+      /Optical Transfer, Audio Recorder, and Digital Tuner live under More/,
+    )
     w.unmount()
   })
 
@@ -59,18 +62,6 @@ describe('LabsView', () => {
     expect(usePreferencesStore().webrtcTransferEnabled).toBe(false)
     await w.get('input[aria-label="Wireless Transfer"]').setValue(true)
     expect(usePreferencesStore().webrtcTransferEnabled).toBe(true)
-    w.unmount()
-  })
-
-  it('toggles digital tuner labs flag', async () => {
-    const w = mount(LabsView, {
-      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
-    })
-    await flushPromises()
-    expect(usePreferencesStore().digitalTunerEnabled).toBe(false)
-    await w.get('input[aria-label="Digital Tuner"]').setValue(true)
-    expect(usePreferencesStore().digitalTunerEnabled).toBe(true)
-    expect(w.text()).toMatch(/More → Digital Tuner/)
     w.unmount()
   })
 

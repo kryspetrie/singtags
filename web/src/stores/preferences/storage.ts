@@ -33,7 +33,6 @@ import {
 } from '../../domain/arranging/voicingProfile'
 import {
   DEFAULT_PRIMARY_NAV_ORDER,
-  isLegacyDefaultPrimaryNavOrder,
   normalizePrimaryNavHidden,
   normalizePrimaryNavLayouts,
   normalizePrimaryNavOrder,
@@ -114,7 +113,7 @@ export const OPTICAL_TRANSFER_ENABLED_KEY = 'singtags.labs.opticalTransfer.enabl
 export const LOCAL_LIBRARY_ENABLED_KEY = 'singtags.labs.localLibrary.enabled.v1'
 /** Labs: WebRTC DataChannel transfer (Wi‑Fi / hotspot). Default off. */
 export const WEBRTC_TRANSFER_ENABLED_KEY = 'singtags.labs.webrtcTransfer.enabled.v1'
-/** Labs: Digital Tuner (on-device mic pitch). Default off. */
+/** @deprecated Digital Tuner is always on; key forced to on for older installs. */
 export const DIGITAL_TUNER_ENABLED_KEY = 'singtags.labs.digitalTuner.enabled.v1'
 /** Digital Tuner settings blob (no f0 history). */
 export const DIGITAL_TUNER_PREFS_KEY = 'singtags.digitalTuner.v1'
@@ -172,6 +171,8 @@ export const TAG_ROLL_DECLARED_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.decla
 export const TAG_ROLL_CHORDS_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.chordsLaneCollapsed.v1'
 export const TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.detectedLaneCollapsed.v1'
 export const TAG_ROLL_LYRICS_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.lyricsLaneCollapsed.v1'
+/** Tag Studio: Coach, Key change, learning tips, Detected Tweaks. */
+export const TAG_ROLL_BETA_FEATURES_KEY = 'singtags.labs.tagRoll.betaFeatures.v1'
 
 export type TagRollBottomLaneId = 'chords' | 'detected' | 'mods' | 'coach' | 'lyrics'
 /** Default gain for Tag Studio metronome clicks (matches MetronomeClicker). */
@@ -587,16 +588,7 @@ export function loadPrimaryNavOrder(): PrimaryNavId[] {
     const raw = localStorage.getItem(PRIMARY_NAV_ORDER_KEY)
     if (!raw) return [...DEFAULT_PRIMARY_NAV_ORDER]
     const parsed = JSON.parse(raw) as unknown
-    // Still on the previous default layout → take Help as a default pin.
-    if (isLegacyDefaultPrimaryNavOrder(parsed)) {
-      const next = [...DEFAULT_PRIMARY_NAV_ORDER]
-      try {
-        localStorage.setItem(PRIMARY_NAV_ORDER_KEY, JSON.stringify(next))
-      } catch {
-        /* ignore quota */
-      }
-      return next
-    }
+    // Drops retired slots (e.g. former Help nav id) and appends new defaults.
     return normalizePrimaryNavOrder(parsed)
   } catch {
     return [...DEFAULT_PRIMARY_NAV_ORDER]

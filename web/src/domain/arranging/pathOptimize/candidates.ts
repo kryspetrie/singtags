@@ -28,6 +28,7 @@ import type { PathOptimizeWeights } from './types'
 import { tickInOptimizeScope } from './moments'
 import type { PathOptimizeScope } from './types'
 import { partAwareVoiceLeadScore } from './partLeaps'
+import { clipOverlappingPrimaryStackDurations } from '../stackDurations'
 
 export type PathOptimizeDeps = {
   idGen?: IdGenerator
@@ -466,10 +467,12 @@ export function applyCandidateAtNote(
 ): ArrangementProject {
   const pillar = pillarAtTick(project.pillars, note.startTick)
   const stack = candidateToStack(note, candidate, pillar?.id ?? null, deps?.idGen)
-  const stacks = project.stacks
-    .filter((s) => s.startTick !== note.startTick)
-    .concat(stack)
-    .sort((a, b) => a.startTick - b.startTick)
+  const stacks = clipOverlappingPrimaryStackDurations(
+    project.stacks
+      .filter((s) => s.startTick !== note.startTick)
+      .concat(stack)
+      .sort((a, b) => a.startTick - b.startTick),
+  )
   return { ...project, stacks }
 }
 

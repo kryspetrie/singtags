@@ -165,7 +165,7 @@ describe('AppMoreMenu', () => {
       'favorites',
       'pitch-pipe',
       'settings',
-      'help',
+      'recorder',
       'roulette',
       'labs',
       'queue',
@@ -216,7 +216,8 @@ describe('AppMoreMenu', () => {
     const installBtn = document.body.querySelector('.menu-item-install') as HTMLButtonElement
     expect(installBtn).toBeTruthy()
     expect(installBtn.textContent).toMatch(/Install App/)
-    expect(document.body.textContent).toMatch(/Settings/)
+    // Settings is a default pin; More still lists Labs / Downloads.
+    expect(document.body.textContent).toMatch(/Labs|Downloads/)
     expect(document.body.querySelector('[aria-label="Display size"]')).toBeNull()
     const menu = document.body.querySelector('nav.menu') as HTMLElement
     expect(menu?.lastElementChild).toBe(installBtn)

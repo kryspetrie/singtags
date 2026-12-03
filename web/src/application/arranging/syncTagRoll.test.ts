@@ -136,6 +136,55 @@ describe('syncTagRoll bridge', () => {
     expect(merged.notes.filter((n) => n.partId === tenor.id)).toHaveLength(2)
   })
 
+  it('clips overlapping stack durations so TBB notes do not pile up', () => {
+    const tag = createEmptyTagRollProject({ title: 'Overlap' })
+    const lead = tag.parts.find((p) => p.name === 'Lead')!
+    tag.notes = [
+      { id: 'post', partId: lead.id, midi: 67, startTick: 0, durationTicks: 1920 },
+    ]
+    const arr = tagStudioToArrangement(tag, createSequentialIdGenerator(1))
+    arr.stacks = [
+      {
+        id: 's1',
+        startTick: 0,
+        durationTicks: 1920,
+        natureId: 'major',
+        rootPc: 0,
+        voicing: '1513',
+        spread: false,
+        layer: 'primary',
+        scfGroup: null,
+        pillarId: null,
+        midi: { tenor: 72, lead: 67, bari: 55, bass: 48 },
+        ruleTags: [],
+      },
+      {
+        id: 's2',
+        startTick: 480,
+        durationTicks: 480,
+        natureId: 'seventh',
+        rootPc: 7,
+        voicing: '1513',
+        spread: false,
+        layer: 'primary',
+        scfGroup: null,
+        pillarId: null,
+        midi: { tenor: 74, lead: 67, bari: 57, bass: 50 },
+        ruleTags: [],
+      },
+    ]
+    const merged = mergeArrangementIntoTagRoll(tag, arr, createSequentialIdGenerator(50))
+    const tenor = merged.parts.find((p) => p.name === 'Tenor')!
+    const tenorNotes = merged.notes
+      .filter((n) => n.partId === tenor.id)
+      .sort((a, b) => a.startTick - b.startTick)
+    expect(tenorNotes).toHaveLength(2)
+    expect(tenorNotes[0]!.durationTicks).toBe(480)
+    expect(tenorNotes[0]!.startTick + tenorNotes[0]!.durationTicks).toBe(
+      tenorNotes[1]!.startTick,
+    )
+  })
+
   it('apply-style merge writes missing TBB parts without rewriting lead', () => {
     const tag = createEmptyTagRollProject({ title: 'Lead only' })
     const lead = tag.parts.find((p) => p.name === 'Lead')!

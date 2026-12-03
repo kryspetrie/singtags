@@ -8,6 +8,7 @@ import HarmonyHowToSections from './HarmonyHowToSections.vue'
 import { ROLES_HOWTO } from '../../lib/tagRoll/harmonyHowTo'
 import { roleDisplayFromToggles, roleDisplayShowsMelody } from '../../lib/tagRoll/roleDisplay'
 import type { TagRollRoleDisplay } from '../../lib/tagRoll/types'
+import { usePreferencesStore } from '../../stores/preferences'
 
 const props = defineProps<{
   active: boolean
@@ -21,6 +22,8 @@ const emit = defineEmits<{
   openMarks: []
 }>()
 
+const prefs = usePreferencesStore()
+const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
 const showMelody = computed(() => roleDisplayShowsMelody(props.roleDisplay))
 
 function setMelody(on: boolean): void {
@@ -32,7 +35,12 @@ function setMelody(on: boolean): void {
   <div v-if="active" class="hud" role="status" aria-live="polite">
     <div class="main">
       <strong>Melody</strong>
-      <InfoTips class="howto" label="How melody handoffs work" title="How melody handoffs work">
+      <InfoTips
+        v-if="betaFeatures"
+        class="howto"
+        label="How melody handoffs work"
+        title="How melody handoffs work"
+      >
         <HarmonyHowToSections :sections="ROLES_HOWTO" />
       </InfoTips>
       <span class="sep">·</span>

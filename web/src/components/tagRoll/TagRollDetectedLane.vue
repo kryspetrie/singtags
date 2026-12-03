@@ -52,7 +52,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:mode': [value: ChordAnalysisMode]
   focusRange: [startTick: number, endTick: number]
-  lockAll: []
+  /** Promote Detected hole(s) into Sketch — one seg when Lock Chord, else scoped Lock All. */
+  lockAll: [segId?: string]
   /** Lock Detected + fill empty TBB from sparse sounding parts. */
   completeFromParts: []
   /** Open / toggle Detected chord in the right dock. */
@@ -69,6 +70,22 @@ const leftGutterPx = computed(() => Math.max(64, props.leftGutterPx ?? 112))
 const canLockAll = computed(() => props.segments.length > 0)
 const canFill = computed(() => canLockAll.value || !!props.canFillFromParts)
 const editSegId = computed(() => props.editSegId ?? null)
+/** Single Detected chord open in the Chords dock → Lock Chord; otherwise Lock All. */
+const lockSingleSeg = computed(
+  () =>
+    (editSegId.value
+      ? props.segments.find((s) => s.id === editSegId.value) ?? null
+      : null),
+)
+const lockButtonLabel = computed(() => (lockSingleSeg.value ? 'Lock Chord' : 'Lock All'))
+const lockButtonTitle = computed(() =>
+  lockSingleSeg.value
+    ? 'Lock Chord — declare this detection into Sketch'
+    : 'Lock All — declare detections into Sketch (inspect/selection range when set)',
+)
+const canLock = computed(() =>
+  lockSingleSeg.value ? true : canLockAll.value,
+)
 const interest = computed(() => prefs.detectedInterest)
 const interestHint = computed(() => {
   if (interest.value === 'basic') return 'Diatonic homes.'
@@ -290,11 +307,11 @@ function onSmoothJumps(): void {
       <button
         type="button"
         class="lock-btn"
-        :disabled="!canLockAll"
-        title="Lock — declare detections into Sketch (inspect/selection range when set)"
-        @click="emit('lockAll')"
+        :disabled="!canLock"
+        :title="lockButtonTitle"
+        @click="emit('lockAll', lockSingleSeg?.id)"
       >
-        Lock
+        {{ lockButtonLabel }}
       </button>
       <button
         type="button"

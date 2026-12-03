@@ -207,6 +207,9 @@ const sheetPrintOpen = ref(false)
 /** Live chord preview (dock / Harmonize) — Sketch lane chrome + transport audition. */
 const harmonyPreview = ref<HarmonyPreviewDraft | null>(null)
 const arrangingEnabled = computed(() => !!prefs.arrangingEnabled)
+const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
+/** Coach dock / Open in Coach — Tag Studio on + beta. */
+const coachFeaturesEnabled = computed(() => arrangingEnabled.value && betaFeatures.value)
 const projectIdRef = computed(() => store.current?.id ?? props.id)
 const shortcutsOpen = ref(false)
 const tupletEditorOpen = ref(false)
@@ -265,7 +268,7 @@ const {
   postTransportState,
   postTransportIntent,
 } = useTagRollCoachShell({
-  arrangingEnabled,
+  arrangingEnabled: coachFeaturesEnabled,
   projectId: projectIdRef,
   harmonizeOpen,
   setPlayheadTick: (tick) => store.setPlayheadTick(tick, { snap: false }),
@@ -299,8 +302,19 @@ onUnmounted(() => {
   unregisterDetachedTransport?.()
 })
 const showCoachRollNav = computed(
-  () => arrangingEnabled.value && !isPopoutWindow.value && (coachOpen.value || coachDetached.value),
+  () =>
+    coachFeaturesEnabled.value &&
+    !isPopoutWindow.value &&
+    (coachOpen.value || coachDetached.value),
 )
+
+watch(betaFeatures, (on) => {
+  if (on) return
+  if (coachOpen.value || coachDetached.value) closeCoachShell()
+  keyChangeOpen.value = false
+  tweaksOpen.value = false
+  prefs.setTagRollCoachLaneCollapsed(true)
+})
 function relayCoachFocusRange(
   start: number,
   end: number,
@@ -323,7 +337,7 @@ function onChordCursorChange(range: { startTick: number; endTick: number } | nul
   setChordCursor(range, { select: inspectSelectNone.value ? 'none' : 'range' })
 }
 function onCoachLaneOpenPanel(): void {
-  if (!arrangingEnabled.value) return
+  if (!coachFeaturesEnabled.value) return
   clearLaneChordSession()
   keyChangeOpen.value = false
   tweaksOpen.value = false
@@ -331,6 +345,7 @@ function onCoachLaneOpenPanel(): void {
 }
 
 function openCoachFromToolbar(): void {
+  if (!coachFeaturesEnabled.value) return
   keyChangeOpen.value = false
   tweaksOpen.value = false
   sheetFormatOpen.value = false
@@ -1566,22 +1581,30 @@ const canFillFromParts = computed(() => {
   return hasSparseHarmonyInScope({ project: p, range: completeScopeRange() })
 })
 
-function onLockAllDetected(): void {
-  const range = completeScopeRange()
-  const holes = filterLockableDetectedHoles(detectedHolesForLock(), range).map((h) => {
-    const quality = trySketchQualityFromNature(h.quality)
-    return quality
-      ? {
-          id: h.id,
-          startTick: h.startTick,
-          endTick: h.endTick,
-          rootPc: h.rootPc,
-          quality,
-        }
-      : null
-  }).filter((h): h is NonNullable<typeof h> => !!h)
+function onLockAllDetected(segId?: string): void {
+  const allHoles = detectedHolesForLock()
+  const scoped = segId
+    ? allHoles.filter((h) => h.id === segId)
+    : filterLockableDetectedHoles(allHoles, completeScopeRange())
+  const holes = scoped
+    .map((h) => {
+      const quality = trySketchQualityFromNature(h.quality)
+      return quality
+        ? {
+            id: h.id,
+            startTick: h.startTick,
+            endTick: h.endTick,
+            rootPc: h.rootPc,
+            quality,
+          }
+        : null
+    })
+    .filter((h): h is NonNullable<typeof h> => !!h)
   if (!holes.length) {
-    snackbar.show('No vocab-ok detections to lock in range', { tone: 'info', ms: 2200 })
+    snackbar.show(
+      segId ? 'Could not lock this detection' : 'No vocab-ok detections to lock in range',
+      { tone: 'info', ms: 2200 },
+    )
     return
   }
   const n = store.lockDetectedAsMyChords(holes)
@@ -1985,6 +2008,7 @@ function toggleHarmonize(): void {
 }
 
 function toggleKeyChange(): void {
+  if (!betaFeatures.value) return
   if (keyChangeOpen.value) onKeyChangeClose()
   else {
     clearLaneChordSession()
@@ -1997,6 +2021,7 @@ function toggleKeyChange(): void {
 }
 
 function toggleTweaks(): void {
+  if (!betaFeatures.value) return
   if (tweaksOpen.value) onTweaksClose()
   else {
     clearLaneChordSession()
@@ -2978,7 +3003,7 @@ function onKeyDown(e: KeyboardEvent): void {
             :left-gutter-px="leftGutterPx"
           />
           <ArrangingCoachLane
-            v-if="showPianoTote && !prefs.tagRollCoachLaneCollapsed"
+            v-if="showPianoTote && betaFeatures && !prefs.tagRollCoachLaneCollapsed"
             :project="project"
             :left-gutter-px="leftGutterPx"
             @select-tick="relayCoachFocusTick"
@@ -2999,7 +3024,7 @@ function onKeyDown(e: KeyboardEvent): void {
           />
         </div>
         <ArrangingCoachDock
-          v-if="coachOpen && arrangingEnabled"
+          v-if="coachOpen && coachFeaturesEnabled"
           :inspect-range="chordCursor" :is-popout-window="isPopoutWindow"
           :detect-segments="chordDetectSegments"
           :post-transport-state="isPopoutWindow ? postTransportState : undefined"
@@ -3011,7 +3036,7 @@ function onKeyDown(e: KeyboardEvent): void {
         <TagRollChordsPanel
           v-else-if="harmonizeOpen && project.view.mode !== 'view'"
           ref="harmonizeRef" :open="true" :allow-pop-out="!isPopoutWindow"
-          :arranging-enabled="arrangingEnabled"
+          :arranging-enabled="coachFeaturesEnabled"
           :detect-segments="chordDetectSegments"
           :inspect-range="chordCursor"
           @close="onHarmonizeClose" @pop-out="onHarmonizePopOut"
@@ -3022,14 +3047,14 @@ function onKeyDown(e: KeyboardEvent): void {
           @remove-sketch="onChordsRemoveSketch"
         />
         <aside
-          v-else-if="keyChangeOpen && project.view.mode !== 'view'"
+          v-else-if="keyChangeOpen && betaFeatures && project.view.mode !== 'view'"
           class="keychange-dock"
           aria-label="Key change"
         >
           <TagRollKeyChangePanel @close="onKeyChangeClose" @preview="onGhost" />
         </aside>
         <aside
-          v-else-if="tweaksOpen && project.view.mode !== 'view'"
+          v-else-if="tweaksOpen && betaFeatures && project.view.mode !== 'view'"
           class="tweaks-dock"
           aria-label="Detected Tweaks"
         >

@@ -66,6 +66,7 @@ import {
   parseExactTagIdQuery,
   parseTagNumberQuery,
   sectionKeyFor,
+  sectionLabel,
   tagIdHundredKey,
   yearSectionKey,
   yearBoundsForSectionKey,
@@ -73,6 +74,7 @@ import {
   collectionJumpLabels,
   collectionJumpLabel,
 } from '../search/browse'
+import { choosePostedSectionGrain, postedSectionKey } from '../lib/postedAt'
 import { isUserCollectionFilterId } from '../lib/collections'
 import { NARROW_VIEWPORT_MQ, readIsNarrowViewport, syncNarrowViewportDataset } from '../lib/narrowViewport'
 import {
@@ -545,7 +547,13 @@ const jumpTopLabel = computed(() => {
   if (jumpTopDisabled.value) return 'Already at search'
   if (atBrowseChromeTop.value) return 'Back to search'
   if (catalog.sortMode === 'id') return 'Jump to top'
-  if (showScrub.value) return 'Jump to newest'
+  // Scrub left = list top; label follows the current sort direction.
+  if (showScrub.value) {
+    if (catalog.sortMode === 'year' || catalog.sortMode === 'posted') {
+      return catalog.sortReverse ? 'Jump to oldest' : 'Jump to newest'
+    }
+    return 'Jump to top'
+  }
   return 'Jump to first section'
 })
 
@@ -1313,30 +1321,37 @@ const scrubGhostShiftY = computed(() => {
   return viewH / 2 - before - focusH / 2
 })
 
-/** Year scrub: newest-first → reverse axis. Tag #: ascending → normal axis. */
-const scrubReverseAxis = computed(() => {
-  if (catalog.sortMode === 'year') return !catalog.sortReverse
-  if (catalog.sortMode === 'id') return catalog.sortReverse
-  // Generic results scrub: left = start of the current result list (index 0).
-  return false
-})
+/**
+ * Scrub left↔right always matches the current result list top↔bottom.
+ * Reversing sort reorders the list; the scrub follows without a mirrored axis.
+ */
+const scrubReverseAxis = false
 
-/** Tag # / generic use equal bins; year keeps density-softened spacing. */
+/** Tag # / generic use equal bins; year / Posted keep density-softened spacing. */
 const scrubAxisBlend = computed(() =>
-  catalog.sortMode === 'year' ? DEFAULT_AXIS_BLEND : 1,
+  catalog.sortMode === 'year' || catalog.sortMode === 'posted' ? DEFAULT_AXIS_BLEND : 1,
 )
 
 const scrubAriaLabel = computed(() => {
   if (catalog.sortMode === 'id') return 'Scrub by tag number'
   if (catalog.sortMode === 'year') return 'Scrub by year'
+  if (catalog.sortMode === 'posted') return 'Scrub by post date'
   return 'Scrub through results'
 })
+
+/** Posted scrub labels coarsen to years when month ticks would overflow; list stays month+year. */
+const postedScrubGrain = computed(() =>
+  catalog.sortMode === 'posted' ? choosePostedSectionGrain(catalog.allResults) : 'month',
+)
 
 function scrubLabelAtIndex(index: number): string {
   const tag = catalog.allResults[index]
   if (!tag) return ''
   if (catalog.sortMode === 'id') return tagIdHundredKey(tag.id)
   if (catalog.sortMode === 'year') return yearSectionKey(normalizeYear(tag.year))
+  if (catalog.sortMode === 'posted') {
+    return sectionLabel(postedSectionKey(tag.postedAt, postedScrubGrain.value), 'posted')
+  }
   // One collection filter → flat list; scrub by tag # (not the same collection name every index).
   if (catalog.sortMode === 'collection' && catalog.filters.collections.length === 1) {
     return tagIdHundredKey(tag.id)
@@ -1347,7 +1362,7 @@ function scrubLabelAtIndex(index: number): string {
       return collectionJumpLabel(key, userCollections.collections, { compact: true })
     }
   }
-  // Sectioned sorts: letter / collection / rating key — never song titles.
+  // Sectioned sorts: letter / rating key — never song titles.
   const key = sectionKeyFor(tag, catalog.sortMode)
   if (key && key !== 'All') return key
   // Flat sorts (rating, downloads, …): coarse result-index ticks.

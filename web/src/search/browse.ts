@@ -6,7 +6,7 @@
 import { foldText } from './normalize'
 import type { TagSummary } from '../types/tag'
 import { normalizeYear } from '../lib/year'
-import { postedMonthKey } from '../lib/postedAt'
+import { isValidPostedAt, postedMonthKey } from '../lib/postedAt'
 import {
   COLLECTION_OTHER_FILTER_ID,
   collectionBadge,
@@ -171,6 +171,7 @@ export function sectionKeyFor(
     case 'year':
       return yearSectionKey(normalizeYear(tag.year))
     case 'posted':
+      // List sections stay month+year; scrub labels coarsen separately in HomeView.
       return postedMonthKey(tag.postedAt)
     case 'id':
       return 'All'
@@ -195,7 +196,8 @@ export function sectionLabel(key: string, mode: BrowseSortMode): string {
   if (mode === 'year') return key
   if (mode === 'posted') {
     if (key === 'Unknown') return 'Unknown date'
-    // YYYY-MM → "May 2025"
+    // YYYY → "2025"; YYYY-MM → "May 2025"
+    if (/^\d{4}$/.test(key)) return key
     const m = /^(\d{4})-(\d{2})$/.exec(key)
     if (m) {
       const months = [
@@ -300,12 +302,13 @@ export type UserCollectionBrowse = {
 
 /** Modes that show an A–Z / collection jump rail (chip buttons). */
 export function hasJumpRail(mode: BrowseSortMode): boolean {
-  return mode === 'title' || mode === 'collection' || mode === 'myRating' || mode === 'posted'
+  return mode === 'title' || mode === 'collection' || mode === 'myRating'
 }
 
 /** Modes that show the density scrub rail (dock magnification). */
 export function hasScrubRail(mode: BrowseSortMode): boolean {
-  return mode === 'year' || mode === 'id'
+  // Posted uses the year/month density scrub (not a month-chip jump rail).
+  return mode === 'year' || mode === 'id' || mode === 'posted'
 }
 
 /** Modes that insert section headers while walking the sorted list. */
@@ -358,16 +361,16 @@ export function sortBrowseTags(
       })
       break
     case 'posted': {
-      // Dated newest-first; undated always after dated (even when reversed).
+      // Valid ISO post days newest-first; Unknown always last (even when reversed).
       const dated: TagSummary[] = []
       const undated: TagSummary[] = []
       for (const t of copy) {
-        if (t.postedAt) dated.push(t)
+        if (isValidPostedAt(t.postedAt)) dated.push(t)
         else undated.push(t)
       }
       dated.sort(
         (a, b) =>
-          (b.postedAt || '').localeCompare(a.postedAt || '') ||
+          (b.postedAt as string).localeCompare(a.postedAt as string) ||
           cmpStr(a.title, b.title) ||
           a.id - b.id,
       )

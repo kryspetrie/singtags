@@ -18,7 +18,6 @@ export const PRIMARY_NAV_IDS = [
   'favorites',
   'pitch-pipe',
   'roulette',
-  'help',
   'settings',
   'library',
   'recorder',
@@ -82,7 +81,6 @@ export const PRIMARY_NAV_LAB_IDS = [
   'matcher',
   'tag-studio',
   'wireless',
-  'tuner',
 ] as const
 
 export type PrimaryNavLabId = (typeof PRIMARY_NAV_LAB_IDS)[number]
@@ -163,14 +161,6 @@ export const PRIMARY_NAV_ITEMS: Record<PrimaryNavSlotId, PrimaryNavItem> = {
     path: '/roulette',
     icon: '◎',
     desc: 'Deal a random batch of tags',
-  },
-  help: {
-    id: 'help',
-    label: 'Help',
-    shortLabel: 'Help',
-    path: '/help',
-    icon: '?',
-    desc: 'What each module and tab is for',
   },
   settings: {
     id: 'settings',
@@ -284,7 +274,6 @@ export const DEFAULT_PRIMARY_NAV_ORDER: readonly PrimaryNavId[] = [
   'favorites',
   'pitch-pipe',
   'roulette',
-  'help',
   'settings',
   'recorder',
   'tx',
@@ -359,8 +348,6 @@ export function isPrimaryNavAvailable(
       return gates.tagStudioEnabled
     case 'wireless':
       return gates.webrtcTransferEnabled
-    case 'tuner':
-      return gates.digitalTunerEnabled
     default:
       return !hidden.includes(id)
   }
@@ -399,17 +386,6 @@ export function normalizePrimaryNavOrder(raw: unknown): PrimaryNavId[] {
     out.push(id)
   }
   return out
-}
-
-/**
- * True when `raw` is exactly the pre-Help default order (no custom reorder).
- * Used to adopt Help into the default pin slot on upgrade.
- */
-export function isLegacyDefaultPrimaryNavOrder(raw: unknown): boolean {
-  if (!Array.isArray(raw)) return false
-  const legacy = DEFAULT_PRIMARY_NAV_ORDER.filter((id) => id !== 'help')
-  if (raw.length !== legacy.length) return false
-  return raw.every((v, i) => v === legacy[i])
 }
 
 /** Available pages in preference order. */
@@ -755,8 +731,6 @@ export function primaryNavIdForRouteName(name: unknown): PrimaryNavId | null {
       return 'roulette'
     case 'settings':
       return 'settings'
-    case 'help':
-      return 'help'
     case 'library':
     case 'library-doc':
     case 'library-playlist':

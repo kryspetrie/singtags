@@ -15,6 +15,7 @@ import {
 } from './numbers'
 import type { FieldName, SearchQuery } from './query'
 import type { TagSummary } from '../types/tag'
+import { isValidPostedAt } from '../lib/postedAt'
 import { normalizeYear } from '../lib/year'
 import { splitArrangerNames, titleSortLetter } from './browse'
 import { collectionSearchTokens, collectionTextTokens, isClassicCollection } from '../lib/collections'
@@ -421,7 +422,7 @@ export class SearchEngine {
       if (query.yearMin != null && y < query.yearMin) return false
       if (query.yearMax != null && y > query.yearMax) return false
     }
-    if (query.requirePostedAt && !tag.postedAt) return false
+    if (query.requirePostedAt && !isValidPostedAt(tag.postedAt)) return false
     if (query.postedSince != null) {
       const posted = tag.postedAt
       if (!posted || posted <= query.postedSince) return false

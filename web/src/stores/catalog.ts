@@ -30,6 +30,7 @@ import {
   type CatalogFilters,
 } from '../search/filters'
 import { browseQueryToState, browseStateToQuery } from '../lib/browseRouteQuery'
+import { catalogHasPostedAt, isValidPostedAt } from '../lib/postedAt'
 import { normalizeYear } from '../lib/year'
 import type { TagSummary } from '../types/tag'
 import { useUserCollectionsStore } from './userCollections'
@@ -181,6 +182,10 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
     const q = buildSearchQuery(debouncedQuery.value, engineFilters)
     let found = sortBrowseTags(eng.search(q), sortMode.value, sortReverse.value, sortOpts)
+    // Belt-and-suspenders: Dated must never leave Unknown rows in the list.
+    if (engineFilters.requirePostedAt) {
+      found = found.filter((t) => isValidPostedAt(t.postedAt))
+    }
     if (needsClientCollectionFilter) {
       found = filterTagsByCollectionOptions(found, colFilters, userCols.collections)
     }
@@ -351,8 +356,42 @@ export const useCatalogStore = defineStore('catalog', () => {
     { deep: true },
   )
 
-  watch(sortMode, () => {
+  /** Suppress Posted→Dated auto-enable while applying a URL (respects pknown=0). */
+  let syncingSortFromRoute = false
+  /** Entered Posted before postedAt landed — enable Dated once the catalog migrates. */
+  let pendingPostedDatedDefault = false
+
+  function enableDatedForPostedIfReady(): void {
+    if (filters.value.requirePostedAt) {
+      pendingPostedDatedDefault = false
+      return
+    }
+    if (!catalogHasPostedAt(tags.value)) {
+      pendingPostedDatedDefault = true
+      return
+    }
+    pendingPostedDatedDefault = false
+    filters.value = { ...filters.value, requirePostedAt: true }
+  }
+
+  watch(sortMode, (mode, prev) => {
     resultLimit.value = RESULTS_PAGE_SIZE
+    // Posted browse: hide Unknown dates by default when entering that view.
+    // Clear filters turns Dated off; switching away and back re-enables it.
+    if (!syncingSortFromRoute && mode === 'posted' && prev !== 'posted') {
+      enableDatedForPostedIfReady()
+    } else if (mode !== 'posted') {
+      pendingPostedDatedDefault = false
+    }
+  })
+
+  watch(tags, () => {
+    if (!pendingPostedDatedDefault) return
+    if (sortMode.value !== 'posted') {
+      pendingPostedDatedDefault = false
+      return
+    }
+    enableDatedForPostedIfReady()
   })
 
   watch(sortReverse, () => {
@@ -398,6 +437,7 @@ export const useCatalogStore = defineStore('catalog', () => {
   /** Clear all filter chips but keep full-text search mode flag. */
   function clearFilters(): void {
     const fullText = filters.value.fullText
+    pendingPostedDatedDefault = false
     filters.value = { ...EMPTY_FILTERS, fullText }
   }
 
@@ -452,14 +492,6 @@ export const useCatalogStore = defineStore('catalog', () => {
    */
   function syncFromRoute(query: Record<string, unknown>, sort: SortMode): void {
     const parsed = browseQueryToState(query, sort)
-    const nextFilters: CatalogFilters = {
-      ...EMPTY_FILTERS,
-      ...parsed.filters,
-      arrangers: parsed.filters.arrangers ?? [],
-      types: parsed.filters.types ?? [],
-      collections: parsed.filters.collections ?? [],
-      titleLetters: parsed.filters.titleLetters ?? [],
-    }
     const allowed: SortMode[] = [
       'rating',
       'myRating',
@@ -471,6 +503,28 @@ export const useCatalogStore = defineStore('catalog', () => {
       'collection',
     ]
     const requested = allowed.includes(parsed.sort) ? parsed.sort : DEFAULT_BROWSE_SORT
+    const pknownExplicit = Object.prototype.hasOwnProperty.call(parsed.filters, 'requirePostedAt')
+    const nextFilters: CatalogFilters = {
+      ...EMPTY_FILTERS,
+      ...parsed.filters,
+      arrangers: parsed.filters.arrangers ?? [],
+      types: parsed.filters.types ?? [],
+      collections: parsed.filters.collections ?? [],
+      titleLetters: parsed.filters.titleLetters ?? [],
+      // Posted deep links default Dated on once postedAt exists (unless pknown=0).
+      requirePostedAt: pknownExplicit
+        ? !!parsed.filters.requirePostedAt
+        : requested === 'posted' && catalogHasPostedAt(tags.value),
+    }
+    if (
+      !pknownExplicit &&
+      requested === 'posted' &&
+      !nextFilters.requirePostedAt
+    ) {
+      pendingPostedDatedDefault = true
+    } else if (pknownExplicit || requested !== 'posted') {
+      pendingPostedDatedDefault = false
+    }
     const nextRev = parsed.rev
     const q = parsed.q
     const prevBrowseKey = JSON.stringify({
@@ -496,8 +550,13 @@ export const useCatalogStore = defineStore('catalog', () => {
     }
     filters.value = nextFilters
     const nextSort = coerceSortMode(requested)
-    sortMode.value = nextSort
-    sortReverse.value = nextRev
+    syncingSortFromRoute = true
+    try {
+      sortMode.value = nextSort
+      sortReverse.value = nextRev
+    } finally {
+      syncingSortFromRoute = false
+    }
 
     const nextBrowseKey = JSON.stringify({
       q,

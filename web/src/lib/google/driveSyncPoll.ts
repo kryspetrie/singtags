@@ -79,7 +79,12 @@ async function pollTick(): Promise<void> {
   if (tickInFlight) return tickInFlight
   tickInFlight = (async () => {
     try {
-      await ensureDriveHydrate({ allowTokenPrompt: false, pushLocal: false })
+      // Background polls must not reload the page or toast favorites imports.
+      await ensureDriveHydrate({
+        allowTokenPrompt: false,
+        pushLocal: false,
+        skipReload: true,
+      })
       // Don’t hold the next favorites pull behind a long song-cache transfer.
       if (isDriveCacheSyncEnabled()) {
         void ensureDriveCacheSync({ allowTokenPrompt: false }).catch(() => {

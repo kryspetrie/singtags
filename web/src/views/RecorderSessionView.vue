@@ -15,9 +15,11 @@ import { useRecorderCapture, type LeaveRecordingDecision, type StopRecordingDeci
 import {
   exportSessionZip,
   exportTakeFile,
+  shareTakeFile,
   RECORDER_DOWNLOAD_FORMAT_OPTIONS,
   type RecorderDownloadFormat,
 } from '../download/recorderExport'
+import { canShareFiles } from '../adapters/system/osShare'
 import { tagOpenLocation } from '../lib/tagOpen'
 import RecorderPlayer from '../components/RecorderPlayer.vue'
 import RecorderLiveMonitor from '../components/RecorderLiveMonitor.vue'
@@ -52,6 +54,8 @@ const renameInputRef = ref<HTMLInputElement | null>(null)
 const takeRenameInputRef = ref<HTMLInputElement | null>(null)
 const exportFormat = ref<RecorderDownloadFormat>('original')
 const busyExport = ref(false)
+/** Web Share Level 2 (files) — typically Android Chrome / installed PWA. */
+const shareTakeAvailable = canShareFiles()
 const settingsOpen = ref(false)
 const tagQuery = ref('')
 const tagPickerOpen = ref(false)
@@ -478,6 +482,36 @@ async function exportActiveTake(): Promise<void> {
   }
 }
 
+async function shareActiveTake(): Promise<void> {
+  if (!activeTake.value || !currentSession.value) return
+  busyExport.value = true
+  err.value = null
+  try {
+    const result = await shareTakeFile(
+      activeTake.value,
+      currentSession.value.name,
+      exportFormat.value,
+    )
+    if (result === 'shared') {
+      snackbar.show('Shared take', { tone: 'ok', ms: 2500 })
+      return
+    }
+    if (result === 'cancelled') return
+    // Format or browser rejected file share — fall back to download.
+    await exportTakeFile(activeTake.value, currentSession.value.name, exportFormat.value)
+    snackbar.show(
+      result === 'unsupported'
+        ? 'Share not available for this format — downloaded instead'
+        : 'Share failed — downloaded instead',
+      { tone: 'info', ms: 3200 },
+    )
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busyExport.value = false
+  }
+}
+
 async function exportSession(): Promise<void> {
   if (!currentSession.value) return
   busyExport.value = true
@@ -842,6 +876,7 @@ onUnmounted(() => {
           <p class="hint muted">
             Original keeps the capture container when there are no edits; otherwise pitch, speed,
             normalize, and compression from Edit take are baked in. MP3 and M4A always re-encode.
+            Share take opens the phone share sheet when the browser supports it (no download first).
           </p>
           <label>
             Format
@@ -853,8 +888,18 @@ onUnmounted(() => {
           </label>
           <div class="rec-actions">
             <button
+              v-if="shareTakeAvailable"
               type="button"
               class="go"
+              :disabled="!activeTake || busyExport"
+              @click="shareActiveTake"
+            >
+              Share take
+            </button>
+            <button
+              type="button"
+              class="go"
+              :class="{ secondary: shareTakeAvailable }"
               :disabled="!activeTake || busyExport"
               @click="exportActiveTake"
             >

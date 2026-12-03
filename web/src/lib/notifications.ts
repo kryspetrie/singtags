@@ -144,15 +144,18 @@ export function buildAppNotifications(opts: {
   // Only surface changelog published on/after this browser's first visit.
   const changelog = opts.changelog.filter((c) => c.publishedAt >= firstAccess)
 
-  const rows: AppNotification[] = changelog.map((c) => ({
-    id: c.id,
-    kind: c.kind,
-    title: c.title,
-    body: c.body,
-    publishedAt: c.publishedAt,
-    href: c.href,
-    unread: !seen.has(c.id),
-  }))
+  // Inbox is unread-only: marking read / dismiss removes the row from the panel.
+  const rows: AppNotification[] = changelog
+    .filter((c) => !seen.has(c.id))
+    .map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      title: c.title,
+      body: c.body,
+      publishedAt: c.publishedAt,
+      href: c.href,
+      unread: true,
+    }))
 
   if (newTagCount > 0) {
     rows.push({

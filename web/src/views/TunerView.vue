@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Digital Tuner shell (Labs) — Tune | FFT | Spectrogram | Oscilloscope.
+ * Digital Tuner shell — Tune | FFT | Spectrogram | Oscilloscope.
  */
 import {
   computed,

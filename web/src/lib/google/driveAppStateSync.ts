@@ -67,6 +67,11 @@ export function setSuppressDrivePush(value: boolean): void {
   suppressDrivePush = value
 }
 
+/** True while a Drive→device apply is in progress (skip favorites import toasts). */
+export function isDrivePushSuppressed(): boolean {
+  return suppressDrivePush
+}
+
 export type DriveConflictChoice = 'keep-local' | 'keep-cloud' | 'merge'
 
 export const driveSyncState = reactive({
@@ -523,6 +528,8 @@ export async function ensureDriveHydrate(opts?: {
   pushLocal?: boolean
   /** Apply Drive state, but leave the page reload to the caller. */
   deferReload?: boolean
+  /** Background poll: apply quietly without scheduling a page reload. */
+  skipReload?: boolean
 }): Promise<void> {
   restoreGoogleConnection()
   if (!isDriveSyncEnabled() || !googleAuthState.connected || !readConnection()) return
@@ -615,12 +622,9 @@ export async function ensureDriveHydrate(opts?: {
         } finally {
           suppressDrivePush = false
         }
-        writeLastSyncMeta(cloud!)
-        clearDriveAppStateDirty()
-        clearRetry()
+        await finalizeCloudApply(cloud!, opts)
         driveSyncState.status = 'idle'
         driveSyncState.message = 'Restored app state from Drive'
-        noteHydrateReload(opts?.deferReload)
         return
       }
 
@@ -639,11 +643,8 @@ export async function ensureDriveHydrate(opts?: {
             } finally {
               suppressDrivePush = false
             }
-            writeLastSyncMeta(cloud)
-            clearDriveAppStateDirty()
-            clearRetry()
+            await finalizeCloudApply(cloud, opts)
             driveSyncState.message = 'Kept Drive; restored to this device'
-            noteHydrateReload(opts?.deferReload)
           }
         } else {
           await applyMergedRemote(local)
@@ -742,8 +743,30 @@ export async function syncDriveAppStateNow(): Promise<void> {
   }
 }
 
-function noteHydrateReload(defer: boolean | undefined): void {
-  if (defer) {
+/**
+ * After a Drive→device apply: record lastSync from the applied local hash when it
+ * drifted from the cloud meta (normalization), and reload only when appropriate.
+ */
+async function finalizeCloudApply(
+  cloud: DriveAppStateMeta,
+  opts?: { deferReload?: boolean; skipReload?: boolean },
+): Promise<void> {
+  const applied = await buildLocalState()
+  const appliedHash = await hashAppState(applied)
+  if (appliedHash === cloud.contentHash) {
+    writeLastSyncMeta(cloud)
+  } else {
+    // Avoid a poll loop that keeps re-downloading the same file.
+    await writeCloudAppState(applied)
+  }
+  clearDriveAppStateDirty()
+  clearRetry()
+  noteHydrateReload(opts)
+}
+
+function noteHydrateReload(opts?: { deferReload?: boolean; skipReload?: boolean }): void {
+  if (opts?.skipReload) return
+  if (opts?.deferReload) {
     reloadAfterHydrate = true
     return
   }

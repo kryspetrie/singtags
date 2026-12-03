@@ -151,6 +151,19 @@ describe('browse helpers', () => {
     expect(jumpKeys.at(-1)).toBe('Unknown')
   })
 
+  it('Posted list sections stay month+year even across a wide span', () => {
+    const tags = Array.from({ length: 24 }, (_, i) => {
+      const y = 2010 + Math.floor(i / 2)
+      const m = String((i % 12) + 1).padStart(2, '0')
+      return tag({ id: i + 1, title: `T${i}`, postedAt: `${y}-${m}-15` })
+    })
+    const sorted = sortBrowseTags(tags, 'posted')
+    const { jumpKeys, rows } = buildBrowseRows(sorted, 'posted', 100)
+    expect(jumpKeys.every((k) => /^\d{4}-\d{2}$/.test(k) || k === 'Unknown')).toBe(true)
+    expect(rows.some((r) => r.type === 'section' && /^\d{4}-\d{2}$/.test(r.key))).toBe(true)
+    expect(sectionKeyFor(tags[0]!, 'posted')).toBe('2010-01')
+  })
+
   it('Posted browse with Dated filter omits Unknown section', () => {
     const tags = [
       tag({ id: 1, title: 'Old', postedAt: '2020-01-15' }),
@@ -208,6 +221,7 @@ describe('tag # scrub bins', () => {
     expect(tagIdHundredKey(2500)).toBe('2500')
     expect(hasScrubRail('year')).toBe(true)
     expect(hasScrubRail('id')).toBe(true)
+    expect(hasScrubRail('posted')).toBe(true)
     expect(hasScrubRail('title')).toBe(false)
   })
 

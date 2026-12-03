@@ -8,6 +8,7 @@ import {
   type BridgeIdGen,
 } from '../../domain/arranging/bridge/tagRollBridge'
 import type { ArrangementProject } from '../../domain/arranging/types'
+import { clipOverlappingPrimaryStackDurations } from '../../domain/arranging/stackDurations'
 import {
   authoritativeSketch,
   pillarsFromHarmonySketch,
@@ -52,7 +53,13 @@ export function mergeArrangementIntoTagRoll(
   arrangement: ArrangementProject,
   idGen?: BridgeIdGen,
 ): TagRollProject {
-  const projected = arrangementToTagRoll(arrangement, idGen)
+  // Cap primary stack lengths before projecting TBB — Optimize fill can leave a
+  // long melody-duration stack that overlaps later mid-hold stacks.
+  const clippedArrangement: ArrangementProject = {
+    ...arrangement,
+    stacks: clipOverlappingPrimaryStackDurations(arrangement.stacks),
+  }
+  const projected = arrangementToTagRoll(clippedArrangement, idGen)
   const partIdByName = new Map(tag.parts.map((p) => [p.name, p.id]))
   const projectedIdByName = new Map(projected.parts.map((p) => [p.name, p.id]))
 
@@ -78,20 +85,49 @@ export function mergeArrangementIntoTagRoll(
     mapped.push({ ...n, partId })
   }
 
-  const harmonySketch = replaceSketchFromPillars(tag.harmonySketch ?? [], arrangement.pillars)
+  const harmonySketch = replaceSketchFromPillars(
+    tag.harmonySketch ?? [],
+    clippedArrangement.pillars,
+  )
 
   return {
     ...tag,
-    title: arrangement.title || tag.title,
-    bpm: arrangement.bpm || tag.bpm,
-    tonality: arrangement.tonality,
-    tonalityMode: arrangement.tonalityMode ?? 'major',
-    preferFlats: arrangement.preferFlats,
+    title: clippedArrangement.title || tag.title,
+    bpm: clippedArrangement.bpm || tag.bpm,
+    tonality: clippedArrangement.tonality,
+    tonalityMode: clippedArrangement.tonalityMode ?? 'major',
+    preferFlats: clippedArrangement.preferFlats,
     lengthTicks: Math.max(tag.lengthTicks, projected.lengthTicks),
-    notes: [...kept, ...mapped],
+    notes: [...kept, ...clipMappedHarmonyOverlaps(mapped)],
     harmonySketch,
     updatedAt: Date.now(),
   }
+}
+
+/** Safety net: Tenor/Bari/Bass notes from stacks must not overlap on the roll. */
+function clipMappedHarmonyOverlaps(notes: readonly TagRollNote[]): TagRollNote[] {
+  const byPart = new Map<string, TagRollNote[]>()
+  for (const n of notes) {
+    const list = byPart.get(n.partId) ?? []
+    list.push(n)
+    byPart.set(n.partId, list)
+  }
+  const clippedIds = new Map<string, number>()
+  for (const list of byPart.values()) {
+    list.sort((a, b) => a.startTick - b.startTick || a.id.localeCompare(b.id))
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i]!
+      const next = list[i + 1]
+      if (!next) continue
+      const maxDur = Math.max(1, next.startTick - n.startTick)
+      if (n.durationTicks > maxDur) clippedIds.set(n.id, maxDur)
+    }
+  }
+  if (!clippedIds.size) return [...notes]
+  return notes.map((n) => {
+    const d = clippedIds.get(n.id)
+    return d != null ? { ...n, durationTicks: d } : n
+  })
 }
 
 export { authoritativeSketch, replaceSketchFromPillars }

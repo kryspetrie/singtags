@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * Header notifications: deploy changelog + new origin tags.
- * Panel teleports to body so header/sidebar overflow never clips it.
+ * Mobile: FilterSheet modal. Desktop: docked dropdown under/beside the bell.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -16,6 +16,8 @@ import {
   type ChangelogNotification,
 } from '../lib/notifications'
 import { getCatalogNewClearedDate } from '../lib/catalogNew'
+import { DESKTOP_NAV_MQ } from '../lib/primaryNav'
+import FilterSheet from './FilterSheet.vue'
 
 const catalog = useCatalogStore()
 const router = useRouter()
@@ -23,18 +25,24 @@ const router = useRouter()
 const open = ref(false)
 const changelog = ref<ChangelogNotification[]>([])
 const tagsClearedDate = ref(getCatalogNewClearedDate())
-const rootEl = ref<HTMLElement | null>(null)
+/** Bumped when seen/cleared state changes so rows re-read localStorage. */
+const seenTick = ref(0)
 const btnEl = ref<HTMLButtonElement | null>(null)
-const panelEl = ref<HTMLElement | null>(null)
-const panelStyle = ref<Record<string, string>>({})
+const dockStyle = ref<Record<string, string> | null>(null)
+const isDesktop = ref(
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(DESKTOP_NAV_MQ).matches
+    : false,
+)
 
-const rows = computed(() =>
-  buildAppNotifications({
+const rows = computed(() => {
+  void seenTick.value
+  return buildAppNotifications({
     changelog: changelog.value,
     tags: catalog.tags,
     tagsClearedDate: tagsClearedDate.value,
-  }),
-)
+  })
+})
 const unread = computed(() => unreadNotificationCount(rows.value))
 
 async function refreshChangelog(signal?: AbortSignal): Promise<void> {
@@ -45,41 +53,64 @@ function refreshTagBaseline(): void {
   tagsClearedDate.value = getCatalogNewClearedDate()
 }
 
-function placePanel(): void {
+function bumpSeen(): void {
+  seenTick.value += 1
+}
+
+function syncDesktop(): void {
+  isDesktop.value =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(DESKTOP_NAV_MQ).matches
+      : false
+}
+
+function updateDockPosition(): void {
+  if (!isDesktop.value) {
+    dockStyle.value = null
+    return
+  }
   const btn = btnEl.value
   if (!btn) return
   const r = btn.getBoundingClientRect()
-  const margin = 8
   const gap = 6
-  const maxW = Math.min(20.5 * 16, window.innerWidth - margin * 2)
-  // Prefer right-aligning to the button so the menu sits on the right side of the chrome.
-  let left = r.right - maxW
-  left = Math.max(margin, Math.min(left, window.innerWidth - maxW - margin))
-  const top = Math.min(r.bottom + gap, window.innerHeight - margin)
-  panelStyle.value = {
-    position: 'fixed',
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-    width: `${Math.round(maxW)}px`,
-    maxHeight: `${Math.round(Math.min(24 * 16, window.innerHeight - top - margin))}px`,
+  const margin = 8
+  const inSidebar = !!btn.closest('.side-nav')
+  if (inSidebar) {
+    dockStyle.value = {
+      '--dock-top': `${Math.max(margin, Math.round(r.top))}px`,
+      '--dock-left': `${Math.round(r.right + gap)}px`,
+      '--dock-right': 'auto',
+    }
+    return
+  }
+  const width = Math.min(22 * 16, window.innerWidth - margin * 2)
+  let left = r.right - width
+  left = Math.max(margin, Math.min(left, window.innerWidth - width - margin))
+  dockStyle.value = {
+    '--dock-top': `${Math.round(r.bottom + gap)}px`,
+    '--dock-left': `${Math.round(left)}px`,
+    '--dock-right': 'auto',
+    '--dock-width': `${Math.round(width)}px`,
   }
 }
 
-async function toggle(): Promise<void> {
+function toggle(): void {
   open.value = !open.value
-  if (open.value) {
-    await nextTick()
-    placePanel()
-  }
 }
 
 function close(): void {
   open.value = false
 }
 
-async function onActivate(row: AppNotification): Promise<void> {
-  const { tagsSince } = markNotificationRead(row)
+function markRead(row: AppNotification): { tagsSince?: string } {
+  const result = markNotificationRead(row)
   refreshTagBaseline()
+  bumpSeen()
+  return result
+}
+
+async function onActivate(row: AppNotification): Promise<void> {
+  const { tagsSince } = markRead(row)
   close()
   const href = row.href
   if (!href) return
@@ -87,7 +118,6 @@ async function onActivate(row: AppNotification): Promise<void> {
     window.open(href, '_blank', 'noopener,noreferrer')
     return
   }
-  // Preserve tagsSince query if the tags row encoded it before clear.
   if (row.kind === 'tags' && tagsSince) {
     await router.push({ path: '/', query: { sort: 'posted', psince: tagsSince } })
     return
@@ -95,18 +125,16 @@ async function onActivate(row: AppNotification): Promise<void> {
   await router.push(href)
 }
 
-function onMarkAll(): void {
-  markAllNotificationsRead(rows.value)
-  refreshTagBaseline()
+function onDismiss(row: AppNotification, ev: Event): void {
+  ev.preventDefault()
+  ev.stopPropagation()
+  markRead(row)
 }
 
-function onDocPointer(ev: PointerEvent): void {
-  if (!open.value) return
-  const t = ev.target
-  if (!(t instanceof Node)) return
-  if (rootEl.value?.contains(t)) return
-  if (panelEl.value?.contains(t)) return
-  close()
+function onDismissAll(): void {
+  markAllNotificationsRead(rows.value)
+  refreshTagBaseline()
+  bumpSeen()
 }
 
 function onKey(ev: KeyboardEvent): void {
@@ -114,15 +142,20 @@ function onKey(ev: KeyboardEvent): void {
 }
 
 function onViewport(): void {
-  if (open.value) placePanel()
+  syncDesktop()
+  if (open.value) updateDockPosition()
 }
 
 let abort: AbortController | null = null
+let desktopMq: MediaQueryList | null = null
+
 onMounted(() => {
   abort = new AbortController()
   void refreshChangelog(abort.signal)
   refreshTagBaseline()
-  document.addEventListener('pointerdown', onDocPointer, true)
+  syncDesktop()
+  desktopMq = window.matchMedia(DESKTOP_NAV_MQ)
+  desktopMq.addEventListener('change', onViewport)
   window.addEventListener('keydown', onKey)
   window.addEventListener('resize', onViewport)
   window.addEventListener('scroll', onViewport, true)
@@ -130,7 +163,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   abort?.abort()
-  document.removeEventListener('pointerdown', onDocPointer, true)
+  desktopMq?.removeEventListener('change', onViewport)
+  desktopMq = null
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('resize', onViewport)
   window.removeEventListener('scroll', onViewport, true)
@@ -144,7 +178,7 @@ watch(
 watch(open, async (isOpen) => {
   if (!isOpen) return
   await nextTick()
-  placePanel()
+  updateDockPosition()
 })
 
 function kindLabel(kind: AppNotification['kind']): string {
@@ -156,11 +190,11 @@ function kindLabel(kind: AppNotification['kind']): string {
 </script>
 
 <template>
-  <div ref="rootEl" class="app-notes">
+  <div class="app-notes">
     <button
       ref="btnEl"
       type="button"
-      class="app-notes-btn"
+      class="btn btn-ghost app-notes-btn"
       :class="{ hot: unread > 0, open }"
       :aria-expanded="open"
       aria-haspopup="dialog"
@@ -181,39 +215,53 @@ function kindLabel(kind: AppNotification['kind']): string {
       <span v-if="unread > 0" class="app-notes-count">{{ unread > 99 ? '99+' : unread }}</span>
     </button>
 
-    <Teleport to="body">
-      <div
-        v-if="open"
-        ref="panelEl"
-        class="app-notes-panel"
-        role="dialog"
-        aria-label="Notifications"
-        :style="panelStyle"
-      >
-        <div class="app-notes-head">
-          <strong>Notifications</strong>
+    <FilterSheet
+      :open="open"
+      title="Notifications"
+      elevated
+      fit-content
+      :hide-header="isDesktop"
+      :docked="isDesktop"
+      :dock-style="dockStyle"
+      @close="close"
+    >
+      <div class="app-notes-body">
+        <div v-if="isDesktop || rows.length" class="app-notes-head">
+          <strong v-if="isDesktop">Notifications</strong>
+          <span v-else class="app-notes-head-spacer" />
           <button
-            v-if="unread > 0"
+            v-if="rows.length"
             type="button"
             class="app-notes-mark"
-            @click="onMarkAll"
+            @click="onDismissAll"
           >
-            Mark all read
+            Dismiss all
           </button>
         </div>
         <ul v-if="rows.length" class="app-notes-list">
-          <li v-for="row in rows" :key="row.id" :class="{ unread: row.unread }">
-            <button type="button" class="app-notes-item" @click="onActivate(row)">
-              <span class="app-notes-kind">{{ kindLabel(row.kind) }}</span>
-              <span class="app-notes-title">{{ row.title }}</span>
-              <span class="app-notes-body">{{ row.body }}</span>
-              <span class="app-notes-date">{{ row.publishedAt }}</span>
-            </button>
+          <li v-for="row in rows" :key="row.id" class="unread">
+            <div class="app-notes-row">
+              <button type="button" class="app-notes-item" @click="onActivate(row)">
+                <span class="app-notes-kind">{{ kindLabel(row.kind) }}</span>
+                <span class="app-notes-title">{{ row.title }}</span>
+                <span class="app-notes-body-text">{{ row.body }}</span>
+                <span class="app-notes-date">{{ row.publishedAt }}</span>
+              </button>
+              <button
+                type="button"
+                class="app-notes-dismiss"
+                :aria-label="`Dismiss ${row.title}`"
+                title="Dismiss"
+                @click="onDismiss(row, $event)"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
           </li>
         </ul>
         <p v-else class="app-notes-empty">You’re all caught up.</p>
       </div>
-    </Teleport>
+    </FilterSheet>
   </div>
 </template>
 
@@ -229,26 +277,23 @@ function kindLabel(kind: AppNotification['kind']): string {
   align-items: center;
   justify-content: center;
   gap: 0.2rem;
-  margin: 0;
-  box-sizing: border-box;
   min-height: 40px;
   min-width: 40px;
   padding: 0.35rem 0.7rem;
-  border: 1px solid color-mix(in srgb, var(--ink, #1a1a1a) 18%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--paper, #fff) 88%, var(--ink, #1a1a1a));
-  color: var(--ink, #1a1a1a);
-  font: inherit;
-  cursor: pointer;
   line-height: 1;
 }
 .app-notes-btn.hot {
-  border-color: color-mix(in srgb, var(--accent, #c45c26) 55%, transparent);
-  background: color-mix(in srgb, var(--accent, #c45c26) 14%, var(--paper, #fff));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent-hover);
 }
 .app-notes-btn.open {
-  outline: 2px solid color-mix(in srgb, var(--accent, #c45c26) 40%, transparent);
-  outline-offset: 1px;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.app-notes-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .app-notes-ico {
   width: 18px;
@@ -259,95 +304,128 @@ function kindLabel(kind: AppNotification['kind']): string {
   min-width: 1.15rem;
   padding: 0.05rem 0.28rem;
   border-radius: 999px;
-  background: var(--accent, #c45c26);
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 0.68rem;
   font-weight: 700;
   text-align: center;
 }
-</style>
 
-<!-- Teleported panel is outside the component DOM; use unscoped styles. -->
-<style>
-.app-notes-panel {
-  z-index: 1200;
-  overflow: auto;
-  padding: 0.55rem 0.6rem 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--ink, #1a1a1a) 16%, transparent);
-  border-radius: 0.65rem;
-  background: var(--paper, #fff);
-  box-shadow: 0 10px 28px color-mix(in srgb, #000 16%, transparent);
-  color: var(--ink, #1a1a1a);
-  box-sizing: border-box;
+.app-notes-body {
+  display: grid;
+  gap: 0.45rem;
+  color: var(--text);
 }
-.app-notes-panel .app-notes-head {
+.app-notes-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  margin-bottom: 0.45rem;
   font-size: 0.85rem;
+  color: var(--text);
 }
-.app-notes-panel .app-notes-mark {
+.app-notes-head-spacer {
+  flex: 1;
+}
+.app-notes-mark {
   margin: 0;
-  padding: 0.15rem 0.4rem;
-  border: 0;
-  border-radius: 0.35rem;
-  background: transparent;
-  color: color-mix(in srgb, var(--ink, #1a1a1a) 70%, transparent);
+  margin-left: auto;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--border));
+  color: var(--text);
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
+  font-weight: 650;
   cursor: pointer;
-  text-decoration: underline;
 }
-.app-notes-panel .app-notes-list {
+.app-notes-mark:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--accent-hover);
+}
+.app-notes-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
   gap: 0.35rem;
 }
-.app-notes-panel .app-notes-item {
+.app-notes-row {
+  position: relative;
+}
+.app-notes-item {
   display: grid;
   gap: 0.15rem;
   width: 100%;
   margin: 0;
-  padding: 0.45rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: 0.45rem;
-  background: color-mix(in srgb, var(--ink, #1a1a1a) 4%, transparent);
-  color: inherit;
+  padding: 0.45rem 2rem 0.45rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--border));
+  color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.app-notes-panel li.unread .app-notes-item {
-  border-color: color-mix(in srgb, var(--accent, #c45c26) 35%, transparent);
-  background: color-mix(in srgb, var(--accent, #c45c26) 10%, var(--paper, #fff));
+.app-notes-item:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
 }
-.app-notes-panel .app-notes-kind {
+.app-notes-list li.unread .app-notes-item {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.app-notes-dismiss {
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.app-notes-dismiss:hover {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--accent-hover);
+}
+.app-notes-kind {
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  opacity: 0.7;
+  color: var(--muted);
 }
-.app-notes-panel .app-notes-title {
+.app-notes-title {
   font-size: 0.88rem;
   font-weight: 650;
+  color: var(--text);
 }
-.app-notes-panel .app-notes-body {
+.app-notes-body-text {
   font-size: 0.78rem;
   line-height: 1.35;
-  opacity: 0.88;
+  color: var(--muted);
 }
-.app-notes-panel .app-notes-date {
+.app-notes-date {
   font-size: 0.68rem;
-  opacity: 0.55;
+  color: var(--muted);
 }
-.app-notes-panel .app-notes-empty {
+.app-notes-empty {
   margin: 0.35rem 0 0.15rem;
   font-size: 0.82rem;
-  opacity: 0.7;
+  color: var(--muted);
 }
 </style>

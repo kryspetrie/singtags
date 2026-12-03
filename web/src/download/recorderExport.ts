@@ -16,6 +16,7 @@ import {
 } from '../audio/takeEdits'
 import { processOfflineTransform } from '../audio/bakeClient'
 import { decodeAudioBytes } from '../audio/cropAudioBuffer'
+import { canShareFiles, shareFiles, type ShareFilesResult } from '../adapters/system/osShare'
 
 /** Recorder download: keep capture container, or re-encode. */
 export type RecorderDownloadFormat = 'original' | UserDownloadFormat
@@ -118,6 +119,22 @@ async function prepareTakeExport(
   }
 }
 
+function takeExportDownloadName(sessionName: string, fileName: string): string {
+  const prefix = safeName(sessionName, 'session')
+  return `${prefix}_${fileName}`
+}
+
+function takeExportFile(
+  prepared: { data: Uint8Array; fileName: string; mime: string },
+  sessionName: string,
+): File {
+  const name = takeExportDownloadName(sessionName, prepared.fileName)
+  // Copy into a fresh ArrayBuffer so File/Blob get a plain buffer (not a SharedArrayBuffer view).
+  const copy = new Uint8Array(prepared.data.byteLength)
+  copy.set(prepared.data)
+  return new File([copy], name, { type: prepared.mime })
+}
+
 export async function exportTakeFile(
   take: RecorderTake,
   sessionName: string,
@@ -125,8 +142,27 @@ export async function exportTakeFile(
 ): Promise<void> {
   const prepared = await prepareTakeExport(take, format)
   if (!prepared) throw new Error('Take audio missing')
-  const prefix = safeName(sessionName, 'session')
-  downloadBlob(prepared.data, `${prefix}_${prepared.fileName}`, prepared.mime)
+  downloadBlob(prepared.data, takeExportDownloadName(sessionName, prepared.fileName), prepared.mime)
+}
+
+/**
+ * Open the OS share sheet for one take (same bake/format path as download).
+ * Returns `unsupported` when Web Share Level 2 cannot accept the file.
+ */
+export async function shareTakeFile(
+  take: RecorderTake,
+  sessionName: string,
+  format: RecorderDownloadFormat,
+): Promise<ShareFilesResult> {
+  if (!canShareFiles()) return 'unsupported'
+  const prepared = await prepareTakeExport(take, format)
+  if (!prepared) throw new Error('Take audio missing')
+  const file = takeExportFile(prepared, sessionName)
+  if (!canShareFiles([file])) return 'unsupported'
+  return shareFiles([file], {
+    title: take.label || 'Recorder take',
+    text: take.label || 'Recorder take',
+  })
 }
 
 export async function exportSessionZip(

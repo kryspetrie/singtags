@@ -15,7 +15,6 @@ import {
   availablePrimaryNavSlots,
   fitNavPinsToWidth,
   estimateInitialNavFitCapacity,
-  isLegacyDefaultPrimaryNavOrder,
   maxBottomNavPins,
   morePrimaryNavIds,
   movePrimaryNavId,
@@ -59,7 +58,6 @@ describe('primaryNav', () => {
       'settings',
       'queue',
       'labs',
-      'help',
       'recent',
     ])
     expect(pinnedPrimaryNavIds(order, { ...ALL_OFF, singTogetherEnabled: true })).toEqual([
@@ -68,17 +66,18 @@ describe('primaryNav', () => {
       'settings',
       'queue',
       'labs',
-      'help',
+      'recent',
     ])
-    expect(morePrimaryNavIds(order, { ...ALL_OFF, singTogetherEnabled: true })).toContain('recent')
+    expect(morePrimaryNavIds(order, { ...ALL_OFF, singTogetherEnabled: true })).toContain('favorites')
     expect(pinnedPrimaryNavIds(order, ALL_OFF)).toHaveLength(PRIMARY_NAV_PIN_COUNT)
     expect(pinnedPrimaryNavIds(order, ALL_OFF)).not.toContain('matcher')
   })
 
-  it('always includes Optical Transfer and Audio Recorder when labs gates are off', () => {
+  it('always includes Optical Transfer, Audio Recorder, and Digital Tuner when labs gates are off', () => {
     const avail = availablePrimaryNavOrder(DEFAULT_PRIMARY_NAV_ORDER, ALL_OFF)
     expect(avail).toContain('tx')
     expect(avail).toContain('recorder')
+    expect(avail).toContain('tuner')
     expect(avail).not.toContain('library')
     expect(avail).not.toContain('share' as never)
   })
@@ -90,10 +89,10 @@ describe('primaryNav', () => {
       'favorites',
       'pitch-pipe',
       'roulette',
-      'help',
       'settings',
       'recorder',
       'tx',
+      'tuner',
       'labs',
       'queue',
     ])
@@ -108,23 +107,29 @@ describe('primaryNav', () => {
         'roulette',
         'recent',
         'tx',
-        'help',
       ]),
-    ).toEqual(['browse', 'favorites', 'pitch-pipe', 'settings', 'recorder', 'labs', 'queue'])
+    ).toEqual([
+      'browse',
+      'favorites',
+      'pitch-pipe',
+      'settings',
+      'recorder',
+      'tuner',
+      'labs',
+      'queue',
+    ])
     expect(
       pinnedPrimaryNavIds(DEFAULT_PRIMARY_NAV_ORDER, ALL_OFF, ['roulette']),
     ).not.toContain('roulette')
   })
 
-  it('detects the pre-Help default order for upgrade', () => {
-    const legacy = DEFAULT_PRIMARY_NAV_ORDER.filter((id) => id !== 'help')
-    expect(isLegacyDefaultPrimaryNavOrder(legacy)).toBe(true)
-    expect(isLegacyDefaultPrimaryNavOrder([...legacy, 'help'])).toBe(false)
-    expect(isLegacyDefaultPrimaryNavOrder(['roulette', ...legacy.slice(1)])).toBe(false)
-  })
-
-  it('maps help route to nav id', () => {
-    expect(primaryNavIdForRouteName('help')).toBe('help')
+  it('drops retired Help nav id from persisted orders', () => {
+    expect(normalizePrimaryNavOrder(['browse', 'help', 'settings'])).toEqual([
+      'browse',
+      'settings',
+      ...DEFAULT_PRIMARY_NAV_ORDER.filter((id) => id !== 'browse' && id !== 'settings'),
+    ])
+    expect(primaryNavIdForRouteName('help')).toBeNull()
   })
 
   it('moves ids within the order', () => {

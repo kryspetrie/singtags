@@ -30,7 +30,10 @@ import { packHasAnySheets } from '../offline/resolveMedia'
 import { DEVICE_AUDIO_STORAGE_QUALITY } from '../types/audio'
 import { formatFavoritesNotice, noticeCollectionTagIds, noticeFromFavoriteRecord, type FavoritesNotice } from './favoritesNotice'
 import { useSnackbarStore } from './snackbar'
-import { scheduleDriveAppStatePush } from '../lib/google/driveAppStateSync'
+import {
+  isDrivePushSuppressed,
+  scheduleDriveAppStatePush,
+} from '../lib/google/driveAppStateSync'
 
 /**
  * Optimistic in-memory row shown before IDB write completes.
@@ -538,8 +541,8 @@ export const useFavoritesStore = defineStore('favorites', () => {
       const n = await importStarredFile(file, { replace: mode === 'replace' })
       await refresh()
       scheduleDriveAppStatePush()
+      let fetched = 0
       if (fetchMedia) {
-        let fetched = 0
         for (const t of file.tags) {
           if (!t.summary?.id || !t.detail) continue
           const existing = await getStarred(t.summary.id)
@@ -553,12 +556,15 @@ export const useFavoritesStore = defineStore('favorites', () => {
           fetched++
         }
         await refresh()
-        lastNotice.value = { type: 'text', message: `Imported ${n}; fetched media for ${fetched}` }
-      } else {
-        lastNotice.value = {
-          type: 'text',
-          message: `Imported ${n} favorited tag(s) (metadata; media not restored)`,
-        }
+      }
+      // Drive pull sets suppressDrivePush — don't toast "Imported…" on every poll/hydrate.
+      if (!isDrivePushSuppressed()) {
+        lastNotice.value = fetchMedia
+          ? { type: 'text', message: `Imported ${n}; fetched media for ${fetched}` }
+          : {
+              type: 'text',
+              message: `Imported ${n} favorited tag(s) (metadata; media not restored)`,
+            }
       }
       return n
     } catch (e) {

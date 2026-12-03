@@ -180,7 +180,7 @@ async function runAppUpdateCheck(opts?: { forceReset?: boolean }): Promise<void>
               <a href="https://www.barbershoptags.com/" target="_blank" rel="noopener noreferrer"
                 >barbershoptags.com</a
               >
-              tag library. Catalog data syncs <strong>weekly</strong> (Coming Soon…) from
+              tag library. Catalog data syncs <strong>weekly</strong> from
               barbershoptags.com as the source of truth. Outside that sync, SingTags does
               <strong>not</strong> call barbershoptags.com — download counts and ratings here are
               read-only snapshots.

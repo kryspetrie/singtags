@@ -72,6 +72,18 @@ describe('browseRouteQuery', () => {
     expect(browseQueryHasState(q)).toBe(false)
   })
 
+  it('keeps Dated-off explicit on Posted so Clear survives reload', () => {
+    const q = browseStateToQuery({
+      q: '',
+      sort: 'posted',
+      defaultSort: 'collection',
+      rev: false,
+      filters: { ...EMPTY_FILTERS, requirePostedAt: false },
+    })
+    expect(q).toMatchObject({ sort: 'posted', pknown: '0' })
+    expect(browseQueryToState(q, 'collection').filters.requirePostedAt).toBe(false)
+  })
+
   it('detects filter/search deep links without treating sort-only as filters', () => {
     expect(browseQueryHasFiltersOrSearch({ sort: 'title', rev: '1' })).toBe(false)
     expect(browseQueryHasFiltersOrSearch({ q: 'love' })).toBe(true)

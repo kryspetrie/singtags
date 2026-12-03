@@ -68,11 +68,11 @@ const BY_STEP: Record<GuidedStepId, CoachIdeasHelp> = {
       },
       {
         title: 'Sketch map (optional)',
-        body: 'Paint phrase chords on Sketch when you want a harmony map. Amber Coach-lane homes are low-confidence guesses — confirm with the diamond or change the root. Not required for Path Optimize.',
+        body: 'Paint phrase chords on Sketch when you want a map, or promote Detect guesses with Lock All / Lock Chord. Amber Coach-lane homes are low-confidence — confirm with the diamond. Sketch stays collapsed unless you open it; not required for Path Optimize.',
       },
       {
         title: 'Chords',
-        body: 'Walk each Lead moment, hear ranked voicings, and Apply. Prefer textbook cadences (V7->I, II7->V7->I, I7->IV) when the melody implies them.',
+        body: 'Walk each Lead moment, hear ranked voicings, and Apply (Sketch map and/or Stack). Prefer textbook cadences (V7->I, II7->V7->I, I7->IV) when the melody implies them.',
       },
       {
         title: 'Check',
@@ -80,11 +80,11 @@ const BY_STEP: Record<GuidedStepId, CoachIdeasHelp> = {
       },
       {
         title: 'Optimize',
-        body: 'Path Optimizer fills empties, revoices, or rechords for the whole song, a selection, or the current chord. Tune VL and Ring, then Run.',
+        body: 'Path Optimizer (Coach → Auto) fills empties, revoices, or rechords for the whole song, a selection, or the current chord. Tune VL and Ring, then Run — then audition; Undo restores the previous chart.',
       },
       {
         title: 'Polish',
-        body: 'Skim the checklist and style factors. Export MIDI / MusicXML from the Tag Studio toolbar. Contest and tuning prefs live under Tweaks.',
+        body: 'Skim the checklist and style factors. Export MIDI / MusicXML from the Tag Studio toolbar. Contest and Detect scoring prefs live under Tweaks.',
       },
     ],
   },

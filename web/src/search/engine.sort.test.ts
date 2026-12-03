@@ -71,20 +71,20 @@ describe('sortTags + meta filters', () => {
     expect(engine.search(q).map((t) => t.id).sort()).toEqual([1, 2])
   })
 
-  it('requires origin post dates by default and filters new-since', () => {
+  it('filters by Dated and new-since chips', () => {
     const engine = new SearchEngine({
       tags: [...tags, { ...tags[0]!, id: 3, title: 'Undated', postedAt: null }],
       expansions: {},
     })
     expect(engine.search(buildSearchQuery('', EMPTY_FILTERS)).map((t) => t.id).sort()).toEqual([
-      1, 2,
+      1, 2, 3,
     ])
     expect(
       engine
-        .search(buildSearchQuery('', { ...EMPTY_FILTERS, requirePostedAt: false }))
+        .search(buildSearchQuery('', { ...EMPTY_FILTERS, requirePostedAt: true }))
         .map((t) => t.id)
         .sort(),
-    ).toEqual([1, 2, 3])
+    ).toEqual([1, 2])
     expect(
       engine
         .search(buildSearchQuery('', { ...EMPTY_FILTERS, postedSince: '2000-01-01' }))

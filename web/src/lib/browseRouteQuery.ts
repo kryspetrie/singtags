@@ -100,6 +100,11 @@ export function browseStateToQuery(opts: {
     rev: opts.rev ? '1' : undefined,
     ...filtersToRouteQuery(opts.filters),
   }
+  // Posted + Dated off must stay explicit (`pknown=0`), otherwise reload would
+  // re-enable Dated as the Posted default.
+  if (opts.sort === 'posted' && !opts.filters.requirePostedAt) {
+    patch.pknown = '0'
+  }
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(patch)) {
     if (v != null && v !== '') out[k] = v

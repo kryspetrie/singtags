@@ -2,6 +2,29 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const ensureDriveHydrate = vi.fn(async () => undefined)
+
+vi.mock('./driveAppStateSync', () => ({
+  ensureDriveHydrate: (...args: unknown[]) => ensureDriveHydrate(...args),
+}))
+
+vi.mock('./driveCacheSync', () => ({
+  ensureDriveCacheSync: vi.fn(async () => undefined),
+  isDriveCacheSyncEnabled: vi.fn(() => false),
+}))
+
+vi.mock('./googleAuth', () => ({
+  googleAuthState: { connected: true },
+  hasUsableAccessToken: () => true,
+  isDriveSyncEnabled: () => true,
+  restoreGoogleConnection: () => undefined,
+}))
+
+vi.mock('../appOffline', () => ({
+  isSingTagsOffline: () => false,
+}))
+
 import {
   DRIVE_SYNC_POLL_DEFAULT_MINUTES,
   DRIVE_SYNC_POLL_MINUTES_KEY,
@@ -14,20 +37,16 @@ import {
   stopDriveSyncPolling,
 } from './driveSyncPoll'
 
-vi.mock('./driveAppStateSync', () => ({
-  ensureDriveHydrate: vi.fn(async () => undefined),
-}))
-
-vi.mock('./driveCacheSync', () => ({
-  ensureDriveCacheSync: vi.fn(async () => undefined),
-  isDriveCacheSyncEnabled: vi.fn(() => false),
-}))
-
 describe('driveSyncPoll', () => {
   beforeEach(() => {
     localStorage.clear()
     __resetDriveSyncPollForTests()
+    ensureDriveHydrate.mockClear()
     vi.useFakeTimers()
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    })
   })
 
   afterEach(() => {
@@ -68,5 +87,19 @@ describe('driveSyncPoll', () => {
     startDriveSyncPolling()
     expect(spy).toHaveBeenCalled()
     expect(spy.mock.calls[0]?.[1]).toBe(60_000)
+  })
+
+  it('polls with skipReload so background pulls do not refresh the page', async () => {
+    setDriveSyncPollMinutes(5)
+    startDriveSyncPolling()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ensureDriveHydrate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowTokenPrompt: false,
+        pushLocal: false,
+        skipReload: true,
+      }),
+    )
   })
 })

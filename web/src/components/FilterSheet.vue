@@ -385,8 +385,9 @@ function onPanelAfterLeave(): void {
     top: var(--dock-top, calc(var(--header-h, 3.5rem) + 0.35rem));
     right: var(--dock-right, 0.75rem);
     left: var(--dock-left, auto);
-    width: min(22rem, calc(100vw - 1.5rem));
-    max-height: min(80vh, 36rem);
+    width: var(--dock-width, min(22rem, calc(100vw - 1.5rem)));
+    /* Grow with content; scroll only once the panel would leave the viewport. */
+    max-height: calc(100% - var(--dock-top, 3.5rem) - 0.5rem);
     margin: 0;
     padding: 0.55rem 0.55rem 0.65rem;
     border-radius: 12px;
@@ -394,7 +395,7 @@ function onPanelAfterLeave(): void {
     box-shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
   }
   .sheet-root.docked.fitContent .panel {
-    max-height: min(80vh, 36rem);
+    max-height: calc(100% - var(--dock-top, 3.5rem) - 0.5rem);
   }
   .sheet-root.docked .body {
     padding: 0.25rem 0.15rem;

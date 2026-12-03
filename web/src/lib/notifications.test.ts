@@ -100,21 +100,21 @@ describe('notifications', () => {
     const featRow = rows.find((r) => r.id === 'feat-1')
     expect(featRow).toBeTruthy()
     markNotificationRead(featRow!)
-    const after = buildAppNotifications({
+    const afterFeat = buildAppNotifications({
       firstAccessDate: '2025-12-01',
       changelog: [feat],
       tags: [tag(1, '2025-12-10')],
       tagsClearedDate: '2025-12-02',
     })
-    expect(after.find((r) => r.id === 'feat-1')?.unread).toBe(false)
+    expect(afterFeat.find((r) => r.id === 'feat-1')).toBeUndefined()
+    expect(afterFeat.some((r) => r.kind === 'tags')).toBe(true)
 
-    markAllNotificationsRead(
-      buildAppNotifications({
-        firstAccessDate: '2025-12-01',
-        changelog: [feat],
-        tags: [tag(1, '2025-12-10')],
-        tagsClearedDate: '2025-12-02',
-      }),
-    )
+    markAllNotificationsRead(afterFeat)
+    const cleared = buildAppNotifications({
+      firstAccessDate: '2025-12-01',
+      changelog: [feat],
+      tags: [tag(1, '2025-12-10')],
+    })
+    expect(cleared).toEqual([])
   })
 })

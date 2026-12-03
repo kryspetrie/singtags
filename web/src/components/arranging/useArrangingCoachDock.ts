@@ -1354,7 +1354,8 @@ export function useArrangingCoachDock(
   }
 
   function openSketchForPillars(): void {
-    prefs.setTagRollChordsLaneCollapsed(false)
+    // Keep Sketch collapsed — Coach lane + Detect Lock already surface homes.
+    // Forcing Sketch open felt like a redundant “Locked” strip with no extra value.
     focusTab.value = 'home'
     phase.value = 'walk'
   }

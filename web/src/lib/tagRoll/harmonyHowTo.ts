@@ -15,27 +15,27 @@ export const HARMONIZE_PANEL_HOWTO: readonly HarmonyHowToSection[] = [
   {
     title: 'What this panel is for',
     body:
-      'Chords is a hand tool for the current melody note or Sketch span — pick a root and chord quality, preview, and optionally place a TTBB stack.',
+      'Chords picks a root and quality for the current Lead note or Sketch/Detected span. Preview by ear, then Apply — Sketch writes the map; Stack also places TTBB under Lead.',
   },
   {
-    title: 'Melody comes from the Melody tool',
+    title: 'Melody handoff',
     body:
-      'Lead carries the tune. Toolbar → Melody, then M on a note, hands the melody to that part until the next change.',
+      'Lead carries the tune by default. Toolbar → Melody, then M on a note, hands the melody to that part until the next change. The sheet draws a dashed line across the handoff.',
   },
   {
     title: 'Sketch vs Stack',
     body:
-      'Same chord list and layout. Sketch writes the harmony map only (inversion/spread disabled). Stack also places a TTBB voicing for this melody note.',
+      'Same chord list. Sketch updates the harmony map only. Stack also writes a TTBB voicing for this melody note. Detect → Lock All / Lock Chord promotes hole guesses into Sketch without inventing stacks.',
   },
   {
     title: 'Catalog vs Coach',
     body:
-      'Catalog is the full chord list with no ranking. Coach is the same list with ranked highlights for the moment under the playhead. Apply always writes the chord and inversion you selected — not a different Coach MIDI stack.',
+      'Catalog lists chords flat. Coach ranks the same list for the moment under focus. Apply always writes the chord you selected — not a different Coach MIDI stack.',
   },
   {
     title: 'Workflow',
     body:
-      'Declare the map first (Sketch), audition by ear, then Realize or Stack when you want sung parts. Undo is global (Ctrl+Z).',
+      'Optional: paint or Lock a Sketch map, audition, then Realize (batch) or Stack (one moment) for sung parts. Path Optimize on Coach → Auto can fill/revoice a range. Undo is global (Ctrl+Z).',
   },
 ]
 
@@ -61,7 +61,7 @@ export const SKETCH_LANE_HOWTO: readonly HarmonyHowToSection[] = [
   {
     title: 'Sketch map',
     body:
-      'Paint chords on the timeline and edit them in the Chords panel. Enter on empty text leaves a blank (—) slot; Tab walks left-to-right to fill them. Realize writes TTBB under the melody.',
+      'Optional harmony map on the timeline. Paint spans, or promote Detect guesses with Lock All / Lock Chord. Enter on empty text leaves a blank (—) slot; Tab walks left-to-right. Realize writes TTBB under Lead.',
   },
 ]
 
@@ -71,15 +71,15 @@ export const SKETCH_LANE_HOWTO: readonly HarmonyHowToSection[] = [
 export const HARMONY_STRIP_HOWTO: readonly HarmonyHowToSection[] = [
   {
     title: 'Sketch',
-    body: 'Your locked harmony map on the timeline. Realize turns it into TTBB stacks under the melody.',
+    body: 'Optional harmony map you paint or Lock from Detect. Realize turns it into TTBB under Lead. Collapse it anytime — Coach does not force it open.',
   },
   {
-    title: 'Detected',
-    body: 'Automatic chord guesses in map holes. Lock promotes them into Sketch.',
+    title: 'Detect',
+    body: 'Automatic chord guesses in Sketch holes. Lock All promotes every guess in scope; Lock Chord promotes the one open in Chords.',
   },
   {
     title: 'Coach',
-    body: 'Guided arranging lessons and ranked alternatives. Drafts stay here until you Lock into Sketch.',
+    body: 'Guided arranging, ranked alternatives, Check, and Path Optimize. Homes follow Lead + Sketch; diamond confirms a draft home on the Coach lane.',
   },
   {
     title: 'Lyrics',

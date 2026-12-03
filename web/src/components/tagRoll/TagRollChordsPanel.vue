@@ -146,6 +146,7 @@ const showOpenInCoach = computed(
 
 const store = useTagRollStore()
 const prefs = usePreferencesStore()
+const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
 const arrStore = useArrangementStore()
 const rootOffset = ref(0)
 const chordId = ref<string | null>(null)
@@ -1856,6 +1857,7 @@ defineExpose({
           >Stack</button>
         </div>
         <InfoTips
+          v-if="betaFeatures"
           label="How to use Chords"
           title="How to use Chords — flows and philosophy"
           @pointerdown.stop

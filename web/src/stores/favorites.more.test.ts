@@ -96,6 +96,23 @@ describe('favorites store coverage', () => {
     expect(favorites.lastNotice && 'message' in favorites.lastNotice && favorites.lastNotice.message).toMatch(/fetched media/i)
   })
 
+  it('stays quiet when Drive is applying a cloud restore', async () => {
+    const { setSuppressDrivePush } = await import('../lib/google/driveAppStateSync')
+    setSuppressDrivePush(true)
+    const favorites = useFavoritesStore()
+    favorites.lastNotice = null
+    const file = {
+      version: 1 as const,
+      kind: 'singtags.starred' as const,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      tags: [{ starredAt: '2026-01-01T00:00:00.000Z', summary, detail }],
+    }
+    await favorites.importFromJson(file, false, 'replace')
+    expect(favorites.count).toBe(1)
+    expect(favorites.lastNotice).toBeNull()
+    setSuppressDrivePush(false)
+  })
+
   it('unstar removes record', async () => {
     const favorites = useFavoritesStore()
     await favorites.toggle(summary, detail, { metadataOnly: true })

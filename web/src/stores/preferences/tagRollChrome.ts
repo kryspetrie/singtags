@@ -49,6 +49,7 @@ import {
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
   TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY,
   TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY,
+  TAG_ROLL_BETA_FEATURES_KEY,
   TAG_ROLL_LYRICS_LANE_COLLAPSED_KEY,
   TAG_ROLL_METRONOME_SOUND_KEY,
   TAG_ROLL_METRONOME_VOLUME_KEY,
@@ -70,6 +71,7 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   const primaryNavDesktopSidebar = deps.primaryNavDesktopSidebar
   const primaryNavDesktopSidebarCollapsed = deps.primaryNavDesktopSidebarCollapsed
   const primaryNavLayouts = deps.primaryNavLayouts
+  const tagRollBetaFeaturesEnabled = deps.tagRollBetaFeaturesEnabled
   const tagRollCellH = deps.tagRollCellH
   const tagRollCellW = deps.tagRollCellW
   const tagRollChordWalkAutoAdvance = deps.tagRollChordWalkAutoAdvance
@@ -87,6 +89,11 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   const tagRollSoundfontFavorites = deps.tagRollSoundfontFavorites
   const tagRollVoicingRangeFilter = deps.tagRollVoicingRangeFilter
   const tagRollVoicingRangesOpen = deps.tagRollVoicingRangesOpen
+
+  /** Coach, Key change, learning tips, Detected Tweaks. */
+  function setTagRollBetaFeaturesEnabled(on: boolean): void {
+    tagRollBetaFeaturesEnabled.value = !!on
+  }
 
   /** Remember last Tag Roll cell size for new projects. */
   function setTagRollCellSize(cellW: number, cellH: number): void {
@@ -418,6 +425,7 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   }
 
   const actions = {
+    setTagRollBetaFeaturesEnabled,
     setTagRollCellSize,
     setTagRollMetronomeSound,
     setTagRollMetronomeVolume,
@@ -459,6 +467,18 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   Object.assign(deps, actions)
 
   function bindWatches(): void {
+
+    watch(
+      tagRollBetaFeaturesEnabled,
+      (v) => {
+        try {
+          localStorage.setItem(TAG_ROLL_BETA_FEATURES_KEY, v ? '1' : '0')
+        } catch {
+          /* ignore */
+        }
+      },
+      { flush: 'sync' },
+    )
 
     watch(
       tagRollCellW,

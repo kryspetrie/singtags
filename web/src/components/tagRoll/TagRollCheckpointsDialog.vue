@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Manage named Tag Studio checkpoints for the open project.
- * Empty: create-first. With checkpoints: list + detail, stable footer.
+ * View / restore Tag Studio checkpoints for the open project.
+ * “Add named checkpoint” opens with the name+description form focused.
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import {
@@ -16,6 +16,8 @@ const props = defineProps<{
   busy: boolean
   error: string
   projectTitle: string
+  /** Open straight into the named create form (from “Add named checkpoint”). */
+  startNamedCreate?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -129,9 +131,18 @@ watch(
     clearTransient()
     selectedId.value = props.checkpoints[0]?.id ?? null
     syncEditFields(selectedId.value)
-    namingOpen.value = !props.checkpoints.length
+    namingOpen.value = !!props.startNamedCreate || !props.checkpoints.length
+    if (namingOpen.value && !name.value.trim()) {
+      name.value = defaultCheckpointName()
+    }
     await nextTick()
     focusPanel()
+    if (namingOpen.value) {
+      await nextTick()
+      const input = panelRef.value?.querySelector<HTMLInputElement>('.save-block .name-input')
+      input?.focus()
+      input?.select()
+    }
   },
 )
 
@@ -142,7 +153,6 @@ watch(
       selectedId.value = list[0]?.id ?? null
       syncEditFields(selectedId.value)
     }
-    if (!list.length) namingOpen.value = true
   },
 )
 
@@ -275,7 +285,7 @@ function onPanelKeydown(e: KeyboardEvent): void {
 
         <p v-if="error" class="err" role="alert">{{ error }}</p>
 
-        <div class="quick-row">
+        <div v-if="!namingOpen" class="quick-row">
           <button
             type="button"
             class="btn btn-primary"
@@ -285,18 +295,10 @@ function onPanelKeydown(e: KeyboardEvent): void {
           >
             {{ busy ? 'Saving…' : 'Checkpoint now' }}
           </button>
-          <button
-            type="button"
-            class="btn"
-            :disabled="busy"
-            :aria-expanded="namingOpen"
-            @click="namingOpen = !namingOpen"
-          >
-            {{ namingOpen ? 'Hide named save' : 'Name this checkpoint…' }}
-          </button>
         </div>
 
         <form v-if="namingOpen" class="save-block" @submit.prevent="onNamedSave">
+          <h3 class="details-title">Add named checkpoint</h3>
           <label class="field">
             <span class="field-label">Name</span>
             <input
@@ -322,14 +324,23 @@ function onPanelKeydown(e: KeyboardEvent): void {
           </label>
           <div class="save-actions">
             <button type="submit" class="btn btn-primary" :disabled="busy || !name.trim()">
-              Save named checkpoint
+              Save checkpoint
+            </button>
+            <button
+              v-if="hasCheckpoints"
+              type="button"
+              class="btn"
+              :disabled="busy"
+              @click="resetCreateForm"
+            >
+              Cancel
             </button>
           </div>
         </form>
 
         <p v-if="!hasCheckpoints && !namingOpen" class="muted empty">
-          No checkpoints yet — tap <strong>Checkpoint now</strong> for a dated restore point, or
-          name one first.
+          No checkpoints yet — tap <strong>Checkpoint now</strong> for a dated restore point, or use
+          <strong>Add named checkpoint</strong> from the Checkpoints menu.
         </p>
 
         <div v-if="hasCheckpoints" class="manage">

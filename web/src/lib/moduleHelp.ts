@@ -29,7 +29,6 @@ const CORE_ORDER = [
   'favorites',
   'pitch-pipe',
   'roulette',
-  'help',
   'recorder',
   'tx',
   'queue',
@@ -68,10 +67,6 @@ const CORE_HELP: Record<
   },
   roulette: {
     blurb: 'Deal a random batch of tags for warmups, sectionals, or “what next?”',
-  },
-  help: {
-    blurb: 'Overview of every module and tab — what each one is for.',
-    detail: 'You can pin, reorder, or hide Help in Settings → Navigation like other pages.',
   },
   recorder: {
     blurb: 'Capture multi-take practice sessions on this device.',

@@ -250,9 +250,6 @@ function onNavHideChange(id: PrimaryNavSlotId, hide: boolean): void {
       case 'wireless':
         prefs.setWebrtcTransferEnabled(on)
         break
-      case 'tuner':
-        prefs.setDigitalTunerEnabled(on)
-        break
     }
     return
   }

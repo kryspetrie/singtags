@@ -51,12 +51,11 @@ describe('router', () => {
     )
   })
 
-  it('auto-enables Digital Tuner when opening /tuner', async () => {
+  it('opens Digital Tuner without a Labs gate', async () => {
     const prefs = usePreferencesStore()
-    expect(prefs.digitalTunerEnabled).toBe(false)
+    expect(prefs.digitalTunerEnabled).toBe(true)
     await router.push('/tuner')
     expect(router.currentRoute.value.name).toBe('tuner')
-    expect(prefs.digitalTunerEnabled).toBe(true)
   })
 
   it('auto-enables Sing Together when opening /matcher', async () => {

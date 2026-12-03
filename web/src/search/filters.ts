@@ -25,8 +25,9 @@ export interface CatalogFilters {
    */
   postedSince: string | null
   /**
-   * When true (default), hide tags with no origin post date (“Unknown date”).
-   * Turn off via chip / `pknown=0` to include undated tags.
+   * When true, hide tags with no origin post date (“Unknown date”).
+   * Auto-enabled when entering Posted sort; Clear filters turns it off.
+   * URL: `pknown=1` when on.
    */
   requirePostedAt: boolean
   arrangers: string[]
@@ -46,7 +47,7 @@ export const EMPTY_FILTERS: CatalogFilters = {
   yearMin: null,
   yearMax: null,
   postedSince: null,
-  requirePostedAt: true,
+  requirePostedAt: false,
   arrangers: [],
   types: [],
   collections: [],
@@ -62,8 +63,7 @@ export function activeFilterCount(f: CatalogFilters): number {
   if (f.rated === true) n++
   if (f.yearMin != null || f.yearMax != null) n++
   if (f.postedSince != null) n++
-  // Default is on — only count when the user opted into showing undated tags.
-  if (f.requirePostedAt === false) n++
+  if (f.requirePostedAt) n++
   n += f.arrangers.length + f.types.length + f.collections.length + f.titleLetters.length
   return n
 }
@@ -108,8 +108,7 @@ export function filtersToRouteQuery(f: CatalogFilters): Record<string, string | 
     ymin: f.yearMin != null ? String(f.yearMin) : undefined,
     ymax: f.yearMax != null ? String(f.yearMax) : undefined,
     psince: f.postedSince ?? undefined,
-    // Default requirePostedAt=true stays off the URL; pknown=0 shows Unknown dates.
-    pknown: f.requirePostedAt ? undefined : '0',
+    pknown: f.requirePostedAt ? '1' : undefined,
     arr: f.arrangers.length ? f.arrangers.join('|') : undefined,
     type: f.types.length ? f.types.join('|') : undefined,
     col: f.collections.length ? f.collections.join('|') : undefined,
@@ -144,10 +143,16 @@ export function filtersFromRouteQuery(query: Record<string, unknown>): Partial<C
     yearMin: parseYearParam(str('ymin')),
     yearMax: parseYearParam(str('ymax')),
     postedSince: /^\d{4}-\d{2}-\d{2}$/.test(str('psince')) ? str('psince') : null,
-    requirePostedAt: !(pknown === '0' || pknown === 'false'),
     arrangers: split('arr'),
     types: split('type'),
     collections: split('col'),
     titleLetters: split('tl'),
+    // Only set when the URL is explicit so Posted can default Dated on without
+    // fighting Clear filters (`pknown=0` while sort=posted).
+    ...(pknown === '1' || pknown === 'true'
+      ? { requirePostedAt: true as const }
+      : pknown === '0' || pknown === 'false'
+        ? { requirePostedAt: false as const }
+        : {}),
   }
 }

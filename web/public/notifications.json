@@ -2,6 +2,37 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-03-digital-tuner",
+      "kind": "feature",
+      "title": "Digital Tuner",
+      "body": "Practice and Analyze are out of Labs — open Digital Tuner from More anytime.",
+      "publishedAt": "2026-12-03",
+      "href": "/tuner"
+    },
+    {
+      "id": "2026-12-03-share-takes",
+      "kind": "feature",
+      "title": "Share Recorder takes",
+      "body": "On Android, share a take with the system share sheet instead of only downloading the file.",
+      "publishedAt": "2026-12-03",
+      "href": "/recorder"
+    },
+    {
+      "id": "2026-12-03-posted-scrub",
+      "kind": "feature",
+      "title": "Smarter Posted scrub",
+      "body": "When you View by Posted, the scrub rail switches between year and month labels to match how much history you’re browsing.",
+      "publishedAt": "2026-12-03",
+      "href": "/?sort=posted"
+    },
+    {
+      "id": "2026-12-03-dismiss-notifications",
+      "kind": "note",
+      "title": "Dismiss notifications",
+      "body": "Clear one notification with ×, or clear the whole inbox with Dismiss all.",
+      "publishedAt": "2026-12-03"
+    },
+    {
       "id": "2026-12-02-posted-new",
       "kind": "feature",
       "title": "New tags & Posted browse",

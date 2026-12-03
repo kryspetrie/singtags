@@ -64,16 +64,18 @@ describe('filter URL round-trip', () => {
     expect(back.yearMin).toBe(2000)
     expect(back.yearMax).toBe(2010)
     expect(back.arrangers).toEqual(['A'])
-    expect(back.requirePostedAt).toBe(true)
-    // fullText / default Dated are not counted as chip filters
+    expect(back.requirePostedAt).toBeUndefined()
+    // fullText is not counted as a chip filter
     expect(activeFilterCount(f)).toBe(5)
   })
 
-  it('omits default Dated filter from the URL and restores pknown=0', () => {
+  it('serializes Dated on as pknown=1 and omits it when off', () => {
     expect(filtersToRouteQuery(EMPTY_FILTERS).pknown).toBeUndefined()
-    expect(filtersFromRouteQuery({}).requirePostedAt).toBe(true)
+    expect(filtersToRouteQuery({ ...EMPTY_FILTERS, requirePostedAt: true }).pknown).toBe('1')
+    expect(filtersFromRouteQuery({}).requirePostedAt).toBeUndefined()
+    expect(filtersFromRouteQuery({ pknown: '1' }).requirePostedAt).toBe(true)
     expect(filtersFromRouteQuery({ pknown: '0' }).requirePostedAt).toBe(false)
-    expect(activeFilterCount({ ...EMPTY_FILTERS, requirePostedAt: false })).toBe(1)
+    expect(activeFilterCount({ ...EMPTY_FILTERS, requirePostedAt: true })).toBe(1)
   })
 
   it('ignores invalid cached route filters', () => {

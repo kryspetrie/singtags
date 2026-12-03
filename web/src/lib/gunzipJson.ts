@@ -14,9 +14,12 @@ export async function parseGzipJsonBuffer<T>(buf: ArrayBuffer): Promise<T> {
 }
 
 /** Fetch a gzip/plain body, falling back to the offline Cache API. */
-export async function fetchGzipArrayBuffer(url: string): Promise<ArrayBuffer> {
+export async function fetchGzipArrayBuffer(
+  url: string,
+  init?: RequestInit,
+): Promise<ArrayBuffer> {
   try {
-    const res = await fetch(url)
+    const res = await fetch(url, init)
     if (!res.ok) throw new Error(`Failed to load ${url} (${res.status})`)
     return await res.arrayBuffer()
   } catch (err) {

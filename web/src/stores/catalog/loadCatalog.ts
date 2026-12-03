@@ -34,6 +34,8 @@ import {
 
 import { indexesUrl, mediaUrl } from '../../lib/mediaUrl'
 
+import { catalogHasPostedAt, normalizeTagsPostedAt } from '../../lib/postedAt'
+
 import { useOfflineLibraryStore } from '../offlineLibrary'
 
 import { useOfflineModeStore } from '../offlineMode'
@@ -125,8 +127,9 @@ export function createCatalogLoadActions(deps: StoreDeps) {
       })
     }
 
+    const normalized = normalizeTagsPostedAt(list)
     const eng = new SearchEngine({
-      tags: list,
+      tags: normalized,
       expansions: exp,
     })
     if (lyricsById.value.size) {
@@ -137,7 +140,7 @@ export function createCatalogLoadActions(deps: StoreDeps) {
     }
     if (opts?.sourceHash) lastCatalogSourceHash = opts.sourceHash
     expansions.value = exp
-    tags.value = list
+    tags.value = normalized
     loaded.value = true
     partialCatalog.value = false
     catalogTotalHint.value = null
@@ -146,13 +149,35 @@ export function createCatalogLoadActions(deps: StoreDeps) {
     engine.value = eng
 
     if (opts?.persist !== false) {
-      await saveCatalogSnapshot(list, exp, opts?.sourceHash ?? lastCatalogSourceHash)
-      saveCatalogFirstPaint(list)
+      await saveCatalogSnapshot(normalized, exp, opts?.sourceHash ?? lastCatalogSourceHash)
+      saveCatalogFirstPaint(normalized)
       try {
         useOfflineLibraryStore().markCatalogCached()
       } catch {
         /* pinia may not be ready in unit tests */
       }
+    }
+  }
+
+  /** Drop Workbox runtime entries for core so a schema migrate is not served stale. */
+  async function bustIndexesRuntimeCache(): Promise<void> {
+    if (typeof caches === 'undefined') return
+    try {
+      const cache = await caches.open('singtags-indexes')
+      const keys = await cache.keys()
+      await Promise.all(
+        keys
+          .filter((req) => {
+            try {
+              return new URL(req.url).pathname.includes('/indexes/core.json')
+            } catch {
+              return false
+            }
+          })
+          .map((req) => cache.delete(req)),
+      )
+    } catch {
+      /* private mode / unsupported */
     }
   }
 
@@ -163,8 +188,9 @@ export function createCatalogLoadActions(deps: StoreDeps) {
    * @param opts.refresh - Force re-fetch even when already loaded.
    *   When the catalog is already painted from a snapshot, refresh does not
    *   set `loading` (stale-while-revalidate — Browse stays interactive).
+   * @param opts.bypassIndexCache - Bust HTTP/Workbox index cache (postedAt migrate).
    */
-  async function load(opts?: { refresh?: boolean }): Promise<void> {
+  async function load(opts?: { refresh?: boolean; bypassIndexCache?: boolean }): Promise<void> {
     // Let boot IDB finish first so we paint cache before any network refresh.
     if (idbHydratePromise) await idbHydratePromise
     if (loading.value) return
@@ -190,9 +216,20 @@ export function createCatalogLoadActions(deps: StoreDeps) {
       loading.value = true
       error.value = null
     }
+    const needsPostedAtMigrate =
+      !!opts?.bypassIndexCache || (loaded.value && !catalogHasPostedAt(tags.value))
     try {
+      // Schema migrates (postedAt) must not reuse Workbox StaleWhileRevalidate bytes.
+      if (needsPostedAtMigrate) await bustIndexesRuntimeCache()
+      const coreUrl = indexesUrl('core.json.gz')
+      const coreFetchUrl = needsPostedAtMigrate
+        ? `${coreUrl}${coreUrl.includes('?') ? '&' : '?'}migrate=postedAt`
+        : coreUrl
       const [coreBuf, exp] = await Promise.all([
-        fetchGzipArrayBuffer(indexesUrl('core.json.gz')),
+        fetchGzipArrayBuffer(
+          coreFetchUrl,
+          opts?.refresh || needsPostedAtMigrate ? { cache: 'reload' } : undefined,
+        ),
         fetchJsonCached(indexesUrl('expansions.json'), { map: {} as ExpansionMap }),
       ])
       const sourceHash = await digestSha1Hex(coreBuf)
@@ -200,7 +237,9 @@ export function createCatalogLoadActions(deps: StoreDeps) {
         !!sourceHash &&
         sourceHash === lastCatalogSourceHash &&
         loaded.value &&
-        !partialCatalog.value
+        !partialCatalog.value &&
+        // Never skip when the in-memory catalog still lacks origin post dates.
+        !needsPostedAtMigrate
       // Refresh of an unchanged catalog: the list is already on screen.
       if (unchangedHash) {
         void prefetchLyrics()
@@ -267,7 +306,7 @@ export function createCatalogLoadActions(deps: StoreDeps) {
     if (!browseUrlLooksDefault()) return false
     const fp = loadCatalogFirstPaint()
     if (!fp?.tags.length) return false
-    tags.value = fp.tags
+    tags.value = normalizeTagsPostedAt(fp.tags)
     loaded.value = true
     partialCatalog.value = true
     catalogTotalHint.value = fp.totalCount

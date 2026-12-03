@@ -1,5 +1,10 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { shareOrCopyUrl, shouldPreferWebShare } from '../adapters/system/osShare'
+import {
+  canShareFiles,
+  shareFiles,
+  shareOrCopyUrl,
+  shouldPreferWebShare,
+} from '../adapters/system/osShare'
 import { buildTagSharePath, readDetuneFromQuery } from './tagShare'
 
 describe('buildTagSharePath', () => {
@@ -95,5 +100,52 @@ describe('shareOrCopyUrl', () => {
   it('shouldPreferWebShare is false without share API', () => {
     vi.stubGlobal('navigator', {})
     expect(shouldPreferWebShare({ url: 'https://x' })).toBe(false)
+  })
+})
+
+describe('shareFiles', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('reports unsupported when canShare is missing', async () => {
+    vi.stubGlobal('navigator', { share: vi.fn() })
+    const file = new File([new Uint8Array([1])], 'a.mp3', { type: 'audio/mpeg' })
+    await expect(shareFiles([file])).resolves.toBe('unsupported')
+    expect(canShareFiles()).toBe(false)
+  })
+
+  it('shares when canShare accepts the files', async () => {
+    const share = vi.fn(async () => undefined)
+    const canShare = vi.fn(() => true)
+    vi.stubGlobal('navigator', { share, canShare })
+    const file = new File([new Uint8Array([1])], 'a.mp3', { type: 'audio/mpeg' })
+    await expect(shareFiles([file], { title: 'Take 1' })).resolves.toBe('shared')
+    expect(share).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Take 1', files: [file] }),
+    )
+  })
+
+  it('returns cancelled when the user dismisses the sheet', async () => {
+    vi.stubGlobal('navigator', {
+      share: vi.fn(async () => {
+        throw new DOMException('AbortError', 'AbortError')
+      }),
+      canShare: () => true,
+    })
+    const file = new File([new Uint8Array([1])], 'a.mp3', { type: 'audio/mpeg' })
+    await expect(shareFiles([file])).resolves.toBe('cancelled')
+  })
+
+  it('returns unsupported when canShare rejects the payload', async () => {
+    vi.stubGlobal('navigator', {
+      share: vi.fn(),
+      canShare: () => false,
+    })
+    const file = new File([new Uint8Array([1])], 'a.zip', { type: 'application/zip' })
+    await expect(shareFiles([file])).resolves.toBe('unsupported')
   })
 })

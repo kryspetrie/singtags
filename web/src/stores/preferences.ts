@@ -93,6 +93,7 @@ import {
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
   TAG_ROLL_DECLARED_LANE_COLLAPSED_KEY,
   TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY,
+  TAG_ROLL_BETA_FEATURES_KEY,
   TAG_ROLL_ENABLED_KEY,
   TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY,
   TAG_ROLL_LYRICS_LANE_COLLAPSED_KEY,
@@ -231,10 +232,10 @@ export const usePreferencesStore = defineStore('preferences', () => {
    */
   const webrtcTransferEnabled = ref(loadBool(WEBRTC_TRANSFER_ENABLED_KEY, false))
   /**
-   * Labs: when true, Digital Tuner (More → Tuner, /tuner) is available.
+   * Digital Tuner (More → Digital Tuner, /tuner). Always on; legacy Labs key forced on.
    * Mic analysis stays on-device; rings clear on leave.
    */
-  const digitalTunerEnabled = ref(loadBool(DIGITAL_TUNER_ENABLED_KEY, false))
+  const digitalTunerEnabled = ref(true)
   /** Digital Tuner settings (no f0 history). */
   const digitalTunerPrefs = ref(loadDigitalTunerPrefs())
   /**
@@ -253,11 +254,13 @@ export const usePreferencesStore = defineStore('preferences', () => {
   const singTogetherEnabled = ref(loadBool(SING_TOGETHER_ENABLED_KEY, false))
   /**
    * Labs: when true, Tag Studio (More → Tag Studio, /tag-studio) is available.
-   * Coach / arranging surfaces ship with Tag Studio — no separate labs gate.
+   * Coach / Key change / learning tips / Detected Tweaks use tagRollBetaFeaturesEnabled.
    */
   const tagRollEnabled = ref(loadBool(TAG_ROLL_ENABLED_KEY, false))
   /** Always mirrors Tag Studio — kept for callers that still check arrangingEnabled. */
   const arrangingEnabled = computed(() => tagRollEnabled.value)
+  /** In-editor beta: Coach, Key change, learning help, Detected Tweaks. Default off. */
+  const tagRollBetaFeaturesEnabled = ref(loadBool(TAG_ROLL_BETA_FEATURES_KEY, false))
   const tagRollCellW = ref(loadNumber(TAG_ROLL_CELL_W_KEY, 28))
   const tagRollCellH = ref(loadNumber(TAG_ROLL_CELL_H_KEY, 14))
   const tagRollMetronomeSound = ref<MetronomeSoundId>(
@@ -448,6 +451,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     singTogetherEnabled,
     tagRollEnabled,
     arrangingEnabled,
+    tagRollBetaFeaturesEnabled,
     tagRollCellW,
     tagRollCellH,
     tagRollMetronomeSound,
@@ -545,6 +549,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setSingTogetherEnabled,
     setTagRollEnabled,
     setArrangingEnabled,
+    setTagRollBetaFeaturesEnabled,
     setTagRollCellSize,
     setTagRollMetronomeSound,
     setTagRollMetronomeVolume,
@@ -612,6 +617,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
   try {
     localStorage.setItem(OPTICAL_TRANSFER_ENABLED_KEY, '1')
     localStorage.setItem(AUDIO_RECORDER_ENABLED_KEY, '1')
+    localStorage.setItem(DIGITAL_TUNER_ENABLED_KEY, '1')
     localStorage.setItem(OS_SHARE_TRANSFER_ENABLED_KEY, '0')
   } catch {
     /* ignore */
@@ -641,6 +647,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     singTogetherEnabled,
     tagRollEnabled,
     arrangingEnabled,
+    tagRollBetaFeaturesEnabled,
     tagRollCellW,
     tagRollCellH,
     tagRollMetronomeSound,
@@ -714,6 +721,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setSingTogetherEnabled,
     setTagRollEnabled,
     setArrangingEnabled,
+    setTagRollBetaFeaturesEnabled,
     setTagRollCellSize,
     setTagRollMetronomeSound,
     setTagRollMetronomeVolume,

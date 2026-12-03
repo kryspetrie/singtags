@@ -149,7 +149,7 @@ function filtersActive(f: CatalogFilters): boolean {
     f.yearMin != null ||
     f.yearMax != null ||
     f.postedSince != null ||
-    f.requirePostedAt === false ||
+    f.requirePostedAt ||
     f.hasSheet === true ||
     f.hasAudio === true ||
     f.cached != null ||

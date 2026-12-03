@@ -174,6 +174,69 @@ describe('catalog store', () => {
     expect(catalog.results.map((t) => t.id)).toEqual([125])
   })
 
+  it('migrates Posted dates on refresh when the snapshot lacks postedAt', async () => {
+    const stale = {
+      version: 1,
+      tags: [
+        {
+          id: 1,
+          title: 'Old Snapshot',
+          arranger: 'A',
+          key: 'C',
+          rating: 4,
+          type: 'Barbershop',
+          collection: null,
+          hasSheet: true,
+          audioParts: ['lead'],
+          sheet: null,
+        },
+      ],
+    }
+    const fresh = {
+      version: 1,
+      tags: [
+        {
+          ...stale.tags[0],
+          postedAt: '2026-11-02',
+        },
+      ],
+    }
+    const staleGz = await new Response(
+      new Blob([JSON.stringify(stale)]).stream().pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer()
+    const freshGz = await new Response(
+      new Blob([JSON.stringify(fresh)]).stream().pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer()
+
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u.includes('core.json.gz')) {
+        const body = u.includes('migrate=postedAt') ? freshGz : staleGz
+        return new Response(body, { status: 200 })
+      }
+      if (u.includes('expansions.json')) {
+        return new Response(JSON.stringify({ map: {} }), { status: 200 })
+      }
+      return new Response(null, { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const catalog = useCatalogStore()
+    await catalog.load()
+    expect(catalog.tags[0]?.postedAt ?? null).toBeNull()
+
+    await catalog.load({ refresh: true, bypassIndexCache: true })
+    expect(catalog.tags[0]?.postedAt).toBe('2026-11-02')
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('migrate=postedAt'))).toBe(
+      true,
+    )
+
+    catalog.sortMode = 'posted'
+    expect(catalog.results.map((t) => t.id)).toEqual([1])
+    catalog.patchFilters({ requirePostedAt: true })
+    expect(catalog.results.map((t) => t.id)).toEqual([1])
+  })
+
   it('applies chip filters immediately', async () => {
     const core = {
       version: 1,

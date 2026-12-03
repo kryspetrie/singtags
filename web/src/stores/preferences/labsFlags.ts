@@ -42,9 +42,9 @@ export function createLabsFlagActions(deps: StoreDeps) {
     webrtcTransferEnabled.value = on
   }
 
-  /** Labs: enable/disable Digital Tuner. */
-  function setDigitalTunerEnabled(on: boolean): void {
-    digitalTunerEnabled.value = on
+  /** @deprecated Digital Tuner is always on (More); setter kept for API compat. */
+  function setDigitalTunerEnabled(_on: boolean): void {
+    digitalTunerEnabled.value = true
   }
 
   /** @deprecated OS Share removed; no-op. */

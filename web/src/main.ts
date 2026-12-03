@@ -130,7 +130,10 @@ async function bootstrap(): Promise<void> {
     if (!catalog.loaded) {
       await catalog.load({ refresh: !offlineMode.offline })
     } else if (!offlineMode.offline) {
-      void catalog.load({ refresh: true })
+      // Await + bypass Workbox when the snapshot predates postedAt so Posted/Dated works.
+      const needsPostedAt = !catalog.tags.some((t) => !!t.postedAt)
+      if (needsPostedAt) await catalog.load({ refresh: true, bypassIndexCache: true })
+      else void catalog.load({ refresh: true })
     }
     await catalog.hydrateLyricsFromIndexedDb()
     await catalog.ensureLyrics()

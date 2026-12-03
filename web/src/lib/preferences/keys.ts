@@ -26,7 +26,7 @@ export const OPTICAL_TRANSFER_ENABLED_KEY = 'singtags.labs.opticalTransfer.enabl
 export const LOCAL_LIBRARY_ENABLED_KEY = 'singtags.labs.localLibrary.enabled.v1'
 /** Labs: WebRTC DataChannel transfer (Wi‑Fi / hotspot). Default off. */
 export const WEBRTC_TRANSFER_ENABLED_KEY = 'singtags.labs.webrtcTransfer.enabled.v1'
-/** Labs: Digital Tuner (on-device mic pitch). Default off. */
+/** @deprecated Digital Tuner is always on; legacy Labs enable key. */
 /** Labs: Digital Tuner (More → Tuner when enabled). */
 export const DIGITAL_TUNER_ENABLED_KEY = 'singtags.labs.digitalTuner.enabled.v1'
 /** Digital Tuner settings blob (no f0 history). */
