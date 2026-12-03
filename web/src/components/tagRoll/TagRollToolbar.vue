@@ -4,6 +4,7 @@
  * Transport / mixer / sound live on the persistent media bar.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { visualPxToLayoutPx } from '../../lib/uiScale'
 import {
   DURATION_GLYPH_SVG,
   DURATION_GLYPH_VIEWBOX,
@@ -114,6 +115,9 @@ const exportOpen = ref(false)
 const inputOpen = ref(false)
 const insertBarOpen = ref(false)
 const settingsOpen = ref(false)
+const moreBtnRef = ref<HTMLButtonElement | null>(null)
+const moreMenuRef = ref<HTMLElement | null>(null)
+const moreMenuStyle = ref<Record<string, string>>({})
 const checkpointsDialogOpen = ref(false)
 /** When true, dialog opens focused on the named-create form. */
 const checkpointsDialogCreateNamed = ref(false)
@@ -128,6 +132,50 @@ function closeMenus(
   if (except !== 'insert') insertBarOpen.value = false
   if (except !== 'settings') settingsOpen.value = false
   if (except !== 'checkpoints') checkpointsMenuOpen.value = false
+}
+
+/** Keep More… on-screen (same idea as lane Options — fixed + clamped). */
+function placeMoreMenu(): void {
+  const btn = moreBtnRef.value
+  if (!btn) return
+  const rect = btn.getBoundingClientRect()
+  const margin = 8
+  const width = Math.min(220, window.innerWidth - margin * 2)
+  const topEdge = visualPxToLayoutPx(rect.top)
+  const bottomEdge = visualPxToLayoutPx(rect.bottom)
+  let left = visualPxToLayoutPx(rect.left)
+  if (left + width > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - margin - width)
+  }
+  if (left < margin) left = margin
+  const spaceAbove = topEdge - margin
+  const spaceBelow = window.innerHeight - bottomEdge - margin
+  const openAbove = spaceBelow < 160 && spaceAbove > spaceBelow
+  const maxHeight = Math.max(96, (openAbove ? spaceAbove : spaceBelow) - 8)
+  moreMenuStyle.value = openAbove
+    ? {
+        left: `${left}px`,
+        bottom: `${window.innerHeight - topEdge + 4}px`,
+        width: `${width}px`,
+        maxHeight: `${maxHeight}px`,
+      }
+    : {
+        left: `${left}px`,
+        top: `${bottomEdge + 4}px`,
+        width: `${width}px`,
+        maxHeight: `${maxHeight}px`,
+      }
+}
+
+async function toggleMoreMenu(): Promise<void> {
+  if (settingsOpen.value) {
+    settingsOpen.value = false
+    return
+  }
+  closeMenus('settings')
+  settingsOpen.value = true
+  await nextTick()
+  placeMoreMenu()
 }
 
 async function openCheckpointsDialog(opts?: { createNamed?: boolean }): Promise<void> {
@@ -486,8 +534,18 @@ function onDocPointer(e: PointerEvent): void {
   if (insertBarOpen.value && !el?.closest?.('.insert-bar-wrap')) {
     insertBarOpen.value = false
   }
-  if (settingsOpen.value && !el?.closest?.('.settings-wrap')) {
-    settingsOpen.value = false
+  if (checkpointsMenuOpen.value && !el?.closest?.('.checkpoint-wrap')) {
+    checkpointsMenuOpen.value = false
+  }
+  if (settingsOpen.value) {
+    const t = e.target
+    if (
+      t instanceof Node &&
+      !moreBtnRef.value?.contains(t) &&
+      !moreMenuRef.value?.contains(t)
+    ) {
+      settingsOpen.value = false
+    }
   }
 }
 
@@ -496,11 +554,25 @@ function onOpenTweaks(): void {
   emit('openTweaks')
 }
 
+function onMoreViewport(): void {
+  if (settingsOpen.value) placeMoreMenu()
+}
+
+function onMoreKey(ev: KeyboardEvent): void {
+  if (settingsOpen.value && ev.key === 'Escape') settingsOpen.value = false
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer, true)
+  document.addEventListener('keydown', onMoreKey)
+  window.addEventListener('resize', onMoreViewport)
+  window.addEventListener('scroll', onMoreViewport, true)
 })
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onDocPointer, true)
+  document.removeEventListener('keydown', onMoreKey)
+  window.removeEventListener('resize', onMoreViewport)
+  window.removeEventListener('scroll', onMoreViewport, true)
 })
 </script>
 
@@ -1049,47 +1121,6 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-if="!isView" class="settings-wrap">
-        <button
-          type="button"
-          class="btn sm"
-          :class="{ on: tweaksOpen || settingsOpen }"
-          :title="tagRollTip('Tag Studio settings')"
-          :aria-expanded="settingsOpen"
-          @click="settingsOpen = !settingsOpen; closeMenus(settingsOpen ? 'settings' : undefined)"
-        >
-          Settings ▾
-        </button>
-        <div v-if="settingsOpen" class="menu settings-menu-pop" role="menu">
-          <label
-            class="beta-row"
-            :title="tagRollTip('Enable Beta Features — Coach, Key change, learning tips, Detected Tweaks')"
-            @pointerdown.stop
-          >
-            <input
-              type="checkbox"
-              :checked="betaFeatures"
-              @change="
-                prefs.setTagRollBetaFeaturesEnabled(
-                  ($event.target as HTMLInputElement).checked,
-                )
-              "
-            />
-            <span>Beta features</span>
-          </label>
-          <button
-            v-if="betaFeatures"
-            type="button"
-            role="menuitem"
-            :aria-pressed="tweaksOpen"
-            :title="tagRollTip('Detected scoring Tweaks — JSON weights for Mild / Bold')"
-            @click="onOpenTweaks"
-          >
-            Detected Tweaks…
-          </button>
-        </div>
-      </div>
-
       <div class="checkpoint-wrap">
         <button
           ref="checkpointsBtnRef"
@@ -1243,6 +1274,58 @@ onUnmounted(() => {
           </button>
           <button type="button" role="menuitem" @click="onSaveLibrary">Save to My Library</button>
         </div>
+      </div>
+
+      <div v-if="!isView" class="settings-wrap">
+        <button
+          ref="moreBtnRef"
+          type="button"
+          class="btn sm more-btn"
+          :class="{ on: tweaksOpen || settingsOpen }"
+          :title="tagRollTip('More Tag Studio options')"
+          aria-label="More"
+          :aria-expanded="settingsOpen"
+          aria-haspopup="menu"
+          @click.stop="toggleMoreMenu"
+        >
+          <font-awesome-icon :icon="['fas', 'flask']" class="tr-ico" aria-hidden="true" />
+        </button>
+        <Teleport to="body">
+          <div
+            v-if="settingsOpen"
+            ref="moreMenuRef"
+            class="menu settings-menu-pop more-menu-fixed"
+            role="menu"
+            :style="moreMenuStyle"
+            @pointerdown.stop
+          >
+            <label
+              class="beta-row"
+              :title="tagRollTip('Enable Beta Features — Coach, Key change, learning tips, Detected Tweaks')"
+            >
+              <input
+                type="checkbox"
+                :checked="betaFeatures"
+                @change="
+                  prefs.setTagRollBetaFeaturesEnabled(
+                    ($event.target as HTMLInputElement).checked,
+                  )
+                "
+              />
+              <span>Beta features</span>
+            </label>
+            <button
+              v-if="betaFeatures"
+              type="button"
+              role="menuitem"
+              :aria-pressed="tweaksOpen"
+              :title="tagRollTip('Detected scoring Tweaks — JSON weights for Mild / Bold')"
+              @click="onOpenTweaks"
+            >
+              Detected Tweaks…
+            </button>
+          </div>
+        </Teleport>
       </div>
     </div>
   </div>
@@ -1409,6 +1492,13 @@ onUnmounted(() => {
   width: 0.95rem;
   height: 0.95rem;
 }
+.more-btn {
+  min-width: 2.1rem;
+  padding: 0.18rem 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .page-zoom {
   display: inline-flex;
   align-items: center;
@@ -1493,9 +1583,18 @@ onUnmounted(() => {
 }
 .export-menu-pop,
 .input-menu-pop,
-.settings-menu-pop,
 .checkpoint-menu-pop {
   min-width: 12rem;
+}
+/* Teleported More… menu — escape toolbar overflow; stay in the viewport. */
+.more-menu-fixed {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 100;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: auto;
 }
 .menu button {
   text-align: left;
@@ -1545,7 +1644,7 @@ onUnmounted(() => {
   margin-bottom: 0.15rem;
   cursor: pointer;
   user-select: none;
-  white-space: nowrap;
+  line-height: 1.25;
 }
 .beta-row input {
   margin: 0;
