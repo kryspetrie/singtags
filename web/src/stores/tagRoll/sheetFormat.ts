@@ -98,7 +98,7 @@ import {
   sheetAutoFixScope,
 } from '../../lib/tagRoll/sheetDirtyMeasures'
 
-import { ref } from 'vue'
+import { ref, type Ref } from 'vue'
 
 import {
   clearSheetFormatCustomDefault,
@@ -136,17 +136,15 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   /** Ephemeral: measures touched by note/lyric/chord/mark edits since last autofix. */
-  const sheetDirtyMeasureIndices =
-    (deps.sheetDirtyMeasureIndices as
-      | ReturnType<typeof ref<number[]>>
-      | undefined) ?? ref<number[]>([])
+  const sheetDirtyMeasureIndices: Ref<number[]> =
+    (deps.sheetDirtyMeasureIndices as Ref<number[]> | undefined) ??
+    ref<number[]>([])
   deps.sheetDirtyMeasureIndices = sheetDirtyMeasureIndices
 
   /** Ephemeral: measures last written by autofix (NLE “auto” badge). */
-  const lastAutoFixMeasureIndices =
-    (deps.lastAutoFixMeasureIndices as
-      | ReturnType<typeof ref<number[]>>
-      | undefined) ?? ref<number[]>([])
+  const lastAutoFixMeasureIndices: Ref<number[]> =
+    (deps.lastAutoFixMeasureIndices as Ref<number[]> | undefined) ??
+    ref<number[]>([])
   deps.lastAutoFixMeasureIndices = lastAutoFixMeasureIndices
 
   function peekSheetDirtyMeasures(): number[] {

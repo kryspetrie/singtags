@@ -40,7 +40,6 @@ import { measureTicks } from '../../lib/tagRoll/tempoMap'
 import { useTagRollStore } from '../../stores/tagRoll'
 import { useSheetMarkInteraction } from '../../composables/useSheetMarkInteraction'
 import { useSheetAutoFixEpisode } from '../../composables/useSheetAutoFixEpisode'
-import type { SheetMarkSel } from '../../lib/tagRoll/sheetMarkLayoutApi'
 
 const PLAYHEAD_HIT = 10
 const DRAG_SLOP = 6
@@ -70,8 +69,6 @@ const emit = defineEmits<{
 }>()
 
 const store = useTagRollStore()
-
-type SheetMarkSelection = SheetMarkSel
 
 const overlapMarkIds = ref<string[]>([])
 /** Latest overlap boxes for Auto-fix (geometry pass). */

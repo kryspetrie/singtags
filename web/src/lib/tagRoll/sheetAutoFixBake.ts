@@ -344,7 +344,7 @@ export function applySheetAutoFixPass(
         changed: true,
         globalApplied: true,
         measurePatchCount: 0,
-        measureIndices: trouble,
+        measureIndices: [...trouble],
       }
     }
   }
