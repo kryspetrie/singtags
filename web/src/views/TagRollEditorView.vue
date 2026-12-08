@@ -43,6 +43,12 @@ import { VOICING_RANGE_PANEL_W } from '../lib/arranging/voicingRangeUi'
 import TagRollToolbar from '../components/tagRoll/TagRollToolbar.vue'
 import TagRollViewport from '../components/tagRoll/TagRollViewport.vue'
 import TagRollSheetViewport from '../components/tagRoll/TagRollSheetViewport.vue'
+import TagRollSheetMeasureLane from '../components/tagRoll/TagRollSheetMeasureLane.vue'
+import {
+  resolveSheetLayoutHotkey,
+  sheetLayoutHotkeyContextFromEvent,
+  sheetLayoutHotkeyShouldPrevent,
+} from '../lib/tagRoll/sheetLayoutHotkeys'
 import TagRollAssignRolesHud from '../components/tagRoll/TagRollAssignRolesHud.vue'
 import TagRollViewFiltersPanel from '../components/tagRoll/TagRollViewFiltersPanel.vue'
 import {
@@ -177,6 +183,8 @@ function syncEditorQueryToRoute(): void {
 
 const viewportRef = ref<InstanceType<typeof TagRollViewport> | null>(null)
 const sheetViewportRef = ref<InstanceType<typeof TagRollSheetViewport> | null>(null)
+const sheetMeasureLaneRef = ref<InstanceType<typeof TagRollSheetMeasureLane> | null>(null)
+const sheetFormatPanelRef = ref<InstanceType<typeof TagRollSheetFormatPanel> | null>(null)
 const stageH = ref(480)
 const stageViewportH = computed(() =>
   readExposedCssSize(viewportRef.value?.cssH ?? sheetViewportRef.value?.cssH, stageH.value),
@@ -204,6 +212,9 @@ const keyChangeOpen = ref(false)
 const tweaksOpen = ref(false)
 const sheetFormatOpen = ref(false)
 const sheetPrintOpen = ref(false)
+/** NLE measure-layout strip selection (synced with sheet highlights). */
+const sheetSelectedMeasures = ref<number[]>([])
+const sheetTroubleMeasures = ref<number[]>([])
 /** Live chord preview (dock / Harmonize) — Sketch lane chrome + transport audition. */
 const harmonyPreview = ref<HarmonyPreviewDraft | null>(null)
 const arrangingEnabled = computed(() => !!prefs.arrangingEnabled)
@@ -2125,6 +2136,8 @@ watch(sheetViewActive, (on) => {
   if (!on) {
     sheetFormatOpen.value = false
     sheetPrintOpen.value = false
+    sheetSelectedMeasures.value = []
+    sheetTroubleMeasures.value = []
   } else {
     marksOpen.value = false
   }
@@ -2263,21 +2276,24 @@ function onKeyDown(e: KeyboardEvent): void {
   const mod = matchModKey(e)
   const key = e.key
   const readOnly = project.value.view.mode === 'view'
+  const sheetSurface =
+    readOnly && project.value.view.scoreSurface === 'sheet'
 
+  // Format / mark layout undo works on the sheet surface (view mode).
   if (mod && key.toLowerCase() === 'z' && e.shiftKey) {
-    if (readOnly) return
+    if (readOnly && !sheetSurface) return
     e.preventDefault()
     store.redo()
     return
   }
   if (mod && key.toLowerCase() === 'z') {
-    if (readOnly) return
+    if (readOnly && !sheetSurface) return
     e.preventDefault()
     store.undo()
     return
   }
   if (mod && key.toLowerCase() === 'y') {
-    if (readOnly) return
+    if (readOnly && !sheetSurface) return
     e.preventDefault()
     store.redo()
     return
@@ -2288,6 +2304,30 @@ function onKeyDown(e: KeyboardEvent): void {
     if (harmonizeOpen.value) store.undo()
     else store.cancelLastEdit()
     return
+  }
+
+  if (sheetSurface) {
+    const markSel = sheetViewportRef.value?.getMarkSelection?.() ?? null
+    const ctx = sheetLayoutHotkeyContextFromEvent(e, {
+      markSelected: !!markSel,
+      measuresSelected: sheetSelectedMeasures.value.length > 0,
+    })
+    const action = resolveSheetLayoutHotkey(e, ctx)
+    if (sheetLayoutHotkeyShouldPrevent(action)) {
+      e.preventDefault()
+      if (action.type === 'clearMark') {
+        sheetViewportRef.value?.clearMarkSelection?.()
+        return
+      }
+      if (action.type === 'nudgeMark') {
+        sheetViewportRef.value?.nudgeSelected?.(action.dx, action.dy)
+        return
+      }
+      if (!sheetFormatPanelRef.value?.handleLayoutHotkeyAction?.(action)) {
+        sheetMeasureLaneRef.value?.handleLayoutHotkeyAction?.(action)
+      }
+      return
+    }
   }
 
   if (mod && (key.toLowerCase() === 'c' || key.toLowerCase() === 'x')) {
@@ -2903,10 +2943,23 @@ function onKeyDown(e: KeyboardEvent): void {
                 :project="project"
                 :playing="store.transportPlaying"
                 :detect-segments="chordDetectSegments"
+                :selected-measure-indices="sheetSelectedMeasures"
                 @scroll="(x, y) => store.setSheetScroll(x, y)"
                 @playhead="onUserPlayhead"
                 @sheet-zoom="(z) => store.setSheetZoom(z)"
                 @sheet-page-view-zoom="(z) => store.setSheetPageViewZoom(z)"
+                @update:selected-measure-indices="(v) => (sheetSelectedMeasures = v)"
+                @update:trouble-measure-indices="(v) => (sheetTroubleMeasures = v)"
+                @auto-fix-status="(msg) => sheetFormatPanelRef?.showAutoFixStatus?.(msg)"
+              />
+              <TagRollSheetMeasureLane
+                v-if="project.view.mode === 'view' && project.view.scoreSurface === 'sheet'"
+                ref="sheetMeasureLaneRef"
+                :project="project"
+                :selected-indices="sheetSelectedMeasures"
+                :trouble-indices="sheetTroubleMeasures"
+                @update:selected-indices="(v) => (sheetSelectedMeasures = v)"
+                @auto-fix="(idxs) => sheetViewportRef?.runAutoFixOverlaps?.(idxs)"
               />
               <TagRollViewport
                 v-else
@@ -3066,8 +3119,13 @@ function onKeyDown(e: KeyboardEvent): void {
           aria-label="Sheet format"
         >
           <TagRollSheetFormatPanel
+            ref="sheetFormatPanelRef"
             :project="project"
+            :selected-measure-indices="sheetSelectedMeasures"
+            :trouble-measure-indices="sheetTroubleMeasures"
             @close="onSheetFormatClose"
+            @update:selected-measure-indices="(v) => (sheetSelectedMeasures = v)"
+            @auto-fix="(idxs) => sheetViewportRef?.runAutoFixOverlaps?.(idxs)"
           />
         </aside>
       </div>

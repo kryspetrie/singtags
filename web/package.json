@@ -17,6 +17,7 @@
     "stories:generate": "node scripts/generate-component-stories.mjs",
     "publish:polecat-mixed": "vitest run src/lib/tagRoll/publishPolecatMixedSeeds.test.ts",
     "publish:mixed-chart-gold": "vitest run src/domain/arranging/mixedChartGold/publishMixedChartGold.test.ts",
+    "bake:sheet-autofix": "vitest run src/lib/tagRoll/bakeSheetAutoFixBaselines.test.ts",
     "lighthouse": "node scripts/lighthouse.mjs"
   },
   "dependencies": {

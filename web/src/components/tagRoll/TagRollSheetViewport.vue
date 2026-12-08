@@ -30,6 +30,17 @@ import { clampSheetZoom, minPxPerBeatToFillSheet } from '../../lib/tagRoll/zoomF
 import { pointerDistance } from '../../lib/tagRoll/zoomPan'
 import { layoutLocalFromClient, visualPxToLayoutPx } from '../../lib/uiScale'
 import { followPlayheadContentScrollX } from '../../lib/tagRoll/followPlayheadScroll'
+import {
+  listOverlappingMarkIds,
+  sheetStaffCollisionBandHeight,
+  type SheetOverlapBox,
+} from '../../lib/tagRoll/sheetAutoSpace'
+import { tagRollTip } from '../../lib/tagRoll/shortcuts'
+import { measureTicks } from '../../lib/tagRoll/tempoMap'
+import { useTagRollStore } from '../../stores/tagRoll'
+import { useSheetMarkInteraction } from '../../composables/useSheetMarkInteraction'
+import { useSheetAutoFixEpisode } from '../../composables/useSheetAutoFixEpisode'
+import type { SheetMarkSel } from '../../lib/tagRoll/sheetMarkLayoutApi'
 
 const PLAYHEAD_HIT = 10
 const DRAG_SLOP = 6
@@ -41,6 +52,8 @@ const props = defineProps<{
   playing?: boolean
   /** Live Detected lane segments (for optional sheet chord boxes). */
   detectSegments?: readonly ChordAnalysisSegment[]
+  /** Measures selected in the NLE layout strip (highlighted on the score). */
+  selectedMeasureIndices?: readonly number[]
 }>()
 
 const emit = defineEmits<{
@@ -48,7 +61,24 @@ const emit = defineEmits<{
   playhead: [tick: number]
   sheetZoom: [zoom: number]
   sheetPageViewZoom: [zoom: number]
+  /** Measure selection from Alt-click / score interaction. */
+  'update:selectedMeasureIndices': [indices: number[]]
+  /** Measures that currently host overlapping marks. */
+  'update:troubleMeasureIndices': [indices: number[]]
+  /** Brief autofix outcome for the NLE status chip. */
+  autoFixStatus: [message: string]
 }>()
+
+const store = useTagRollStore()
+
+type SheetMarkSelection = SheetMarkSel
+
+const overlapMarkIds = ref<string[]>([])
+/** Latest overlap boxes for Auto-fix (geometry pass). */
+const latestOverlapBoxes = ref<SheetOverlapBox[]>([])
+const selectedMeasureSet = computed(
+  () => new Set(props.selectedMeasureIndices ?? []),
+)
 
 const wrapRef = ref<HTMLElement | null>(null)
 const scoreHostRef = ref<HTMLElement | null>(null)
@@ -89,9 +119,8 @@ const hasMetaFooter = computed(
 
 const isPageLayout = computed(() => sheetLayout.value === 'page')
 
-/** Page-mode display magnification (1 = 100%). Continuous always 1. */
+/** Sheet display magnification (1 = 100%) — continuous and page. */
 const pageViewZoom = computed(() => {
-  if (!isPageLayout.value) return 1
   const z = props.project.view.sheetPageViewZoom ?? 1
   return Math.max(
     TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MIN,
@@ -102,12 +131,11 @@ const pageViewZoom = computed(() => {
 const sheetSizeScale = computed(() => props.project.view.sheetScoreScale ?? 1)
 
 /**
- * Page-view magnification. Engraving stays at base geometry — zoom only
- * makes the paper look bigger/smaller, never reflows measures.
+ * Display magnification. Engraving stays at base geometry — zoom only
+ * makes the score look bigger/smaller, never reflows measures.
+ * Measure density is `sheetZoom` (Format → Measure sizing).
  */
-const displayZoom = computed(() =>
-  isPageLayout.value ? pageViewZoom.value : 1,
-)
+const displayZoom = computed(() => pageViewZoom.value)
 
 /**
  * Paint zoom after supersampling: engrave at {@link SHEET_SCREEN_RENDER_RATIO}×,
@@ -116,6 +144,27 @@ const displayZoom = computed(() =>
 const scrollerZoom = computed(
   () => displayZoom.value / SHEET_SCREEN_RENDER_RATIO,
 )
+
+const markUi = useSheetMarkInteraction({
+  store,
+  scrollerZoom,
+  onCancelPan: () => {
+    gesture = null
+  },
+})
+const markSelection = markUi.markSelection
+const clearMarkSelection = markUi.clearMarkSelection
+const nudgeSelected = markUi.nudgeSelected
+const onChordMarkPointerDown = markUi.onChordPointerDown
+const onExprMarkPointerDown = markUi.onExprPointerDown
+const onChordMarkDblClick = markUi.onChordDblClick
+const onExprMarkDblClick = markUi.onExprDblClick
+
+const autoFixUi = useSheetAutoFixEpisode({
+  store,
+  isAutoOn: () => props.project.view.sheetAutoFixOverlaps === true,
+  onStatus: (message) => emit('autoFixStatus', message),
+})
 
 /** Title band reserved in the score (page 1 / strip). 0 when header off. */
 const titleBandPx = computed(() =>
@@ -206,17 +255,12 @@ function ensureScrollInBounds(): void {
 }
 
 /**
- * Media-bar ± time zoom.
- * Page mode: magnify the rendered page. Continuous: px-per-beat density.
+ * Media-bar ± time zoom → sheet display % (both layouts).
+ * Ctrl/Meta+wheel adjusts measure density (`sheetZoom`) instead.
  */
 function nudgeTimeZoom(delta: number): void {
-  if (isPageLayout.value) {
-    // Media bar uses ±2/±4 cell steps; map to ~10% page zoom steps.
-    const step = delta > 0 ? 0.1 : -0.1
-    emitPageViewZoom(pageViewZoom.value + step * Math.max(1, Math.round(Math.abs(delta) / 2)))
-    return
-  }
-  emitZoom(sheetZoom.value + delta)
+  const step = delta > 0 ? 0.1 : -0.1
+  emitPageViewZoom(pageViewZoom.value + step * Math.max(1, Math.round(Math.abs(delta) / 2)))
 }
 
 /**
@@ -464,6 +508,7 @@ async function rerender(): Promise<void> {
       systemGap: props.project.view.sheetSystemGap ?? 1,
       topMargin: props.project.view.sheetTopMargin ?? 1,
       lyricSize: props.project.view.sheetLyricSize ?? 12,
+      lyricWeight: props.project.view.sheetLyricWeight ?? 'normal',
       lyricOffsets: props.project.view.sheetLyricOffsets ?? {},
       lyricPartVisible: props.project.view.sheetLyricPartVisible ?? {},
       paddingScale: props.project.view.sheetPadding ?? 1,
@@ -509,6 +554,13 @@ function measure(): void {
 
 function onPointerDown(e: PointerEvent): void {
   if (e.button !== 0) return
+  // Marks own their pointer session — don't start a sheet pan.
+  if (
+    markUi.isMarkDragging() ||
+    (e.target as HTMLElement | null)?.closest?.('.sheet-mark')
+  ) {
+    return
+  }
   const wrap = wrapRef.value
   if (!wrap) return
   wrap.setPointerCapture(e.pointerId)
@@ -521,7 +573,7 @@ function onPointerDown(e: PointerEvent): void {
     gesture = {
       kind: 'pinch',
       startDist: pointerDistance(pts[0]!, pts[1]!),
-      startZoom: isPageLayout.value ? pageViewZoom.value : sheetZoom.value,
+      startZoom: pageViewZoom.value,
     }
     return
   }
@@ -558,11 +610,7 @@ function onPointerMove(e: PointerEvent): void {
     const dist = pointerDistance(pts[0]!, pts[1]!)
     if (gesture.startDist > 0) {
       const factor = dist / gesture.startDist
-      if (isPageLayout.value) {
-        emitPageViewZoom(gesture.startZoom * factor)
-      } else {
-        emitZoom(Math.round(gesture.startZoom * factor))
-      }
+      emitPageViewZoom(gesture.startZoom * factor)
     }
     return
   }
@@ -577,6 +625,7 @@ function onPointerMove(e: PointerEvent): void {
   }
 
   if (gesture.kind === 'pan') {
+    if (markUi.isMarkDragging()) return
     const dx = visualPxToLayoutPx(e.clientX - gesture.startClientX)
     const dy = visualPxToLayoutPx(e.clientY - gesture.startClientY)
     if (!gesture.moved && Math.hypot(dx, dy) > DRAG_SLOP) gesture.moved = true
@@ -587,6 +636,7 @@ function onPointerMove(e: PointerEvent): void {
 }
 
 function onPointerUp(e: PointerEvent): void {
+  const wasPan = gesture?.kind === 'pan' ? gesture : null
   pointers.delete(e.pointerId)
   if (pointers.size < 2 && gesture?.kind === 'pinch') gesture = null
   if (pointers.size === 0) gesture = null
@@ -595,16 +645,26 @@ function onPointerUp(e: PointerEvent): void {
   } catch {
     /* ignore */
   }
+  // Click (no drag): Alt-click selects a measure into the NLE strip; else clear mark selection.
+  if (wasPan && !wasPan.moved && e.button === 0) {
+    const local = localPoint(e)
+    if (local && e.altKey) {
+      const c = contentPointFromLocal(local)
+      selectMeasureAt(c.x, c.y, {
+        toggle: e.metaKey || e.ctrlKey,
+        extend: e.shiftKey,
+      })
+    } else if (!(e.target as HTMLElement | null)?.closest?.('.sheet-mark')) {
+      clearMarkSelection()
+    }
+  }
 }
 
 function onWheel(e: WheelEvent): void {
   e.preventDefault()
+  // Ctrl/Meta+wheel: measure density (px/beat). Plain wheel: display %.
   if (e.ctrlKey || e.metaKey) {
-    if (isPageLayout.value) {
-      emitPageViewZoom(pageViewZoom.value + (e.deltaY > 0 ? -0.08 : 0.08))
-    } else {
-      emitZoom(sheetZoom.value + (e.deltaY > 0 ? -4 : 4))
-    }
+    emitZoom(sheetZoom.value + (e.deltaY > 0 ? -4 : 4))
     return
   }
   if (e.shiftKey) {
@@ -615,22 +675,27 @@ function onWheel(e: WheelEvent): void {
     emit('scroll', clampScroll(scrollX.value + e.deltaX, scrollY.value).x, scrollY.value)
     return
   }
-  // Tall score: vertical pan. Short/centered score: zoom.
+  // Tall score: vertical pan. Short/centered score: display zoom.
   if (maxScrollY() > 0) {
     emit('scroll', scrollX.value, clampScroll(scrollX.value, scrollY.value + e.deltaY).y)
     return
   }
-  if (isPageLayout.value) {
-    emitPageViewZoom(pageViewZoom.value + (e.deltaY > 0 ? -0.08 : 0.08))
-    return
-  }
-  emitZoom(sheetZoom.value + (e.deltaY > 0 ? -3 : 3))
+  emitPageViewZoom(pageViewZoom.value + (e.deltaY > 0 ? -0.08 : 0.08))
 }
 
 type SheetExprMark =
-  | { kind: 'fermata'; left: number; top: number }
-  | { kind: 'tempo'; left: number; top: number; bpm: number }
+  | { id: string; source: 'tempo' | 'expr'; kind: 'fermata'; left: number; top: number }
   | {
+      id: string
+      source: 'tempo'
+      kind: 'tempo'
+      left: number
+      top: number
+      bpm: number
+    }
+  | {
+      id: string
+      source: 'expr'
       kind: 'rit' | 'accel'
       left: number
       top: number
@@ -640,31 +705,70 @@ type SheetExprMark =
       endBpm: number
     }
 
+function measurePatchAtTick(tick: number) {
+  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
+  const mi = Math.max(0, Math.floor(tick / Math.max(1, mLen)))
+  return {
+    mi,
+    patch: props.project.view.sheetMeasureLayout?.[mi],
+  }
+}
+
 const exprMarks = computed((): SheetExprMark[] => {
   const lay = layout.value
   if (!lay) return []
   const out: SheetExprMark[] = []
+  const globalDy = props.project.view.sheetExprOffsetY ?? 0
+  const rampScale = props.project.view.sheetRampBandScale ?? 1
 
   for (const m of props.project.tempoMarkers) {
     if (isRampStickyMarker(m.id)) continue
     const pt = lay.tickToPoint(m.tick)
-    out.push({ kind: 'tempo', left: pt.x, top: pt.y, bpm: m.bpm })
+    const { patch } = measurePatchAtTick(m.tick)
+    const dy = globalDy + (patch?.exprOffsetY ?? 0) + (m.layout?.dy ?? 0)
+    const dx = m.layout?.dx ?? 0
+    out.push({
+      id: m.id,
+      source: 'tempo',
+      kind: 'tempo',
+      left: pt.x + dx,
+      top: pt.y + dy,
+      bpm: m.bpm,
+    })
   }
 
   for (const ex of props.project.expressions) {
     if (ex.kind === 'fermata') {
       const pt = lay.tickToPoint(ex.tick)
-      out.push({ kind: 'fermata', left: pt.x, top: pt.y })
+      const { patch } = measurePatchAtTick(ex.tick)
+      const dy = globalDy + (patch?.exprOffsetY ?? 0) + (ex.layout?.dy ?? 0)
+      const dx = ex.layout?.dx ?? 0
+      out.push({
+        id: ex.id,
+        source: 'expr',
+        kind: 'fermata',
+        left: pt.x + dx,
+        top: pt.y + dy,
+      })
     } else {
       const a = lay.tickToPoint(ex.startTick)
       const b = lay.tickToPoint(ex.endTick)
-      // Stack above the system's chord marks so the mark never overlaps the notes.
-      const sys = lay.measures.find((m) => ex.startTick >= m.startTick && ex.startTick < m.endTick)
+      const sys = lay.measures.find(
+        (m) => ex.startTick >= m.startTick && ex.startTick < m.endTick,
+      )
       const chordRoom = lay.chordClearanceBySystem[sys?.systemIndex ?? 0] ?? 0
+      const { patch } = measurePatchAtTick(ex.startTick)
+      const dy =
+        globalDy +
+        (patch?.exprOffsetY ?? 0) +
+        (ex.layout?.dy ?? 0)
+      const dx = ex.layout?.dx ?? 0
       out.push({
+        id: ex.id,
+        source: 'expr',
         kind: ex.kind,
-        left: Math.min(a.x, b.x),
-        top: a.y - chordRoom - SHEET_RAMP_BAND * lay.sizeScale,
+        left: Math.min(a.x, b.x) + dx,
+        top: a.y - chordRoom - SHEET_RAMP_BAND * rampScale * lay.sizeScale + dy,
         width: Math.abs(b.x - a.x),
         label: ex.kind === 'rit' ? 'rit.' : 'accel.',
         startBpm: ex.startBpm,
@@ -675,17 +779,181 @@ const exprMarks = computed((): SheetExprMark[] => {
   return out
 })
 
+/** Chord mark geometry in paint space (matches supersampled layout). */
+const chordMarkPaintOpts = computed(() =>
+  sheetChordMarkLayoutOpts(props.project, {
+    paintMul: SHEET_SCREEN_RENDER_RATIO,
+  }),
+)
+
 const chordMarkBoxes = computed(() => {
   const lay = layout.value
   if (!lay) return []
   const spans = collectSheetChordMarkSpans(props.project, props.detectSegments)
-  // Base engraving coords — page-view zoom scales the whole scroller via CSS.
-  return buildSheetChordMarkBoxes(
-    lay,
-    spans,
-    sheetChordMarkLayoutOpts(props.project),
-  )
+  const opts = chordMarkPaintOpts.value
+  // Apply per-measure chordOffsetY by adjusting global offset per box after build.
+  const boxes = buildSheetChordMarkBoxes(lay, spans, opts)
+  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
+  return boxes.map((box) => {
+    const tick = box.startTick ?? 0
+    const mi = Math.max(0, Math.floor(tick / Math.max(1, mLen)))
+    const patch = props.project.view.sheetMeasureLayout?.[mi]
+    if (!patch?.chordOffsetY) return box
+    // Same paint/layout px as mark drag + autofix lifts.
+    return { ...box, top: box.top + patch.chordOffsetY }
+  })
 })
+
+function collectOverlapBoxes(): SheetOverlapBox[] {
+  const boxes: SheetOverlapBox[] = []
+  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
+  const paintMul = SHEET_SCREEN_RENDER_RATIO
+  const size = (props.project.view.sheetScoreScale ?? 1) * paintMul
+  const chordH = chordMarkPaintOpts.value.boxHeight
+  const lay = layout.value
+  for (const b of chordMarkBoxes.value) {
+    boxes.push({
+      id: `chord:${b.spanId ?? b.id}`,
+      left: b.left,
+      top: b.top,
+      width: b.width,
+      height: chordH,
+      kind: 'chord',
+      measureIndex: Math.max(0, Math.floor((b.startTick ?? 0) / Math.max(1, mLen))),
+    })
+  }
+  for (const m of exprMarks.value) {
+    const h = (m.kind === 'fermata' ? 36 : m.kind === 'tempo' ? 18 : 22) * size
+    const w = m.kind === 'rit' || m.kind === 'accel' ? m.width : 48 * size
+    const src =
+      m.source === 'tempo'
+        ? props.project.tempoMarkers.find((t) => t.id === m.id)
+        : props.project.expressions.find((e) => e.id === m.id)
+    const tick =
+      src && 'tick' in src
+        ? src.tick
+        : src && 'startTick' in src
+          ? src.startTick
+          : 0
+    boxes.push({
+      id: `${m.source}:${m.id}`,
+      left: m.left,
+      top: m.top,
+      width: w,
+      height: h,
+      kind: 'expr',
+      measureIndex: Math.max(0, Math.floor(tick / Math.max(1, mLen))),
+    })
+  }
+  // Top-of-staff collision band (matches engraver clearance better than a tall slab).
+  if (lay) {
+    const staffH = sheetStaffCollisionBandHeight(lay.systemBodyHeight)
+    for (const m of lay.measures) {
+      boxes.push({
+        id: `staff:${m.measureIndex}`,
+        left: m.x,
+        top: m.y,
+        width: m.width,
+        height: staffH,
+        kind: 'staff',
+        measureIndex: m.measureIndex,
+      })
+    }
+  }
+  return boxes
+}
+
+watch(
+  [chordMarkBoxes, exprMarks, layout],
+  () => {
+    const boxes = collectOverlapBoxes()
+    latestOverlapBoxes.value = boxes
+    const overlapped = listOverlappingMarkIds(boxes)
+    overlapMarkIds.value = overlapped
+    const overlappedSet = new Set(overlapped)
+    const trouble = new Set<number>()
+    for (const b of boxes) {
+      if (b.kind === 'staff') continue
+      if (!overlappedSet.has(b.id)) continue
+      if (typeof b.measureIndex === 'number') trouble.add(b.measureIndex)
+    }
+    const troubleList = [...trouble].sort((a, b) => a - b)
+    emit('update:troubleMeasureIndices', troubleList)
+    if (!troubleList.length) autoFixUi.reset()
+    autoFixUi.schedule(boxes, troubleList)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.project.view.sheetAutoFixOverlaps,
+  (on) => {
+    if (!on) autoFixUi.reset()
+  },
+)
+
+function runAutoFixOverlaps(onlyMeasures?: readonly number[]): boolean {
+  const boxes = latestOverlapBoxes.value.length
+    ? latestOverlapBoxes.value
+    : collectOverlapBoxes()
+  return autoFixUi.runManual(boxes, onlyMeasures)
+}
+
+const selectedMeasureHighlights = computed(() => {
+  const lay = layout.value
+  if (!lay || !selectedMeasureSet.value.size) return []
+  return lay.measures
+    .filter((m) => selectedMeasureSet.value.has(m.measureIndex))
+    .map((m) => ({
+      id: `sel-${m.measureIndex}`,
+      x: m.x,
+      y: m.y,
+      w: m.width,
+      h: lay.systemBodyHeight,
+    }))
+})
+
+function selectMeasureAt(
+  localX: number,
+  localY: number,
+  opts?: { toggle?: boolean; extend?: boolean },
+): boolean {
+  const lay = layout.value
+  if (!lay) return false
+  for (const m of lay.measures) {
+    if (
+      localX >= m.x &&
+      localX <= m.x + m.width &&
+      localY >= m.y &&
+      localY <= m.y + lay.systemBodyHeight
+    ) {
+      const cur = [...(props.selectedMeasureIndices ?? [])]
+      if (opts?.extend && cur.length) {
+        const a = cur[0]!
+        const lo = Math.min(a, m.measureIndex)
+        const hi = Math.max(a, m.measureIndex)
+        const next: number[] = []
+        for (let i = lo; i <= hi; i++) next.push(i)
+        emit('update:selectedMeasureIndices', next)
+      } else if (opts?.toggle) {
+        const set = new Set(cur)
+        if (set.has(m.measureIndex)) set.delete(m.measureIndex)
+        else set.add(m.measureIndex)
+        emit(
+          'update:selectedMeasureIndices',
+          [...set].sort((a, b) => a - b),
+        )
+      } else {
+        emit('update:selectedMeasureIndices', [m.measureIndex])
+      }
+      markSelection.value = null
+      return true
+    }
+  }
+  return false
+}
+
+const overlapCount = computed(() => overlapMarkIds.value.length)
 
 let ro: ResizeObserver | null = null
 
@@ -702,6 +970,8 @@ onMounted(() => {
 onUnmounted(() => {
   ro?.disconnect()
   window.removeEventListener('resize', measure)
+  markUi.dispose()
+  autoFixUi.reset()
   renderGen++
 })
 
@@ -734,6 +1004,7 @@ watch(
     props.project.view.sheetSystemGap,
     props.project.view.sheetTopMargin,
     props.project.view.sheetLyricSize,
+    props.project.view.sheetLyricWeight,
     props.project.view.sheetLyricOffsets,
     props.project.view.sheetLyricPartVisible,
     props.project.view.sheetShowEngravedHeader,
@@ -758,6 +1029,12 @@ watch(
     props.project.view.sheetShowDetectedChords,
     props.project.view.sheetChordMarkStyle,
     props.project.view.sheetChordLabelMode,
+    props.project.view.sheetChordGap,
+    props.project.view.sheetChordOffsetY,
+    props.project.view.sheetExprOffsetY,
+    props.project.view.sheetRampBandScale,
+    props.project.view.sheetChordMarkLayout,
+    props.project.view.sheetMeasureLayout,
     props.project.harmonySketch,
     props.detectSegments,
     props.project.expressions,
@@ -775,11 +1052,10 @@ watch(
   { deep: true },
 )
 
-// Page-view zoom is CSS-only — keep scroll in bounds when magnification changes.
+// Display zoom is CSS-only — keep scroll in bounds when magnification changes.
 watch(
   () => props.project.view.sheetPageViewZoom,
   () => {
-    if (!isPageLayout.value) return
     if (centerPadY.value > 0 && scrollY.value !== 0) {
       emit('scroll', scrollX.value, 0)
     }
@@ -791,6 +1067,10 @@ defineExpose({
   cssH,
   cssW,
   nudgeTimeZoom,
+  runAutoFixOverlaps,
+  getMarkSelection: () => markSelection.value,
+  clearMarkSelection,
+  nudgeSelected,
   /** Keep the playhead on-screen (same jump-scroll policy as the piano roll). */
   followPlayheadIntoView(tick: number, opts?: { focusRatio?: number }): void {
     const lay = layout.value
@@ -893,15 +1173,26 @@ defineExpose({
         <div ref="scoreHostRef" class="score-host" />
         <div class="expr-layer" aria-hidden="true">
           <div
-            v-for="(m, i) in exprMarks"
-            :key="i"
-            class="expr-mark"
-            :class="m.kind"
+            v-for="m in exprMarks"
+            :key="`ex-${m.id}`"
+            class="expr-mark sheet-mark"
+            :class="[
+              m.kind,
+              {
+                selected:
+                  markSelection?.kind === (m.source === 'tempo' ? 'tempo' : 'expr') &&
+                  markSelection.id === m.id,
+                overlap: overlapMarkIds.includes(`${m.source}:${m.id}`),
+              },
+            ]"
             :style="{
               left: `${m.left}px`,
               top: `${m.top}px`,
               width: m.kind === 'rit' || m.kind === 'accel' ? `${m.width}px` : undefined,
             }"
+            :title="tagRollTip('Drag to move · double-click to reset · arrows nudge')"
+            @pointerdown.stop="onExprMarkPointerDown(m, $event)"
+            @dblclick.stop="onExprMarkDblClick(m, $event)"
           >
             <span v-if="m.kind === 'fermata'" class="ferm">𝄐</span>
             <span v-else-if="m.kind === 'tempo'" class="tempo-mark">♩={{ m.bpm }}</span>
@@ -928,19 +1219,38 @@ defineExpose({
           <div
             v-for="box in chordMarkBoxes"
             :key="`tx-${box.id}`"
-            class="chord-mark-label"
-            :class="[box.variant, box.markStyle]"
+            class="chord-mark-label sheet-mark"
+            :class="[
+              box.variant,
+              box.markStyle,
+              {
+                selected:
+                  markSelection?.kind === 'chord' && markSelection.spanId === box.spanId,
+                overlap: overlapMarkIds.includes(`chord:${box.spanId}`),
+              },
+            ]"
             :style="{
               left: `${box.left}px`,
               top: `${box.top}px`,
-              width: box.markStyle === 'span' ? `${box.width}px` : 'max-content',
-              minWidth: box.markStyle === 'span' ? undefined : `${box.width}px`,
+              width: `${box.width}px`,
             }"
-            :title="box.label"
+            :title="tagRollTip(`${box.label} · drag to move · double-click to reset`)"
+            @pointerdown.stop="onChordMarkPointerDown(box, $event)"
+            @dblclick.stop="onChordMarkDblClick(box, $event)"
           >
             {{ box.label }}
           </div>
         </div>
+        <div
+          v-for="h in selectedMeasureHighlights"
+          :key="h.id"
+          class="measure-select"
+          :style="{
+            width: `${h.w}px`,
+            height: `${h.h}px`,
+            transform: `translate(${h.x}px, ${h.y}px)`,
+          }"
+        />
         <div
           v-for="h in playbackHighlights"
           :key="h.id"
@@ -977,6 +1287,23 @@ defineExpose({
       </footer>
     </div>
     <p v-if="renderError" class="err" role="alert">{{ renderError }}</p>
+    <div v-if="overlapCount > 0" class="overlap-banner" role="status">
+      {{ overlapCount }} overlap{{ overlapCount === 1 ? '' : 's' }} — click a mark to nudge
+    </div>
+    <div
+      v-if="markSelection"
+      class="mark-nudge"
+      role="toolbar"
+      aria-label="Nudge mark"
+    >
+      <button type="button" class="nudge-btn" title="Up" @click="nudgeSelected(0, -2)">↑</button>
+      <div class="nudge-mid">
+        <button type="button" class="nudge-btn" title="Left" @click="nudgeSelected(-2, 0)">←</button>
+        <button type="button" class="nudge-btn" title="Down" @click="nudgeSelected(0, 2)">↓</button>
+        <button type="button" class="nudge-btn" title="Right" @click="nudgeSelected(2, 0)">→</button>
+      </div>
+      <button type="button" class="nudge-done" @click="clearMarkSelection">Done</button>
+    </div>
   </div>
 </template>
 
@@ -1045,12 +1372,12 @@ defineExpose({
   justify-content: center;
   pointer-events: none;
 }
-.score-host :deep(.sheet-lyric-backdrop) { fill: #fff !important; stroke: none !important; }
+/* Lyric ink matches noteheads; weight from Format (Academico Bold + Bold stroke). */
 .score-host :deep(.sheet-lyric-lane),
-.score-host :deep(svg text[class*='annotation']) {
-  font-weight: 400 !important;
+.score-host :deep(.sheet-lyric-annotation),
+.score-host :deep(svg g[class*='annotation'] text) {
   font-style: normal !important;
-  fill: #6e6963 !important;
+  fill: #1a1a1a !important;
 }
 .meta-title {
   margin: 0;
@@ -1138,9 +1465,15 @@ defineExpose({
   text-rendering: geometricPrecision;
   shape-rendering: geometricPrecision;
 }
-.score-host :deep(svg text) {
+/* Keep notation text crisp; lyric Bold stroke is applied inline (sheet-lyric-weighted). */
+.score-host :deep(svg text:not(.sheet-lyric-lane):not(.sheet-lyric-annotation):not(.sheet-lyric-weighted)) {
   -webkit-text-stroke: 0 !important;
   font-synthesis: none !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.score-host :deep(svg text.sheet-lyric-lane),
+.score-host :deep(svg text.sheet-lyric-annotation) {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -1152,6 +1485,9 @@ defineExpose({
 }
 .expr-mark {
   position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 3;
 }
 .chord-mark-bg {
   position: absolute;
@@ -1189,7 +1525,27 @@ defineExpose({
   letter-spacing: 0.01em;
   line-height: 1.15;
   white-space: nowrap;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.sheet-mark {
+  cursor: grab;
+  touch-action: none;
+}
+.sheet-mark:active {
+  cursor: grabbing;
+}
+.sheet-mark.selected,
+.chord-mark-label.selected,
+.expr-mark.selected {
+  outline: 2px solid var(--accent, #2a6f97);
+  outline-offset: 1px;
+  z-index: 5;
+}
+.sheet-mark.overlap,
+.chord-mark-label.overlap,
+.expr-mark.overlap {
+  box-shadow: 0 0 0 2px color-mix(in srgb, #c45c26 70%, transparent);
 }
 .chord-mark-label.span {
   justify-content: center;
@@ -1290,6 +1646,16 @@ defineExpose({
   right: 0;
   transform: translateX(40%);
 }
+.measure-select {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 1;
+  background: color-mix(in srgb, var(--accent, #2a6f97) 12%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent, #2a6f97) 55%, transparent);
+}
 .playback-measure {
   position: absolute;
   top: 0;
@@ -1318,5 +1684,71 @@ defineExpose({
   color: #a33;
   font-size: 0.85rem;
   z-index: 4;
+}
+.overlap-banner {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 6;
+  padding: 0.35rem 0.55rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, #c45c26 18%, #fff);
+  border: 1px solid color-mix(in srgb, #c45c26 45%, transparent);
+  color: #5a2e12;
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+.mark-nudge {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel, #fff) 94%, #000);
+  border: 1px solid var(--border, #ccc);
+  box-shadow: 0 4px 16px color-mix(in srgb, #000 12%, transparent);
+}
+.nudge-mid {
+  display: flex;
+  gap: 0.25rem;
+  justify-content: center;
+}
+.nudge-btn,
+.nudge-done {
+  border: 1px solid var(--border, #ccc);
+  background: #fff;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+}
+.nudge-done.ghost {
+  background: transparent;
+}
+.nudge-title {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.nudge-hint {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--muted, #666);
+  max-width: 11rem;
+}
+.nudge-row {
+  display: grid;
+  grid-template-columns: 4rem 1fr;
+  gap: 0.35rem;
+  align-items: center;
+  font-size: 0.72rem;
+}
+.measure-inspector {
+  min-width: 11rem;
 }
 </style>

@@ -73,6 +73,7 @@ import {
   clampSheetFormat,
   clampSheetMeasureScale,
   clampSheetNoteSpacing,
+  normalizeSheetLyricWeight,
   SHEET_BEAT_STRETCH_MAX,
   SHEET_BEAT_STRETCH_MIN,
   SHEET_LYRIC_SIZE_MAX,
@@ -104,6 +105,18 @@ import {
   SHEET_SCORE_SCALE_MIN,
   SHEET_SCORE_SCALE_MAX,
 } from './sheetFormat'
+import {
+  normalizeSheetChordMarkLayout,
+  normalizeSheetMeasureLayout,
+  SHEET_CHORD_GAP_MAX,
+  SHEET_CHORD_GAP_MIN,
+  SHEET_CHORD_OFFSET_Y_MAX,
+  SHEET_CHORD_OFFSET_Y_MIN,
+  SHEET_EXPR_OFFSET_Y_MAX,
+  SHEET_EXPR_OFFSET_Y_MIN,
+  SHEET_RAMP_BAND_SCALE_MAX,
+  SHEET_RAMP_BAND_SCALE_MIN,
+} from './sheetMarkLayout'
 import {
   clampSheetPageDpi,
   clampSheetPageInches,
@@ -367,6 +380,7 @@ export function normalizeTagRollView(raw: unknown, parts: TagRollPart[]): TagRol
         TAG_ROLL_DEFAULT_VIEW.sheetLyricSize,
       ),
     ),
+    sheetLyricWeight: normalizeSheetLyricWeight(o.sheetLyricWeight),
     sheetLyricOffsets: normalizeSheetLyricOffsets(o.sheetLyricOffsets, parts),
     sheetLyricPartVisible: normalizeSheetLyricPartVisible(
       o.sheetLyricPartVisible,
@@ -391,6 +405,33 @@ export function normalizeTagRollView(raw: unknown, parts: TagRollPart[]): TagRol
         ? o.sheetChordLabelMode
         : TAG_ROLL_DEFAULT_VIEW.sheetChordLabelMode,
     sheetChordMarkStyle: normalizeSheetChordMarkStyle(o.sheetChordMarkStyle),
+    sheetChordGap: clampSheetFormat(
+      o.sheetChordGap,
+      SHEET_CHORD_GAP_MIN,
+      SHEET_CHORD_GAP_MAX,
+      TAG_ROLL_DEFAULT_VIEW.sheetChordGap,
+    ),
+    sheetChordOffsetY: clampSheetFormat(
+      o.sheetChordOffsetY,
+      SHEET_CHORD_OFFSET_Y_MIN,
+      SHEET_CHORD_OFFSET_Y_MAX,
+      TAG_ROLL_DEFAULT_VIEW.sheetChordOffsetY,
+    ),
+    sheetExprOffsetY: clampSheetFormat(
+      o.sheetExprOffsetY,
+      SHEET_EXPR_OFFSET_Y_MIN,
+      SHEET_EXPR_OFFSET_Y_MAX,
+      TAG_ROLL_DEFAULT_VIEW.sheetExprOffsetY,
+    ),
+    sheetRampBandScale: clampSheetFormat(
+      o.sheetRampBandScale,
+      SHEET_RAMP_BAND_SCALE_MIN,
+      SHEET_RAMP_BAND_SCALE_MAX,
+      TAG_ROLL_DEFAULT_VIEW.sheetRampBandScale,
+    ),
+    sheetChordMarkLayout: normalizeSheetChordMarkLayout(o.sheetChordMarkLayout),
+    sheetMeasureLayout: normalizeSheetMeasureLayout(o.sheetMeasureLayout),
+    sheetAutoFixOverlaps: o.sheetAutoFixOverlaps === true,
     sheetShowEngravedHeader:
       o.sheetShowEngravedHeader === undefined
         ? TAG_ROLL_DEFAULT_VIEW.sheetShowEngravedHeader

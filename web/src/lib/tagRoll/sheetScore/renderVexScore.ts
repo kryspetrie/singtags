@@ -15,7 +15,15 @@ import {
   vexMusicFontName,
   vexTextFontName,
 } from '../sheetFonts'
-import { SHEET_STAFF_LINE_MAX, SHEET_STAFF_LINE_MIN, clampSheetFormat } from '../sheetFormat'
+import {
+  SHEET_STAFF_LINE_MAX,
+  SHEET_STAFF_LINE_MIN,
+  clampSheetFormat,
+  normalizeSheetLyricWeight,
+  sheetLyricWeightAnnotation,
+  sheetLyricWeightCss,
+  sheetLyricWeightStrokePx,
+} from '../sheetFormat'
 import {
   SHEET_PAGE_GAP_PX,
   sheetPageHeightPx,
@@ -27,6 +35,7 @@ import type {
   TagRollProject,
   TagRollSheetLayout,
   TagRollSheetMeasureSizing,
+  TagRollSheetLyricWeight,
   TagRollSheetMusicFont,
   TagRollSheetStaveGap,
   TagRollSheetTextFont,
@@ -56,6 +65,7 @@ import {
 import { buildSheetRhythm, type SheetRhythmEvent } from './rhythmLayout'
 import { staffCrossoverNoteIds } from './sheetCrossover'
 import {
+  applyAnnotationLyricWeightStyle,
   drawStraightLyricLanes,
   sheetLyricSystemPads,
   staveGapSpaces,
@@ -155,11 +165,15 @@ export function ensureVexFonts(music = 'Bravura', text = 'Academico'): Promise<v
   if (fontsReady && fontsKey === key) return fontsReady
   fontsKey = key
   fontsReady = (async () => {
-    const { configureSheetFontHost } = await import('../sheetFontAssets')
+    const { configureSheetFontHost, ensureAcademicoCssFontFaces } = await import(
+      '../sheetFontAssets'
+    )
     configureSheetFontHost()
     // happy-dom / some test envs lack FontFace — still set module fonts.
     if (typeof FontFace !== 'undefined') {
       await VexFlow.loadFonts(music, text)
+      // Straight lyric SVG text needs Academico bold as a CSS face (weight UI).
+      await ensureAcademicoCssFontFaces()
     }
     VexFlow.setFonts(music, text)
   })()
@@ -225,6 +239,8 @@ export async function renderVexSheetScore(opts: {
   topMargin?: number
   /** Lyric font size (px). */
   lyricSize?: number
+  /** Lyric font weight. */
+  lyricWeight?: TagRollSheetLyricWeight
   /** Per-part lyric nudges (textLine units). Missing part visibility = shown. */
   lyricOffsets?: Readonly<Record<string, number>>
   lyricPartVisible?: Readonly<Record<string, boolean>>
@@ -262,7 +278,7 @@ export async function renderVexSheetScore(opts: {
   scoreScale?: number
   /** Detected chord segments for sheet chord clearance (viewport / export). */
   chordDetectSegments?: readonly SheetChordDetectSegment[]
-  /** Include Sketch+Detected whenever data exists (PDF / print). */
+  /** Include Sketch+Detected whenever data exists (tests only; print honors toggles). */
   chordForceInclude?: boolean
 }): Promise<VexScoreLayoutResult> {
   const musicId = normalizeSheetMusicFont(opts.musicFont)
@@ -288,6 +304,10 @@ export async function renderVexSheetScore(opts: {
     opts.scoreScale ?? opts.engravingScale ?? 1,
   )
   const lyricFontPx = Math.round(opts.lyricSize ?? DEFAULT_LYRIC_FONT_PX)
+  const lyricWeight = normalizeSheetLyricWeight(opts.lyricWeight)
+  const lyricWeightCss = sheetLyricWeightCss(lyricWeight)
+  const lyricWeightAnn = sheetLyricWeightAnnotation(lyricWeight)
+  const lyricWeightStroke = sheetLyricWeightStrokePx(lyricWeight, lyricFontPx)
   const lyricOffsets = opts.lyricOffsets ?? {}
   const lyricPartVisible = opts.lyricPartVisible ?? {}
   const lyricPartOn = (partId: string) => lyricPartVisible[partId] !== false
@@ -515,8 +535,15 @@ export async function renderVexSheetScore(opts: {
     chordClearance.length,
     ...[...rampSystems].map((si) => si + 1),
   )
+  const rampBandScale = Math.max(
+    0.5,
+    Math.min(2.5, project.view.sheetRampBandScale ?? 1),
+  )
+  const exprLift = Math.max(0, -(project.view.sheetExprOffsetY ?? 0)) / Math.max(1e-6, sizeScale)
   const systemClearance = Array.from({ length: systemCountForClearance }, (_, si) =>
-    (chordClearance[si] ?? 0) + (rampSystems.has(si) ? SHEET_RAMP_BAND : 0),
+    (chordClearance[si] ?? 0) +
+      (rampSystems.has(si) ? SHEET_RAMP_BAND * rampBandScale : 0) +
+      exprLift,
   )
   stackSheetSystems(places, {
     systemBodyHeight,
@@ -637,6 +664,7 @@ export async function renderVexSheetScore(opts: {
           openTies,
           spellAt,
           pl.systemIndex,
+          lyricWeightAnn,
         )
         notes = fillMeasureIfEmpty(
           factory,
@@ -762,11 +790,23 @@ export async function renderVexSheetScore(opts: {
 
   factory.draw()
   const placedFlat = placedByMeasure.flat()
-  // Lyrics (white boxes under staff lines) then raise notes; overlays stay on top.
+  // Straight lyric lanes under notes; HTML chord/expr overlays stay on top.
   if (straightLyrics) {
     drawStraightLyricLanes(host, placedFlat, {
-      fontPx: lyricFontPx, linePx, stemLength, fontFamily: vexTextFontName(textId),
-      offsets: lyricOffsets, partVisible: lyricPartOn,
+      fontPx: lyricFontPx,
+      linePx,
+      stemLength,
+      fontFamily: vexTextFontName(textId),
+      fontWeight: lyricWeightCss,
+      weightStrokePx: lyricWeightStroke,
+      offsets: lyricOffsets,
+      partVisible: lyricPartOn,
+    })
+  } else if (showLyrics) {
+    applyAnnotationLyricWeightStyle(host, {
+      fontPx: lyricFontPx,
+      fontWeight: lyricWeightCss,
+      weightStrokePx: lyricWeightStroke,
     })
   }
   drawMelodyHandoffLines(host, placedFlat, resolveMelodyPasses(project))

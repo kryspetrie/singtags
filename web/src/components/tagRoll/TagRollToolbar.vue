@@ -833,16 +833,16 @@ onUnmounted(() => {
       </button>
 
       <div
-        v-if="isView && project.view.scoreSurface === 'sheet' && project.view.sheetLayout === 'page'"
+        v-if="isView && project.view.scoreSurface === 'sheet'"
         class="page-zoom"
         role="group"
-        aria-label="Page zoom"
+        aria-label="Sheet zoom"
       >
         <button
           type="button"
           class="btn sm page-zoom-btn"
-          :title="tagRollTip('Zoom out on the rendered page')"
-          aria-label="Zoom out page"
+          :title="tagRollTip('Zoom out (display magnification)')"
+          aria-label="Zoom out"
           @click.stop="store.nudgeSheetPageViewZoom(-0.1)"
         >
           −
@@ -850,7 +850,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="page-zoom-pct"
-          :title="tagRollTip('Reset page zoom to 100%')"
+          :title="tagRollTip('Reset zoom to 100%')"
           @click.stop="store.setSheetPageViewZoom(1)"
         >
           {{ pageZoomPct }}%
@@ -858,8 +858,8 @@ onUnmounted(() => {
         <button
           type="button"
           class="btn sm page-zoom-btn"
-          :title="tagRollTip('Zoom in on the rendered page')"
-          aria-label="Zoom in page"
+          :title="tagRollTip('Zoom in (display magnification)')"
+          aria-label="Zoom in"
           @click.stop="store.nudgeSheetPageViewZoom(0.1)"
         >
           +

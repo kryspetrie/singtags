@@ -29,6 +29,9 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
   const chordsLaneFocused = deps.chordsLaneFocused
   const clearNoteSelection = lazyFn(() => deps.clearNoteSelection)
   const current = deps.current
+  const markSheetMeasuresDirtyFromTickRange = lazyFn(
+    () => deps.markSheetMeasuresDirtyFromTickRange,
+  )
   const patchProject = lazyFn(() => deps.patchProject)
   const pushHistory = lazyFn(() => deps.pushHistory)
   const scheduleSave = lazyFn(() => deps.scheduleSave)
@@ -38,7 +41,14 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
   const selectedSketchSpans = deps.selectedSketchSpans
   const sketchClipboard = deps.sketchClipboard
 
+  function dirtyChordSpan(startTick: number, endTick: number): void {
+    markSheetMeasuresDirtyFromTickRange(startTick, Math.max(startTick + 1, endTick))
+  }
+
   function setHarmonySketch(spans: HarmonySketchSpan[]): void {
+    const prev = current.value?.harmonySketch ?? []
+    for (const s of prev) dirtyChordSpan(s.startTick, s.endTick)
+    for (const s of spans) dirtyChordSpan(s.startTick, s.endTick)
     patchProject({ harmonySketch: sortSpans(spans) })
   }
 
@@ -100,6 +110,7 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
       lengthTicks,
       updatedAt: svc().clock.now(),
     }
+    dirtyChordSpan(opts.startTick, opts.endTick)
     scheduleSave()
     return id
   }
@@ -120,6 +131,8 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
   function removeHarmonySketchSpan(id: string): void {
     const p = current.value
     if (!p) return
+    const hit = (p.harmonySketch ?? []).find((s: any) => s.id === id)
+    if (hit) dirtyChordSpan(hit.startTick, hit.endTick)
     patchProject({ harmonySketch: removeSketchSpan(p.harmonySketch ?? [], id) })
     selectedSketchSpanIds.value = selectedSketchSpanIds.value.filter((x: any) => x !== id)
   }
@@ -134,6 +147,7 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     const p = current.value
     if (!p) return
     pushHistory()
+    dirtyChordSpan(removal.startTick, removal.endTick)
     patchProject({
       harmonySketch: absorbHarmonySpanRemoval(p.harmonySketch ?? [], removal, adjacent),
     })
@@ -184,7 +198,11 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     const ids = [...selectedSketchSpanIds.value]
     pushHistory()
     let sketch = current.value?.harmonySketch ?? []
-    for (const id of ids) sketch = removeSketchSpan(sketch, id)
+    for (const id of ids) {
+      const hit = sketch.find((s: any) => s.id === id)
+      if (hit) dirtyChordSpan(hit.startTick, hit.endTick)
+      sketch = removeSketchSpan(sketch, id)
+    }
     patchProject({ harmonySketch: sketch })
     selectedSketchSpanIds.value = []
     return true
@@ -199,6 +217,7 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     let sketch = p.harmonySketch ?? []
     const created: string[] = []
     for (const s of placed) {
+      dirtyChordSpan(s.startTick, s.endTick)
       sketch = upsertSketchSpan(sketch, {
         startTick: s.startTick,
         endTick: s.endTick,
@@ -233,6 +252,7 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     const removals = [...(opts?.removals ?? [])].sort((a, b) => b.startTick - a.startTick)
     if (removals.length) {
       for (const rem of removals) {
+        dirtyChordSpan(rem.startTick, rem.endTick)
         sketch = absorbHarmonySpanRemoval(
           sketch,
           { id: rem.id, startTick: rem.startTick, endTick: rem.endTick },
@@ -240,7 +260,11 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
         )
       }
     } else {
-      for (const id of selectedSketchSpanIds.value) sketch = removeSketchSpan(sketch, id)
+      for (const id of selectedSketchSpanIds.value) {
+        const hit = sketch.find((s: any) => s.id === id)
+        if (hit) dirtyChordSpan(hit.startTick, hit.endTick)
+        sketch = removeSketchSpan(sketch, id)
+      }
     }
     patchProject({ harmonySketch: sketch })
     selectedSketchSpanIds.value = []
@@ -259,9 +283,11 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     if (!next) return null
     const right = next.find((s) => s.startTick === Math.round(tick) && s.id !== id)
     pushHistory()
+    const leftStill = next.find((s) => s.id === id)
+    if (leftStill) dirtyChordSpan(leftStill.startTick, leftStill.endTick)
+    if (right) dirtyChordSpan(right.startTick, right.endTick)
     patchProject({ harmonySketch: next })
     // Keep both halves selected so the cut is obvious; focus stays at playhead.
-    const leftStill = next.find((s) => s.id === id)
     selectedSketchSpanIds.value = [leftStill?.id, right?.id].filter(Boolean) as string[]
     chordsLaneFocused.value = true
     return right?.id ?? null
@@ -277,6 +303,8 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     for (const payload of payloads) {
       const hit = sketch.find((s: any) => s.id === payload.id)
       if (!hit) continue
+      dirtyChordSpan(hit.startTick, hit.endTick)
+      dirtyChordSpan(payload.startTick, payload.endTick)
       sketch = upsertSketchSpan(sketch, {
         ...hit,
         startTick: payload.startTick,

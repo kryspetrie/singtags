@@ -28,6 +28,48 @@ export function configureSheetFontHost(): void {
   VexFont.HOST_URL = local
 }
 
+let academicoFacesReady: Promise<void> | null = null
+
+/**
+ * Register Academico regular + bold as document FontFaces so SVG lyric
+ * `font-weight: 500/700` resolves (VexFlow only loads the regular face for engraving).
+ */
+export function ensureAcademicoCssFontFaces(): Promise<void> {
+  if (academicoFacesReady) return academicoFacesReady
+  academicoFacesReady = (async () => {
+    if (typeof FontFace === 'undefined' || typeof document === 'undefined') return
+    configureSheetFontHost()
+    const regular = sheetFontFileUrl('academico/academico.woff2')
+    const bold = sheetFontFileUrl('academico/academico-bold.woff2')
+    // Only Regular + Bold files exist. Medium and Bold both use 700; Bold adds stroke.
+    const specs: Array<{ src: string; weight: string }> = [
+      { src: regular, weight: '400' },
+      { src: bold, weight: '700' },
+    ]
+    await Promise.all(
+      specs.map(async ({ src, weight }) => {
+        try {
+          const face = new FontFace('Academico', `url("${src}")`, {
+            style: 'normal',
+            weight,
+            display: 'block',
+          })
+          await face.load()
+          document.fonts.add(face)
+        } catch {
+          /* missing asset / happy-dom — lyric weight may fall back */
+        }
+      }),
+    )
+  })()
+  return academicoFacesReady
+}
+
+/** @internal test helper */
+export function resetAcademicoCssFontFacesForTests(): void {
+  academicoFacesReady = null
+}
+
 /** Resolve a VexFlow Font.FILES-relative path (e.g. bravura/bravura.woff2). */
 export function sheetFontFileUrl(relPath: string): string {
   return `${sheetFontHostUrl()}${relPath.replace(/^\//, '')}`

@@ -49,13 +49,25 @@ export function normalizeTimeSignature(raw: unknown): TagRollTimeSignature {
   return { numerator, denominator }
 }
 
+function normalizeMarkLayout(raw: unknown): TagRollTempoMarker['layout'] {
+  if (!raw || typeof raw !== 'object') return undefined
+  const o = raw as Record<string, unknown>
+  const dx = Number(o.dx)
+  const dy = Number(o.dy)
+  const out: NonNullable<TagRollTempoMarker['layout']> = {}
+  if (Number.isFinite(dx) && dx !== 0) out.dx = Math.max(-80, Math.min(80, Math.round(dx)))
+  if (Number.isFinite(dy) && dy !== 0) out.dy = Math.max(-80, Math.min(80, Math.round(dy)))
+  return Object.keys(out).length ? out : undefined
+}
+
 export function normalizeTempoMarker(raw: unknown): TagRollTempoMarker | null {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
   if (!o) return null
   const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim() : allocatePrefixedId('trt')
   const tick = Math.max(0, Math.round(Number(o.tick) || 0))
   const bpm = Math.max(20, Math.min(320, Math.round(Number(o.bpm) || TAG_ROLL_DEFAULT_BPM)))
-  return { id, tick, bpm }
+  const layout = normalizeMarkLayout(o.layout)
+  return layout ? { id, tick, bpm, layout } : { id, tick, bpm }
 }
 
 export function normalizeExpression(raw: unknown): TagRollExpression | null {
@@ -63,6 +75,7 @@ export function normalizeExpression(raw: unknown): TagRollExpression | null {
   if (!o) return null
   const kind = o.kind
   const id = typeof o.id === 'string' && o.id.trim() ? o.id.trim() : allocatePrefixedId('tre')
+  const layout = normalizeMarkLayout(o.layout)
   if (kind === 'fermata') {
     return {
       id,
@@ -70,6 +83,7 @@ export function normalizeExpression(raw: unknown): TagRollExpression | null {
       tick: Math.max(0, Math.round(Number(o.tick) || 0)),
       holdTicks: Math.max(1, Math.round(Number(o.holdTicks) || TAG_ROLL_PPQ)),
       gapTicks: Math.max(0, Math.round(Number(o.gapTicks) || TAG_ROLL_PPQ / 2)),
+      ...(layout ? { layout } : {}),
     }
   }
   if (kind === 'rit' || kind === 'accel') {
@@ -79,7 +93,15 @@ export function normalizeExpression(raw: unknown): TagRollExpression | null {
     if (endTick === startTick) endTick = startTick + TAG_ROLL_PPQ
     const startBpm = Math.max(20, Math.min(320, Math.round(Number(o.startBpm) || TAG_ROLL_DEFAULT_BPM)))
     const endBpm = Math.max(20, Math.min(320, Math.round(Number(o.endBpm) || startBpm)))
-    return { id, kind, startTick, endTick, startBpm, endBpm }
+    return {
+      id,
+      kind,
+      startTick,
+      endTick,
+      startBpm,
+      endBpm,
+      ...(layout ? { layout } : {}),
+    }
   }
   return null
 }

@@ -1,7 +1,7 @@
 {
   "schema": "singtags.tagRoll.project.v1",
   "id": "seed-polecat-mixed-90011",
-  "title": "Polecat mixed \u00b7 Down By The Old Mill Stream",
+  "title": "Polecat mixed · Down By The Old Mill Stream",
   "subtitle": "Words & Music by Tell Taylor Society Arrangement",
   "composer": "",
   "arranger": "",
@@ -33,6 +33,12 @@
   "expressions": [],
   "soundEngine": "synth",
   "pitchPipeSoundId": "mellow",
+  "soundfontId": "ydp-grand",
+  "soundfontPatch": {
+    "bankMSB": 0,
+    "bankLSB": 0,
+    "program": 0
+  },
   "blowPitchEnabled": false,
   "metronomeEnabled": false,
   "metronomeSwing": true,
@@ -1693,8 +1699,260 @@
       "durationTicks": 480
     }
   ],
+  "tuplets": [],
   "melodyPasses": [],
-  "harmonySketch": [],
+  "harmonySketch": [
+    {
+      "id": "sk_tSIrQ7H49a",
+      "startTick": 1440,
+      "endTick": 2880,
+      "rootPc": 0,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_RTgdmWJxkr",
+      "startTick": 2880,
+      "endTick": 4320,
+      "rootPc": 6,
+      "quality": "dim7",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_D2a0rLQ89W",
+      "startTick": 4320,
+      "endTick": 6240,
+      "rootPc": 7,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_GDL4tbvLGW",
+      "startTick": 7200,
+      "endTick": 8640,
+      "rootPc": 9,
+      "quality": "madd6",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_3CRSnO1LbI",
+      "startTick": 8640,
+      "endTick": 10080,
+      "rootPc": 7,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_pqK92NZJnI",
+      "startTick": 10080,
+      "endTick": 12000,
+      "rootPc": 0,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_Nbzn3nTGLz",
+      "startTick": 12960,
+      "endTick": 14400,
+      "rootPc": 0,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_YirHPu8xnH",
+      "startTick": 14400,
+      "endTick": 15840,
+      "rootPc": 4,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_5Oedjeedgf",
+      "startTick": 15840,
+      "endTick": 17760,
+      "rootPc": 5,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_8On7iPA1AT",
+      "startTick": 18720,
+      "endTick": 20160,
+      "rootPc": 7,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_O3a9Fu1Mzc",
+      "startTick": 20160,
+      "endTick": 21600,
+      "rootPc": 5,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_qHii79IYs6",
+      "startTick": 21600,
+      "endTick": 23520,
+      "rootPc": 0,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_vPHDXAHSmE",
+      "startTick": 25920,
+      "endTick": 27360,
+      "rootPc": 6,
+      "quality": "dim7",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_BxVhYUh1Bf",
+      "startTick": 27360,
+      "endTick": 29280,
+      "rootPc": 5,
+      "quality": "sixth",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_kQM5B5bdod",
+      "startTick": 31680,
+      "endTick": 33120,
+      "rootPc": 7,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_5kVY929FQq",
+      "startTick": 33120,
+      "endTick": 35040,
+      "rootPc": 0,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_6RuORfai7D",
+      "startTick": 40800,
+      "endTick": 41280,
+      "rootPc": 9,
+      "quality": "aug",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_23OmEZ9olX",
+      "startTick": 41280,
+      "endTick": 41760,
+      "rootPc": 9,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_AL4pHIMaOF",
+      "startTick": 41760,
+      "endTick": 43200,
+      "rootPc": 2,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_RJdf4W9GxA",
+      "startTick": 43200,
+      "endTick": 44640,
+      "rootPc": 7,
+      "quality": "sixth",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_fWNqIjbgrn",
+      "startTick": 44640,
+      "endTick": 46080,
+      "rootPc": 0,
+      "quality": "major",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_sKZYl85RQv",
+      "startTick": 46080,
+      "endTick": 46560,
+      "rootPc": 9,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_LLwXRmGztM",
+      "startTick": 48960,
+      "endTick": 49920,
+      "rootPc": 7,
+      "quality": "sixth",
+      "source": "user",
+      "locked": true,
+      "pillar": false
+    },
+    {
+      "id": "sk_vTEOqKKdn4",
+      "startTick": 49920,
+      "endTick": 50400,
+      "rootPc": 7,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    },
+    {
+      "id": "sk_VWiiZqGyPs",
+      "startTick": 50400,
+      "endTick": 53280,
+      "rootPc": 5,
+      "quality": "seventh",
+      "source": "user",
+      "locked": true,
+      "pillar": true
+    }
+  ],
   "localEntryId": null,
   "view": {
     "cellW": 28,
@@ -1714,9 +1972,12 @@
     "scoreSurface": "sheet",
     "sheetZoom": 40,
     "sheetShowLyrics": true,
+    "sheetStraightLyrics": true,
     "sheetLayout": "page",
     "sheetMeasureSizing": "dynamic",
+    "sheetFullJustify": true,
     "sheetNoteColors": false,
+    "sheetShowCrossoverMarks": true,
     "sheetStaveGap": "tight",
     "sheetMeasureScale": 1,
     "sheetNoteSpacing": 1,
@@ -1725,12 +1986,25 @@
     "sheetSystemGap": 0.65,
     "sheetTopMargin": 0.85,
     "sheetLyricSize": 11,
+    "sheetLyricWeight": "normal",
     "sheetLyricOffsets": {},
+    "sheetLyricPartVisible": {},
     "sheetPlaybackHighlight": true,
     "sheetShowSketchChords": false,
     "sheetShowDetectedChords": true,
     "sheetChordLabelMode": "name",
     "sheetChordMarkStyle": "boxed",
+    "sheetChordGap": 1,
+    "sheetChordOffsetY": 0,
+    "sheetExprOffsetY": 0,
+    "sheetRampBandScale": 1,
+    "sheetChordMarkLayout": {},
+    "sheetMeasureLayout": {
+      "0": {
+        "exprOffsetY": -19
+      }
+    },
+    "sheetAutoFixOverlaps": false,
     "sheetShowEngravedHeader": true,
     "sheetShowEngravedFooter": true,
     "sheetPadding": 1,
@@ -1751,6 +2025,7 @@
     "sheetMusicFont": "bravura",
     "sheetTextFont": "academico",
     "sheetStaffLineWeight": 1,
+    "sheetStemLength": 0.8,
     "sheetPartNames": false,
     "sheetFormatByLayout": {
       "continuous": {
@@ -1795,5 +2070,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 1792097592718,
-  "updatedAt": 1792529317991
+  "updatedAt": 1796416583105
 }

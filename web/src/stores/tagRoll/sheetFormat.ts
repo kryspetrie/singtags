@@ -4,14 +4,17 @@ import { lazyFn, type StoreDeps } from './deps'
 
 import type {
   TagRollSheetLayout,
+  TagRollSheetLyricWeight,
   TagRollSheetMeasureSizing,
   TagRollSheetMusicFont,
   TagRollSheetStaveGap,
   TagRollSheetTextFont,
+  TagRollViewPrefs,
 } from '../../lib/tagRoll/types'
 
 import {
   TAG_ROLL_DEFAULT_VIEW,
+  TAG_ROLL_PPQ,
   TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MAX,
   TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MIN,
   TAG_ROLL_SHEET_ZOOM_MAX,
@@ -55,7 +58,47 @@ import {
   SHEET_ENGRAVING_SCALE_MAX,
   SHEET_SCORE_SCALE_MIN,
   SHEET_SCORE_SCALE_MAX,
+  normalizeSheetLyricWeight,
 } from '../../lib/tagRoll/sheetFormat'
+
+import {
+  normalizeSheetMarkLayoutOffset,
+  patchChordMarkLayoutMap,
+  SHEET_CHORD_GAP_MAX,
+  SHEET_CHORD_GAP_MIN,
+  SHEET_CHORD_OFFSET_Y_MAX,
+  SHEET_CHORD_OFFSET_Y_MIN,
+  SHEET_EXPR_OFFSET_Y_MAX,
+  SHEET_EXPR_OFFSET_Y_MIN,
+  SHEET_RAMP_BAND_SCALE_MAX,
+  SHEET_RAMP_BAND_SCALE_MIN,
+  type SheetMarkLayoutOffset,
+  type SheetMeasureLayoutPatch,
+  normalizeSheetMeasureLayout,
+  alignSheetMeasureLayoutField,
+  matchSheetMeasureLayoutToFirst,
+} from '../../lib/tagRoll/sheetMarkLayout'
+
+import type { SheetMarkSel } from '../../lib/tagRoll/sheetMarkLayoutApi'
+
+import {
+  autoSpaceSheetMarks as runAutoSpaceSheetMarks,
+  averageProposedMeasureLiftPx,
+  promoteUniformMeasureLiftsToGlobal,
+  proposeSheetGlobalBaselineFromPressure,
+  proposeSheetMeasureOverlapFixes,
+  sheetMeasureFixPatchesChanged,
+  type SheetOverlapBox,
+} from '../../lib/tagRoll/sheetAutoSpace'
+
+import {
+  measureIndicesForTickRange,
+  mergeMeasureIndexSets,
+  projectMeasureCount,
+  sheetAutoFixScope,
+} from '../../lib/tagRoll/sheetDirtyMeasures'
+
+import { ref } from 'vue'
 
 import {
   clearSheetFormatCustomDefault,
@@ -80,14 +123,78 @@ import {
 export function createTagRollSheetFormatActions(deps: StoreDeps) {
 
   const current = deps.current
-  const patchView = lazyFn(() => deps.patchView)
+  const patchViewRaw = lazyFn(() => deps.patchView)
+  const pushFormatHistory = lazyFn(() => deps.pushFormatHistory)
+  const beginFormatGesture = lazyFn(() => deps.beginFormatGesture)
+  const endFormatGesture = lazyFn(() => deps.endFormatGesture)
+  const withoutHistory = lazyFn(() => deps.withoutHistory)
+
+  /** Engraving mutations — one undo step (coalesced during format gestures). */
+  function patchEngraving(patch: Partial<TagRollViewPrefs>): void {
+    pushFormatHistory()
+    patchViewRaw(patch)
+  }
+
+  /** Ephemeral: measures touched by note/lyric/chord/mark edits since last autofix. */
+  const sheetDirtyMeasureIndices =
+    (deps.sheetDirtyMeasureIndices as
+      | ReturnType<typeof ref<number[]>>
+      | undefined) ?? ref<number[]>([])
+  deps.sheetDirtyMeasureIndices = sheetDirtyMeasureIndices
+
+  /** Ephemeral: measures last written by autofix (NLE “auto” badge). */
+  const lastAutoFixMeasureIndices =
+    (deps.lastAutoFixMeasureIndices as
+      | ReturnType<typeof ref<number[]>>
+      | undefined) ?? ref<number[]>([])
+  deps.lastAutoFixMeasureIndices = lastAutoFixMeasureIndices
+
+  function peekSheetDirtyMeasures(): number[] {
+    return [...sheetDirtyMeasureIndices.value]
+  }
+
+  function peekLastAutoFixMeasures(): number[] {
+    return [...lastAutoFixMeasureIndices.value]
+  }
+
+  function clearSheetDirtyMeasures(): void {
+    sheetDirtyMeasureIndices.value = []
+  }
+
+  function markSheetMeasuresDirty(indices: readonly number[]): void {
+    if (!indices.length) return
+    sheetDirtyMeasureIndices.value = mergeMeasureIndexSets(
+      sheetDirtyMeasureIndices.value,
+      indices,
+    )
+  }
+
+  function markSheetMeasuresDirtyFromTickRange(
+    startTick: number,
+    endTick: number,
+  ): void {
+    const p = current.value
+    if (!p) return
+    markSheetMeasuresDirty(
+      measureIndicesForTickRange(
+        startTick,
+        endTick,
+        p.timeSignature,
+        p.ppq ?? TAG_ROLL_PPQ,
+        {
+          neighborPad: 1,
+          measureCount: projectMeasureCount(p),
+        },
+      ),
+    )
+  }
 
   function setSheetZoom(sheetZoom: number): void {
     const z = Math.max(
       TAG_ROLL_SHEET_ZOOM_MIN,
       Math.min(TAG_ROLL_SHEET_ZOOM_MAX, Math.round(sheetZoom)),
     )
-    patchView({ sheetZoom: z })
+    patchViewRaw({ sheetZoom: z })
   }
 
   function setSheetPageViewZoom(sheetPageViewZoom: number): void {
@@ -99,7 +206,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
         Number.isFinite(raw) ? raw : 1,
       ),
     )
-    patchView({ sheetPageViewZoom: Math.round(z * 100) / 100 })
+    patchViewRaw({ sheetPageViewZoom: Math.round(z * 100) / 100 })
   }
 
   function nudgeSheetPageViewZoom(delta: number): void {
@@ -108,7 +215,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetShowLyrics(on: boolean): void {
-    patchView({ sheetShowLyrics: on })
+    patchEngraving({ sheetShowLyrics: on })
   }
 
   function setSheetLayout(sheetLayout: TagRollSheetLayout): void {
@@ -118,48 +225,71 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     const from = sheetFormatViewKey(p.view.sheetLayout)
     const to = sheetFormatViewKey(next)
     if (from === to) {
-      patchView({ sheetLayout: next })
+      patchEngraving({ sheetLayout: next })
       return
     }
-    // Keep Continuous and Page Format settings independent.
-    const byLayout = {
-      continuous: p.view.sheetFormatByLayout?.continuous,
-      page: p.view.sheetFormatByLayout?.page,
-      [from]: { ...snapshotSheetFormat(p.view) },
+    // Keep Continuous and Page Format settings independent — one undo step.
+    // Chord visibility is document-level (same marks in Continuous, Page, Print).
+    const chordVisibility = {
+      sheetShowSketchChords: p.view.sheetShowSketchChords === true,
+      sheetShowDetectedChords: p.view.sheetShowDetectedChords === true,
+      sheetChordMarkStyle: p.view.sheetChordMarkStyle,
+      sheetChordLabelMode: p.view.sheetChordLabelMode,
     }
-    const stashed = byLayout[to]
-    const incoming = stashed
-      ? snapshotSheetFormat({
-          ...defaultSheetFormat(),
-          ...stashed,
-        } as typeof p.view)
-      : effectiveSheetFormatDefault(to)
-    patchView({
-      sheetLayout: next,
-      sheetFormatByLayout: byLayout,
-      ...incoming,
-    })
+    beginFormatGesture()
+    try {
+      const byLayout = {
+        continuous: p.view.sheetFormatByLayout?.continuous,
+        page: p.view.sheetFormatByLayout?.page,
+        [from]: { ...snapshotSheetFormat(p.view) },
+      }
+      const stashed = byLayout[to]
+      const incoming = stashed
+        ? snapshotSheetFormat({
+            ...defaultSheetFormat(),
+            ...stashed,
+          } as typeof p.view)
+        : effectiveSheetFormatDefault(to)
+      // Already checkpointed by beginFormatGesture; apply without a second push.
+      withoutHistory(() => {
+        patchViewRaw({
+          sheetLayout: next,
+          sheetFormatByLayout: byLayout,
+          ...incoming,
+          ...chordVisibility,
+        })
+      })
+      // New layout → re-scope autofix over the whole chart when auto is on.
+      if (p.view.sheetAutoFixOverlaps) {
+        const n = projectMeasureCount(current.value ?? p)
+        markSheetMeasuresDirty(
+          Array.from({ length: n }, (_, i) => i),
+        )
+      }
+    } finally {
+      endFormatGesture()
+    }
   }
 
   function setSheetMeasureSizing(sheetMeasureSizing: TagRollSheetMeasureSizing): void {
-    patchView({
+    patchEngraving({
       sheetMeasureSizing: sheetMeasureSizing === 'dynamic' ? 'dynamic' : 'equal',
     })
   }
 
   function setSheetNoteColors(on: boolean): void {
-    patchView({ sheetNoteColors: on })
+    patchEngraving({ sheetNoteColors: on })
   }
 
   function setSheetStaveGap(sheetStaveGap: TagRollSheetStaveGap): void {
-    patchView({
+    patchEngraving({
       sheetStaveGap:
         sheetStaveGap === 'tight' || sheetStaveGap === 'wide' ? sheetStaveGap : 'normal',
     })
   }
 
   function setSheetMeasureScale(sheetMeasureScale: number): void {
-    patchView({
+    patchEngraving({
       sheetMeasureScale: clampSheetMeasureScale(
         sheetMeasureScale,
         TAG_ROLL_DEFAULT_VIEW.sheetMeasureScale,
@@ -168,7 +298,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetNoteSpacing(sheetNoteSpacing: number): void {
-    patchView({
+    patchEngraving({
       sheetNoteSpacing: clampSheetNoteSpacing(
         sheetNoteSpacing,
         TAG_ROLL_DEFAULT_VIEW.sheetNoteSpacing,
@@ -177,7 +307,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetBeatStretch(sheetBeatStretch: number): void {
-    patchView({
+    patchEngraving({
       sheetBeatStretch: clampSheetFormat(
         sheetBeatStretch,
         SHEET_BEAT_STRETCH_MIN,
@@ -188,7 +318,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetStaveGapFine(sheetStaveGapFine: number): void {
-    patchView({
+    patchEngraving({
       sheetStaveGapFine: clampSheetFormat(
         sheetStaveGapFine,
         SHEET_STAVE_GAP_FINE_MIN,
@@ -199,7 +329,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetSystemGap(sheetSystemGap: number): void {
-    patchView({
+    patchEngraving({
       sheetSystemGap: clampSheetFormat(
         sheetSystemGap,
         SHEET_SYSTEM_GAP_MIN,
@@ -210,7 +340,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetTopMargin(sheetTopMargin: number): void {
-    patchView({
+    patchEngraving({
       sheetTopMargin: clampSheetFormat(
         sheetTopMargin,
         SHEET_TOP_MARGIN_MIN,
@@ -221,7 +351,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetLyricSize(sheetLyricSize: number): void {
-    patchView({
+    patchEngraving({
       sheetLyricSize: Math.round(
         clampSheetFormat(
           sheetLyricSize,
@@ -233,6 +363,10 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     })
   }
 
+  function setSheetLyricWeight(sheetLyricWeight: TagRollSheetLyricWeight): void {
+    patchEngraving({ sheetLyricWeight: normalizeSheetLyricWeight(sheetLyricWeight) })
+  }
+
   function setSheetLyricOffset(partId: string, offset: number): void {
     const p = current.value
     if (!p?.parts.some((part: any) => part.id === partId)) return
@@ -240,40 +374,465 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     const n = clampSheetFormat(offset, SHEET_LYRIC_LINE_OFFSET_MIN, SHEET_LYRIC_LINE_OFFSET_MAX, 0)
     if (n === 0) delete next[partId]
     else next[partId] = n
-    patchView({ sheetLyricOffsets: next })
+    patchEngraving({ sheetLyricOffsets: next })
   }
 
   function resetSheetLyricOffsets(): void {
-    patchView({ sheetLyricOffsets: {}, sheetLyricPartVisible: {} })
+    patchEngraving({ sheetLyricOffsets: {}, sheetLyricPartVisible: {} })
   }
 
   function setSheetPlaybackHighlight(on: boolean): void {
-    patchView({ sheetPlaybackHighlight: on })
+    patchEngraving({ sheetPlaybackHighlight: on })
   }
   function setSheetShowSketchChords(on: boolean): void {
-    patchView({ sheetShowSketchChords: on })
+    patchEngraving({ sheetShowSketchChords: on })
   }
   function setSheetShowDetectedChords(on: boolean): void {
-    patchView({ sheetShowDetectedChords: on })
+    patchEngraving({ sheetShowDetectedChords: on })
   }
 
   function setSheetChordMarkStyle(style: 'off' | 'span' | 'boxed'): void {
     const sheetChordMarkStyle =
       style === 'off' || style === 'span' || style === 'boxed' ? style : 'boxed'
-    patchView({ sheetChordMarkStyle })
+    patchEngraving({ sheetChordMarkStyle })
   }
 
   function setSheetChordLabelMode(mode: 'name' | 'roman' | 'both'): void {
-    patchView({ sheetChordLabelMode: mode })
+    patchEngraving({ sheetChordLabelMode: mode })
+  }
+
+  function setSheetChordGap(sheetChordGap: number): void {
+    patchEngraving({
+      sheetChordGap: clampSheetFormat(
+        sheetChordGap,
+        SHEET_CHORD_GAP_MIN,
+        SHEET_CHORD_GAP_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetChordGap,
+      ),
+    })
+  }
+
+  function setSheetChordOffsetY(sheetChordOffsetY: number): void {
+    patchEngraving({
+      sheetChordOffsetY: clampSheetFormat(
+        sheetChordOffsetY,
+        SHEET_CHORD_OFFSET_Y_MIN,
+        SHEET_CHORD_OFFSET_Y_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetChordOffsetY,
+      ),
+    })
+  }
+
+  function setSheetExprOffsetY(sheetExprOffsetY: number): void {
+    patchEngraving({
+      sheetExprOffsetY: clampSheetFormat(
+        sheetExprOffsetY,
+        SHEET_EXPR_OFFSET_Y_MIN,
+        SHEET_EXPR_OFFSET_Y_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetExprOffsetY,
+      ),
+    })
+  }
+
+  function setSheetRampBandScale(sheetRampBandScale: number): void {
+    patchEngraving({
+      sheetRampBandScale: clampSheetFormat(
+        sheetRampBandScale,
+        SHEET_RAMP_BAND_SCALE_MIN,
+        SHEET_RAMP_BAND_SCALE_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetRampBandScale,
+      ),
+    })
+  }
+
+  function nudgeSheetChordMarkLayout(
+    id: string,
+    fallbackKey: string,
+    delta: SheetMarkLayoutOffset,
+  ): void {
+    const p = current.value
+    if (!p) return
+    patchEngraving({
+      sheetChordMarkLayout: patchChordMarkLayoutMap(
+        p.view.sheetChordMarkLayout,
+        id,
+        fallbackKey,
+        delta,
+      ),
+    })
+  }
+
+  function nudgeSheetExprMarkLayout(
+    kind: 'expr' | 'tempo',
+    id: string,
+    delta: SheetMarkLayoutOffset,
+  ): void {
+    const p = current.value
+    if (!p) return
+    pushFormatHistory()
+    if (kind === 'tempo') {
+      const m = p.tempoMarkers.find((x: { id: string }) => x.id === id)
+      if (!m) return
+      const layout = normalizeSheetMarkLayoutOffset({
+        dx: (m.layout?.dx ?? 0) + (delta.dx ?? 0),
+        dy: (m.layout?.dy ?? 0) + (delta.dy ?? 0),
+      })
+      withoutHistory(() => {
+        deps.updateTempoMarker?.(id, { layout }, { history: false })
+      })
+      return
+    }
+    const ex = p.expressions.find((x: { id: string }) => x.id === id)
+    if (!ex) return
+    const layout = normalizeSheetMarkLayoutOffset({
+      dx: (ex.layout?.dx ?? 0) + (delta.dx ?? 0),
+      dy: (ex.layout?.dy ?? 0) + (delta.dy ?? 0),
+    })
+    withoutHistory(() => {
+      deps.updateExpression?.(id, { layout }, { history: false })
+    })
+  }
+
+  function resetSheetMarkOffsets(): void {
+    const p = current.value
+    if (!p) return
+    pushFormatHistory()
+    withoutHistory(() => {
+      patchViewRaw({
+        sheetChordOffsetY: 0,
+        sheetExprOffsetY: 0,
+        sheetChordGap: 1,
+        sheetRampBandScale: 1,
+        sheetChordMarkLayout: {},
+      })
+      // Clear per-object layout on tempo/expressions
+      if (deps.patchProject) {
+        deps.patchProject({
+          tempoMarkers: p.tempoMarkers.map((m: { layout?: unknown }) => {
+            const { layout: _l, ...rest } = m as { layout?: unknown }
+            return rest
+          }),
+          expressions: p.expressions.map((e: { layout?: unknown }) => {
+            const { layout: _l, ...rest } = e as { layout?: unknown }
+            return rest
+          }),
+        })
+      }
+    })
+  }
+
+  function autoSpaceSheetMarks(): void {
+    const p = current.value
+    if (!p) return
+    const next = runAutoSpaceSheetMarks(p.view)
+    patchEngraving(next)
+  }
+
+  function forgetAutoFixBadge(indices: readonly number[]): void {
+    if (!indices.length || !lastAutoFixMeasureIndices.value.length) return
+    const drop = new Set(indices)
+    lastAutoFixMeasureIndices.value = lastAutoFixMeasureIndices.value.filter(
+      (i) => !drop.has(i),
+    )
+  }
+
+  function setSheetMeasureLayout(
+    measureIndex: number,
+    patch: SheetMeasureLayoutPatch | null,
+  ): void {
+    const p = current.value
+    if (!p) return
+    const next = { ...(p.view.sheetMeasureLayout ?? {}) }
+    if (!patch || !Object.keys(patch).length) {
+      delete next[measureIndex]
+    } else {
+      next[measureIndex] = {
+        ...(next[measureIndex] ?? {}),
+        ...patch,
+      }
+      const cleaned = normalizeSheetMeasureLayout({ [measureIndex]: next[measureIndex] })
+      if (cleaned[measureIndex]) next[measureIndex] = cleaned[measureIndex]!
+      else delete next[measureIndex]
+    }
+    forgetAutoFixBadge([measureIndex])
+    patchEngraving({ sheetMeasureLayout: next })
+  }
+
+  function clearSheetMeasureLayout(measureIndex: number): void {
+    setSheetMeasureLayout(measureIndex, null)
+  }
+
+  function setSheetMeasureLayoutMany(
+    indices: readonly number[],
+    patch: SheetMeasureLayoutPatch,
+  ): void {
+    const p = current.value
+    if (!p || !indices.length) return
+    const next = { ...(p.view.sheetMeasureLayout ?? {}) }
+    for (const measureIndex of indices) {
+      if (!Number.isInteger(measureIndex) || measureIndex < 0) continue
+      next[measureIndex] = {
+        ...(next[measureIndex] ?? {}),
+        ...patch,
+      }
+      const cleaned = normalizeSheetMeasureLayout({
+        [measureIndex]: next[measureIndex],
+      })
+      if (cleaned[measureIndex]) next[measureIndex] = cleaned[measureIndex]!
+      else delete next[measureIndex]
+    }
+    forgetAutoFixBadge(indices)
+    patchEngraving({ sheetMeasureLayout: next })
+  }
+
+  function clearSheetMeasureLayoutMany(indices: readonly number[]): void {
+    const p = current.value
+    if (!p || !indices.length) return
+    const next = { ...(p.view.sheetMeasureLayout ?? {}) }
+    for (const measureIndex of indices) {
+      delete next[measureIndex]
+    }
+    forgetAutoFixBadge(indices)
+    patchEngraving({ sheetMeasureLayout: next })
+  }
+
+  /** Replace the full per-measure layout map (stretch / move / block paste). */
+  function replaceSheetMeasureLayout(
+    map: Record<number, SheetMeasureLayoutPatch>,
+  ): void {
+    const p = current.value
+    if (!p) return
+    lastAutoFixMeasureIndices.value = []
+    patchEngraving({ sheetMeasureLayout: normalizeSheetMeasureLayout(map) })
+  }
+
+  function alignSheetMeasureLayoutY(
+    indices: readonly number[],
+    field: 'chordOffsetY' | 'exprOffsetY',
+    mode: 'first' | 'median' = 'first',
+  ): void {
+    const p = current.value
+    if (!p || !indices.length) return
+    patchEngraving({
+      sheetMeasureLayout: alignSheetMeasureLayoutField(
+        p.view.sheetMeasureLayout,
+        indices,
+        field,
+        mode,
+      ),
+    })
+  }
+
+  function matchSheetMeasureLayoutSelection(indices: readonly number[]): void {
+    const p = current.value
+    if (!p || indices.length < 2) return
+    patchEngraving({
+      sheetMeasureLayout: matchSheetMeasureLayoutToFirst(
+        p.view.sheetMeasureLayout,
+        indices,
+      ),
+    })
+  }
+
+  function setSheetAutoFixOverlaps(on: boolean): void {
+    if (!on) clearSheetDirtyMeasures()
+    patchEngraving({ sheetAutoFixOverlaps: !!on })
+  }
+
+  /**
+   * One geometric pass: optional mild global baseline, then Chord/Expr Y lifts
+   * scoped to dirty ∪ trouble (or explicit onlyMeasures).
+   */
+  function autoFixSheetMeasureOverlaps(
+    boxes: readonly SheetOverlapBox[],
+    opts?: {
+      onlyMeasures?: readonly number[]
+      troubleMeasures?: readonly number[]
+      /** Default true. Applies mild nudge toward recommended spacing under pressure. */
+      allowGlobalBaseline?: boolean
+      /**
+       * When true (auto episode), skip per-call history pushes — caller wraps
+       * beginFormatGesture / endFormatGesture once for the whole episode.
+       */
+      deferHistory?: boolean
+    },
+  ): {
+    changed: boolean
+    globalApplied: boolean
+    measurePatchCount: number
+    measureIndices: number[]
+  } {
+    const empty = {
+      changed: false,
+      globalApplied: false,
+      measurePatchCount: 0,
+      measureIndices: [] as number[],
+    }
+    const p = current.value
+    if (!p || !boxes.length) {
+      clearSheetDirtyMeasures()
+      return empty
+    }
+
+    const dirty = peekSheetDirtyMeasures()
+    const trouble = opts?.troubleMeasures ?? []
+    const scope = sheetAutoFixScope({
+      dirty,
+      trouble,
+      onlyMeasures: opts?.onlyMeasures,
+    })
+
+    const proposed = proposeSheetMeasureOverlapFixes(
+      boxes,
+      p.view.sheetMeasureLayout,
+      { onlyMeasures: scope.length ? scope : undefined },
+    )
+    const avgLift = averageProposedMeasureLiftPx(
+      p.view.sheetMeasureLayout,
+      proposed,
+    )
+    const measureCount = projectMeasureCount(p)
+    const apply = (patch: Partial<TagRollViewPrefs>) => {
+      if (opts?.deferHistory) {
+        withoutHistory(() => patchViewRaw(patch))
+      } else {
+        patchEngraving(patch)
+      }
+    }
+
+    // Prefer folding repeated per-bar lifts into globals before mild climb.
+    if (opts?.allowGlobalBaseline !== false) {
+      const promoted = promoteUniformMeasureLiftsToGlobal(
+        p.view,
+        proposed,
+        p.view.sheetMeasureLayout,
+      )
+      if (promoted) {
+        const patch: Partial<TagRollViewPrefs> = { ...promoted.global }
+        if (Object.keys(promoted.remaining).length) {
+          patch.sheetMeasureLayout = {
+            ...(p.view.sheetMeasureLayout ?? {}),
+            ...promoted.remaining,
+          }
+        } else if (Object.keys(proposed).length) {
+          // Drop absorbed measure keys from the map.
+          const next = { ...(p.view.sheetMeasureLayout ?? {}) }
+          for (const mi of promoted.measureIndices) {
+            if (!promoted.remaining[mi]) delete next[mi]
+          }
+          patch.sheetMeasureLayout = next
+        }
+        const indices = promoted.measureIndices
+        lastAutoFixMeasureIndices.value = indices
+        markSheetMeasuresDirty(scope.length ? scope : indices)
+        apply(patch)
+        return {
+          changed: true,
+          globalApplied: true,
+          measurePatchCount: Object.keys(promoted.remaining).length,
+          measureIndices: indices,
+        }
+      }
+
+      const mild = proposeSheetGlobalBaselineFromPressure(p.view, {
+        troubleCount: trouble.length || Object.keys(proposed).length,
+        measureCount,
+        averageLiftPx: avgLift,
+      })
+      if (mild) {
+        // Keep scope dirty so a second pass can apply measure patches on fresh boxes.
+        markSheetMeasuresDirty(scope.length ? scope : Object.keys(proposed).map(Number))
+        apply(mild)
+        return {
+          changed: true,
+          globalApplied: true,
+          measurePatchCount: 0,
+          measureIndices: scope.length ? scope : Object.keys(proposed).map(Number),
+        }
+      }
+    }
+
+    if (!sheetMeasureFixPatchesChanged(p.view.sheetMeasureLayout, proposed)) {
+      clearSheetDirtyMeasures()
+      return empty
+    }
+    const next = { ...(p.view.sheetMeasureLayout ?? {}) }
+    const indices: number[] = []
+    for (const [k, patch] of Object.entries(proposed)) {
+      const mi = Number(k)
+      next[mi] = patch
+      indices.push(mi)
+    }
+    lastAutoFixMeasureIndices.value = indices
+    apply({ sheetMeasureLayout: next })
+    clearSheetDirtyMeasures()
+    return {
+      changed: true,
+      globalApplied: false,
+      measurePatchCount: indices.length,
+      measureIndices: indices,
+    }
+  }
+
+  /** Clear one chord mark’s dx/dy overrides (span id + fallback key). */
+  function clearSheetChordMarkLayout(id: string, fallbackKey: string): void {
+    const p = current.value
+    if (!p) return
+    const next = { ...(p.view.sheetChordMarkLayout ?? {}) }
+    delete next[id]
+    if (fallbackKey !== id) delete next[fallbackKey]
+    patchEngraving({ sheetChordMarkLayout: next })
+  }
+
+  /** Clear tempo/expression overlay layout. */
+  function clearSheetExprMarkLayout(kind: 'expr' | 'tempo', id: string): void {
+    const p = current.value
+    if (!p) return
+    pushFormatHistory()
+    withoutHistory(() => {
+      if (kind === 'tempo') {
+        const markers = p.tempoMarkers.map((m: { id: string; layout?: unknown }) => {
+          if (m.id !== id) return m
+          const { layout: _l, ...rest } = m
+          return rest
+        })
+        deps.patchProject?.({ tempoMarkers: markers })
+        return
+      }
+      const expressions = p.expressions.map((e: { id: string; layout?: unknown }) => {
+        if (e.id !== id) return e
+        const { layout: _l, ...rest } = e
+        return rest
+      })
+      deps.patchProject?.({ expressions })
+    })
+  }
+
+  /** Facade: nudge any selected sheet mark (chord or expr/tempo). */
+  function nudgeSheetMark(sel: SheetMarkSel, delta: SheetMarkLayoutOffset): void {
+    if (sel.kind === 'chord') {
+      nudgeSheetChordMarkLayout(sel.spanId, sel.fallbackKey, delta)
+      return
+    }
+    nudgeSheetExprMarkLayout(sel.kind, sel.id, delta)
+  }
+
+  /** Facade: clear any selected sheet mark offset. */
+  function clearSheetMark(sel: SheetMarkSel): void {
+    if (sel.kind === 'chord') {
+      clearSheetChordMarkLayout(sel.spanId, sel.fallbackKey)
+      return
+    }
+    clearSheetExprMarkLayout(sel.kind, sel.id)
   }
 
   function setSheetShowEngravedHeader(on: boolean): void {
-    patchView({ sheetShowEngravedHeader: on })
+    patchEngraving({ sheetShowEngravedHeader: on })
   }
 
   function resetSheetFormat(): void {
     const layout = sheetFormatViewKey(current.value?.view.sheetLayout)
-    patchView(effectiveSheetFormatDefault(layout))
+    patchEngraving(effectiveSheetFormatDefault(layout))
   }
 
   /** Persist current Format settings as the custom default for Continuous or Page. */
@@ -298,15 +857,15 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
 
   /** Apply system defaults only (ignores any saved custom overlay). */
   function resetSheetFormatToSystem(): void {
-    patchView(defaultSheetFormat())
+    patchEngraving(defaultSheetFormat())
   }
 
   function setSheetShowEngravedFooter(on: boolean): void {
-    patchView({ sheetShowEngravedFooter: on })
+    patchEngraving({ sheetShowEngravedFooter: on })
   }
 
   function setSheetPadding(sheetPadding: number): void {
-    patchView({
+    patchEngraving({
       sheetPadding: clampSheetFormat(
         sheetPadding,
         SHEET_PADDING_MIN,
@@ -317,7 +876,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetMinBarWidth(sheetMinBarWidth: number): void {
-    patchView({
+    patchEngraving({
       sheetMinBarWidth: clampSheetFormat(
         sheetMinBarWidth,
         SHEET_MIN_BAR_MIN,
@@ -328,7 +887,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetClefGutter(sheetClefGutter: number): void {
-    patchView({
+    patchEngraving({
       sheetClefGutter: clampSheetFormat(
         sheetClefGutter,
         SHEET_CLEF_GUTTER_MIN,
@@ -339,7 +898,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetTimeFactor(sheetTimeFactor: number): void {
-    patchView({
+    patchEngraving({
       sheetTimeFactor: clampSheetFormat(
         sheetTimeFactor,
         SHEET_TIME_FACTOR_MIN,
@@ -350,7 +909,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetBottomMargin(sheetBottomMargin: number): void {
-    patchView({
+    patchEngraving({
       sheetBottomMargin: clampSheetFormat(
         sheetBottomMargin,
         SHEET_BOTTOM_MARGIN_MIN,
@@ -361,7 +920,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetMarginLeftIn(sheetMarginLeftIn: number): void {
-    patchView({
+    patchEngraving({
       sheetMarginLeftIn: clampSheetPageInches(
         sheetMarginLeftIn,
         SHEET_MARGIN_IN_MIN,
@@ -372,7 +931,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetMarginRightIn(sheetMarginRightIn: number): void {
-    patchView({
+    patchEngraving({
       sheetMarginRightIn: clampSheetPageInches(
         sheetMarginRightIn,
         SHEET_MARGIN_IN_MIN,
@@ -383,7 +942,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetMarginTopIn(sheetMarginTopIn: number): void {
-    patchView({
+    patchEngraving({
       sheetMarginTopIn: clampSheetPageInches(
         sheetMarginTopIn,
         SHEET_MARGIN_IN_MIN,
@@ -394,7 +953,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetMarginBottomIn(sheetMarginBottomIn: number): void {
-    patchView({
+    patchEngraving({
       sheetMarginBottomIn: clampSheetPageInches(
         sheetMarginBottomIn,
         SHEET_MARGIN_IN_MIN,
@@ -412,7 +971,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
       SHEET_MARGIN_IN_MAX,
       TAG_ROLL_DEFAULT_VIEW.sheetMarginLeftIn,
     )
-    patchView({
+    patchEngraving({
       sheetMarginLeftIn: v,
       sheetMarginRightIn: v,
       sheetMarginTopIn: v,
@@ -428,7 +987,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
       SHEET_ENGRAVING_SCALE_MAX,
       TAG_ROLL_DEFAULT_VIEW.sheetEngravingScale,
     )
-    patchView({ sheetEngravingScale: v, sheetScoreScale: v })
+    patchEngraving({ sheetEngravingScale: v, sheetScoreScale: v })
   }
 
   function setSheetScoreScale(sheetScoreScale: number): void {
@@ -438,19 +997,19 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
       SHEET_SCORE_SCALE_MAX,
       TAG_ROLL_DEFAULT_VIEW.sheetScoreScale,
     )
-    patchView({ sheetScoreScale: v, sheetEngravingScale: v })
+    patchEngraving({ sheetScoreScale: v, sheetEngravingScale: v })
   }
 
   function setSheetMusicFont(sheetMusicFont: TagRollSheetMusicFont | string): void {
-    patchView({ sheetMusicFont: normalizeSheetMusicFont(sheetMusicFont) })
+    patchEngraving({ sheetMusicFont: normalizeSheetMusicFont(sheetMusicFont) })
   }
 
   function setSheetTextFont(sheetTextFont: TagRollSheetTextFont | string): void {
-    patchView({ sheetTextFont: normalizeSheetTextFont(sheetTextFont) })
+    patchEngraving({ sheetTextFont: normalizeSheetTextFont(sheetTextFont) })
   }
 
   function setSheetStaffLineWeight(sheetStaffLineWeight: number): void {
-    patchView({
+    patchEngraving({
       sheetStaffLineWeight: clampSheetFormat(
         sheetStaffLineWeight,
         SHEET_STAFF_LINE_MIN,
@@ -461,7 +1020,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetStemLength(sheetStemLength: number): void {
-    patchView({
+    patchEngraving({
       sheetStemLength: clampSheetFormat(
         sheetStemLength, SHEET_STEM_LENGTH_MIN, SHEET_STEM_LENGTH_MAX,
         TAG_ROLL_DEFAULT_VIEW.sheetStemLength,
@@ -469,11 +1028,11 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     })
   }
   function setSheetPartNames(on: boolean): void {
-    patchView({ sheetPartNames: on })
+    patchEngraving({ sheetPartNames: on })
   }
 
   function setSheetPageWidthIn(sheetPageWidthIn: number): void {
-    patchView({
+    patchEngraving({
       sheetPageWidthIn: clampSheetPageInches(
         sheetPageWidthIn,
         SHEET_PAGE_WIDTH_IN_MIN,
@@ -484,7 +1043,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetPageHeightIn(sheetPageHeightIn: number): void {
-    patchView({
+    patchEngraving({
       sheetPageHeightIn: clampSheetPageInches(
         sheetPageHeightIn,
         SHEET_PAGE_HEIGHT_IN_MIN,
@@ -495,16 +1054,16 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   }
 
   function setSheetPageDpi(sheetPageDpi: number): void {
-    patchView({
+    patchEngraving({
       sheetPageDpi: clampSheetPageDpi(sheetPageDpi, TAG_ROLL_DEFAULT_VIEW.sheetPageDpi),
     })
   }
 
   function setSheetPagePreset(preset: 'letter' | 'a4'): void {
     if (preset === 'a4') {
-      patchView({ sheetPageWidthIn: 8.27, sheetPageHeightIn: 11.69 })
+      patchEngraving({ sheetPageWidthIn: 8.27, sheetPageHeightIn: 11.69 })
     } else {
-      patchView({ sheetPageWidthIn: 8.5, sheetPageHeightIn: 11 })
+      patchEngraving({ sheetPageWidthIn: 8.5, sheetPageHeightIn: 11 })
     }
   }
 
@@ -524,6 +1083,7 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetSystemGap,
     setSheetTopMargin,
     setSheetLyricSize,
+    setSheetLyricWeight,
     setSheetLyricOffset,
     resetSheetLyricOffsets,
     setSheetPlaybackHighlight,
@@ -531,6 +1091,33 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetShowDetectedChords,
     setSheetChordMarkStyle,
     setSheetChordLabelMode,
+    setSheetChordGap,
+    setSheetChordOffsetY,
+    setSheetExprOffsetY,
+    setSheetRampBandScale,
+    nudgeSheetChordMarkLayout,
+    nudgeSheetExprMarkLayout,
+    resetSheetMarkOffsets,
+    autoSpaceSheetMarks,
+    setSheetMeasureLayout,
+    clearSheetMeasureLayout,
+    setSheetMeasureLayoutMany,
+    clearSheetMeasureLayoutMany,
+    replaceSheetMeasureLayout,
+    alignSheetMeasureLayoutY,
+    matchSheetMeasureLayoutSelection,
+    setSheetAutoFixOverlaps,
+    autoFixSheetMeasureOverlaps,
+    clearSheetChordMarkLayout,
+    clearSheetExprMarkLayout,
+    nudgeSheetMark,
+    clearSheetMark,
+    markSheetMeasuresDirty,
+    markSheetMeasuresDirtyFromTickRange,
+    peekSheetDirtyMeasures,
+    peekLastAutoFixMeasures,
+    lastAutoFixMeasureIndices,
+    clearSheetDirtyMeasures,
     setSheetShowEngravedHeader,
     resetSheetFormat,
     saveSheetFormatAsDefault,

@@ -36,8 +36,19 @@ import {
   SHEET_TIME_FACTOR_MIN,
   SHEET_TOP_MARGIN_MAX,
   SHEET_TOP_MARGIN_MIN,
+  normalizeSheetLyricWeight,
   type SheetFormatSnapshot,
 } from './sheetFormat'
+import {
+  SHEET_CHORD_GAP_MAX,
+  SHEET_CHORD_GAP_MIN,
+  SHEET_CHORD_OFFSET_Y_MAX,
+  SHEET_CHORD_OFFSET_Y_MIN,
+  SHEET_EXPR_OFFSET_Y_MAX,
+  SHEET_EXPR_OFFSET_Y_MIN,
+  SHEET_RAMP_BAND_SCALE_MAX,
+  SHEET_RAMP_BAND_SCALE_MIN,
+} from './sheetMarkLayout'
 import { normalizeSheetMusicFont, normalizeSheetTextFont } from './sheetFonts'
 import {
   clampSheetPageDpi,
@@ -107,6 +118,7 @@ export function snapshotSheetFormat(view: TagRollViewPrefs): SheetFormatSnapshot
         base.sheetLyricSize,
       ),
     ),
+    sheetLyricWeight: normalizeSheetLyricWeight(view.sheetLyricWeight),
     sheetStraightLyrics: view.sheetStraightLyrics !== false,
     sheetLyricOffsets: {},
     sheetLyricPartVisible: {},
@@ -125,6 +137,30 @@ export function snapshotSheetFormat(view: TagRollViewPrefs): SheetFormatSnapshot
       view.sheetChordLabelMode === 'both'
         ? view.sheetChordLabelMode
         : base.sheetChordLabelMode,
+    sheetChordGap: clampSheetFormat(
+      view.sheetChordGap,
+      SHEET_CHORD_GAP_MIN,
+      SHEET_CHORD_GAP_MAX,
+      base.sheetChordGap,
+    ),
+    sheetChordOffsetY: clampSheetFormat(
+      view.sheetChordOffsetY,
+      SHEET_CHORD_OFFSET_Y_MIN,
+      SHEET_CHORD_OFFSET_Y_MAX,
+      base.sheetChordOffsetY,
+    ),
+    sheetExprOffsetY: clampSheetFormat(
+      view.sheetExprOffsetY,
+      SHEET_EXPR_OFFSET_Y_MIN,
+      SHEET_EXPR_OFFSET_Y_MAX,
+      base.sheetExprOffsetY,
+    ),
+    sheetRampBandScale: clampSheetFormat(
+      view.sheetRampBandScale,
+      SHEET_RAMP_BAND_SCALE_MIN,
+      SHEET_RAMP_BAND_SCALE_MAX,
+      base.sheetRampBandScale,
+    ),
     sheetShowEngravedHeader: view.sheetShowEngravedHeader !== false,
     sheetShowEngravedFooter: view.sheetShowEngravedFooter !== false,
     sheetPadding: clampSheetFormat(

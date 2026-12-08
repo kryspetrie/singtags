@@ -33,6 +33,12 @@
   "expressions": [],
   "soundEngine": "synth",
   "pitchPipeSoundId": "mellow",
+  "soundfontId": "ydp-grand",
+  "soundfontPatch": {
+    "bankMSB": 0,
+    "bankLSB": 0,
+    "program": 0
+  },
   "blowPitchEnabled": false,
   "metronomeEnabled": false,
   "metronomeSwing": true,
@@ -1693,6 +1699,7 @@
       "durationTicks": 480
     }
   ],
+  "tuplets": [],
   "melodyPasses": [],
   "harmonySketch": [],
   "localEntryId": null,
@@ -1714,9 +1721,12 @@
     "scoreSurface": "sheet",
     "sheetZoom": 40,
     "sheetShowLyrics": true,
+    "sheetStraightLyrics": true,
     "sheetLayout": "page",
     "sheetMeasureSizing": "dynamic",
+    "sheetFullJustify": true,
     "sheetNoteColors": false,
+    "sheetShowCrossoverMarks": true,
     "sheetStaveGap": "tight",
     "sheetMeasureScale": 1,
     "sheetNoteSpacing": 1,
@@ -1725,12 +1735,25 @@
     "sheetSystemGap": 0.65,
     "sheetTopMargin": 0.85,
     "sheetLyricSize": 11,
+    "sheetLyricWeight": "normal",
     "sheetLyricOffsets": {},
+    "sheetLyricPartVisible": {},
     "sheetPlaybackHighlight": true,
     "sheetShowSketchChords": false,
     "sheetShowDetectedChords": true,
     "sheetChordLabelMode": "name",
     "sheetChordMarkStyle": "boxed",
+    "sheetChordGap": 1,
+    "sheetChordOffsetY": 0,
+    "sheetExprOffsetY": 0,
+    "sheetRampBandScale": 1,
+    "sheetChordMarkLayout": {},
+    "sheetMeasureLayout": {
+      "0": {
+        "exprOffsetY": -19
+      }
+    },
+    "sheetAutoFixOverlaps": false,
     "sheetShowEngravedHeader": true,
     "sheetShowEngravedFooter": true,
     "sheetPadding": 1,
@@ -1751,6 +1774,7 @@
     "sheetMusicFont": "bravura",
     "sheetTextFont": "academico",
     "sheetStaffLineWeight": 1,
+    "sheetStemLength": 0.8,
     "sheetPartNames": false,
     "sheetFormatByLayout": {
       "continuous": {
@@ -1795,5 +1819,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 1792097592718,
-  "updatedAt": 1792529317991
+  "updatedAt": 1796416583102
 }

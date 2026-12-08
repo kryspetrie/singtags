@@ -1,12 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { clampSheetMeasureScale, defaultSheetFormat } from './sheetFormat'
-import { SHEET_MEASURE_SCALE_MAX, SHEET_MEASURE_SCALE_MIN } from './sheetFormat'
+import {
+  clampSheetMeasureScale,
+  defaultSheetFormat,
+  sheetLyricWeightAnnotation,
+  sheetLyricWeightCss,
+  sheetLyricWeightStrokePx,
+  SHEET_MEASURE_SCALE_MAX,
+  SHEET_MEASURE_SCALE_MIN,
+} from './sheetFormat'
 
 describe('sheetFormat', () => {
   it('clamps measure scale to extended range', () => {
     expect(clampSheetMeasureScale(0.1, 1)).toBe(SHEET_MEASURE_SCALE_MIN)
     expect(clampSheetMeasureScale(9, 1)).toBe(SHEET_MEASURE_SCALE_MAX)
     expect(clampSheetMeasureScale(1.55, 1)).toBe(1.55)
+  })
+
+  it('maps lyric weights so Bold is heavier than Medium', () => {
+    expect(sheetLyricWeightCss('normal')).toBe('400')
+    expect(sheetLyricWeightCss('medium')).toBe('700')
+    expect(sheetLyricWeightCss('bold')).toBe('700')
+    expect(sheetLyricWeightAnnotation('medium')).toBe('bold')
+    expect(sheetLyricWeightStrokePx('normal', 12)).toBe(0)
+    expect(sheetLyricWeightStrokePx('medium', 12)).toBe(0)
+    expect(sheetLyricWeightStrokePx('bold', 12)).toBeGreaterThan(0)
   })
 
   it('defaultSheetFormat matches project defaults', () => {

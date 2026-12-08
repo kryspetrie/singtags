@@ -23,6 +23,8 @@ export function createTagRollHistoryActions(deps: StoreDeps) {
   const undoStack = deps.undoStack
 
   let historySuspended = false
+  /** When true, further pushFormatHistory calls are no-ops until endFormatGesture. */
+  let formatGestureActive = false
 
   function scheduleHistoryPersist(): void {
     const p = current.value
@@ -57,6 +59,37 @@ export function createTagRollHistoryActions(deps: StoreDeps) {
     fn()
   }
 
+  /** Run mutations without pushing (e.g. after an explicit pushFormatHistory). */
+  function withoutHistory(fn: () => void): void {
+    const prev = historySuspended
+    historySuspended = true
+    try {
+      fn()
+    } finally {
+      historySuspended = prev
+    }
+  }
+
+  /**
+   * Push once for a sheet-format / mark-layout edit.
+   * No-op while a format gesture is open (drag, stretch, slider).
+   */
+  function pushFormatHistory(): void {
+    if (formatGestureActive) return
+    pushHistory()
+  }
+
+  /** One undo step for an interactive format gesture (mark drag, NLE stretch, …). */
+  function beginFormatGesture(): void {
+    if (formatGestureActive) return
+    pushHistory()
+    formatGestureActive = true
+  }
+
+  function endFormatGesture(): void {
+    formatGestureActive = false
+  }
+
   /** History checkpoint for note or expression lane drags. */
   function pushHistoryCheckpoint(): void {
     pushHistory()
@@ -71,6 +104,7 @@ export function createTagRollHistoryActions(deps: StoreDeps) {
     const p = current.value
     const snap = undoStack.value[undoStack.value.length - 1]
     if (!p || !snap) return false
+    formatGestureActive = false
     const currentSnap = captureDocumentSnapshot(p)
     undoStack.value = undoStack.value.slice(0, -1)
     redoStack.value = [...redoStack.value, currentSnap]
@@ -88,6 +122,7 @@ export function createTagRollHistoryActions(deps: StoreDeps) {
     const p = current.value
     const snap = redoStack.value[redoStack.value.length - 1]
     if (!p || !snap) return false
+    formatGestureActive = false
     const currentSnap = captureDocumentSnapshot(p)
     redoStack.value = redoStack.value.slice(0, -1)
     undoStack.value = [...undoStack.value, currentSnap]
@@ -110,6 +145,10 @@ export function createTagRollHistoryActions(deps: StoreDeps) {
     scheduleHistoryPersist,
     pushHistory,
     withHistory,
+    withoutHistory,
+    pushFormatHistory,
+    beginFormatGesture,
+    endFormatGesture,
     pushHistoryCheckpoint,
     beginNoteGesture,
     undo,

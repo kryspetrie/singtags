@@ -5,6 +5,11 @@ import type { VexScoreLayoutResult } from './sheetScore/renderVexScore'
 import { assignSheetStaves } from './sheetScore/assignStaves'
 import { sheetChordGapAboveStaffPx } from './sheetScore/sheetLyricLanes'
 import { sketchLabel, sketchRomanDisplay } from './harmonySketch'
+import {
+  chordMarkFallbackKey,
+  resolveChordMarkLayout,
+  type SheetMarkLayoutOffset,
+} from './sheetMarkLayout'
 import type { TagRollProject, TagRollSheetChordMarkStyle } from './types'
 
 export type SheetChordMarkVariant = 'sketch' | 'detected'
@@ -23,6 +28,9 @@ export type SheetChordMarkSpan = {
 
 export type SheetChordMarkBox = {
   id: string
+  /** Source span id (sketch cell / detect segment), before system suffix. */
+  spanId?: string
+  startTick?: number
   left: number
   top: number
   width: number
@@ -34,6 +42,8 @@ export type SheetChordMarkBox = {
   markStyle: SheetChordMarkStyle
   /** System this mark sits above (for clearance / stacking). */
   systemIndex: number
+  /** Stable key for layout persistence across re-detect. */
+  fallbackKey?: string
 }
 
 /** Minimal Detected segment fields needed for sheet chord overlays / spelling. */
@@ -57,8 +67,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 
 export type CollectSheetChordMarkOpts = {
   /**
-   * When true (PDF / image / print), include Sketch + Detected whenever data exists.
-   * Screen viewport omits this and honors Format toggles only.
+   * When true, include Sketch + Detected whenever data exists (tests / rare
+   * “dump all chords” callers). Print, PDF, and the live sheet omit this and
+   * honor Format toggles only.
    */
   forceInclude?: boolean
 }
@@ -147,15 +158,28 @@ export function collectSheetChordMarkSpans(
   return [...sketchSpans, ...detectedSpans]
 }
 
-export function sheetChordMarkLayoutOpts(project: TagRollProject): {
+export function sheetChordMarkLayoutOpts(
+  project: TagRollProject,
+  opts?: {
+    /**
+     * Multiply user Size into paint/layout space (e.g. {@link SHEET_SCREEN_RENDER_RATIO}
+     * for HTML overlays that sit on a supersampled score).
+     */
+    paintMul?: number
+  },
+): {
   boxHeight: number
   gapAboveStaff: number
   markStyle: SheetChordMarkStyle
   fontSize: number
+  /** Global chord layer Y nudge (negative = up). */
+  offsetY: number
+  markLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
 } {
-  const s = Math.max(0.55, project.view.sheetScoreScale ?? 1)
-  // Tall enough for padded boxed labels (border + line-height) without clipping.
-  const boxHeight = Math.round(22 * s)
+  const paintMul = opts?.paintMul && opts.paintMul > 0 ? opts.paintMul : 1
+  const s = Math.max(0.55, (project.view.sheetScoreScale ?? 1) * paintMul)
+  // Match HTML label band (~0.72rem × sheet-size + padding), paint-space.
+  const boxHeight = Math.round(20 * s)
   const assignment = assignSheetStaves(project.parts, project.clefFamily, {
     melodyPartId: project.view.melodyPartId,
     notes: project.notes,
@@ -165,9 +189,13 @@ export function sheetChordMarkLayoutOpts(project: TagRollProject): {
     []
   return {
     boxHeight,
-    gapAboveStaff: sheetChordGapAboveStaffPx(project.view, aboveIds),
+    gapAboveStaff: sheetChordGapAboveStaffPx(project.view, aboveIds, s),
     markStyle: normalizeSheetChordMarkStyle(project.view.sheetChordMarkStyle),
-    fontSize: Math.max(10, Math.round(boxHeight * 0.58)),
+    // ~0.72rem × sheet-size in paint px (16px rem assumption).
+    fontSize: Math.max(10, Math.round(11.5 * s)),
+    // Global + per-mark nudges are layout/paint px (same space as drag / autofix).
+    offsetY: project.view.sheetChordOffsetY ?? 0,
+    markLayouts: project.view.sheetChordMarkLayout,
   }
 }
 
@@ -283,12 +311,16 @@ export function buildSheetChordMarkBoxes(
     gapAboveStaff?: number
     markStyle?: SheetChordMarkStyle
     fontSize?: number
+    offsetY?: number
+    markLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
   },
 ): SheetChordMarkBox[] {
   const boxH = opts?.boxHeight ?? 18
   const gapAbove = opts?.gapAboveStaff ?? 6
   const markStyle = normalizeSheetChordMarkStyle(opts?.markStyle)
   const fontSize = opts?.fontSize ?? Math.max(9, Math.round(boxH * 0.62))
+  const globalDy = opts?.offsetY ?? 0
+  const markLayouts = opts?.markLayouts
 
   const segs: SpanSeg[] = []
   for (const span of spans) {
@@ -339,7 +371,20 @@ export function buildSheetChordMarkBoxes(
       const prev = group[i - 1]
       const startM = measureForChordTick(seg.rowMs, seg.segStart, 'start')
       const endM = measureForChordTick(seg.rowMs, seg.segEnd, 'end')
-      const top = startM.y - gapAbove - boxH * (seg.row + 1) - seg.row * 3
+      const baseTop = startM.y - gapAbove - boxH * (seg.row + 1) - seg.row * 1
+      const fb = chordMarkFallbackKey(seg.span.variant, seg.span.startTick)
+      const local = resolveChordMarkLayout(markLayouts, seg.span.id, fb)
+      const dx = (local.dx ?? 0)
+      const dy = globalDy + (local.dy ?? 0)
+      const meta = {
+        spanId: seg.span.id,
+        startTick: seg.span.startTick,
+        variant: seg.span.variant,
+        row: seg.row,
+        systemIndex: seg.systemIndex,
+        fallbackKey: fb,
+        label: seg.span.label,
+      }
 
       if (markStyle === 'boxed' || markStyle === 'off') {
         // Lead-sheet style: tight mark at the chord onset (above the notes).
@@ -347,14 +392,11 @@ export function buildSheetChordMarkBoxes(
         const width = estimateChordLabelWidthPx(seg.span.label, fontSize)
         out.push({
           id: `${seg.span.variant}-${seg.span.id}-s${seg.systemIndex}`,
-          left: onsetX,
-          top,
+          ...meta,
+          left: onsetX + dx,
+          top: baseTop + dy,
           width,
-          label: seg.span.label,
-          variant: seg.span.variant,
-          row: seg.row,
           markStyle,
-          systemIndex: seg.systemIndex,
         })
         continue
       }
@@ -385,14 +427,11 @@ export function buildSheetChordMarkBoxes(
 
       out.push({
         id: `${seg.span.variant}-${seg.span.id}-s${seg.systemIndex}`,
-        left,
-        top,
+        ...meta,
+        left: left + dx,
+        top: baseTop + dy,
         width: Math.max(MIN_BOX_W, right - left),
-        label: seg.span.label,
-        variant: seg.span.variant,
-        row: seg.row,
         markStyle: 'span',
-        systemIndex: seg.systemIndex,
       })
     }
   }
@@ -451,14 +490,37 @@ export function estimateUnitChordClearancesForPlaces(
     opts.detectSegments,
     opts.forceInclude ? { forceInclude: true } : undefined,
   )
-  const screen = sheetChordMarkLayoutOpts(project)
+  // Match HTML overlay geometry: opts.sizeScale may include screen supersample
+  // (userSize × RENDER_RATIO). Build paint-space opts, then convert to unit space.
+  const userS = Math.max(0.55, project.view.sheetScoreScale ?? 1)
   const s = Math.max(1e-6, opts.sizeScale)
+  const paintMul = s / userS
+  const paint = sheetChordMarkLayoutOpts(project, { paintMul })
+  // offsetY / markLayouts are already paint/layout px (drag space); only ÷ sizeScale.
   return estimateSheetChordSystemClearances(measures, spans, {
-    boxHeight: screen.boxHeight / s,
-    gapAboveStaff: screen.gapAboveStaff / s,
-    markStyle: screen.markStyle,
-    fontSize: screen.fontSize / s,
+    boxHeight: paint.boxHeight / s,
+    gapAboveStaff: paint.gapAboveStaff / s,
+    markStyle: paint.markStyle,
+    fontSize: paint.fontSize / s,
+    offsetY: paint.offsetY / s,
+    markLayouts: paint.markLayouts
+      ? scaleMarkLayouts(paint.markLayouts, 1 / s)
+      : undefined,
   })
+}
+
+function scaleMarkLayouts(
+  map: Readonly<Record<string, SheetMarkLayoutOffset>>,
+  scale: number,
+): Record<string, SheetMarkLayoutOffset> {
+  const out: Record<string, SheetMarkLayoutOffset> = {}
+  for (const [k, v] of Object.entries(map)) {
+    out[k] = {
+      ...(v.dx !== undefined ? { dx: v.dx * scale } : {}),
+      ...(v.dy !== undefined ? { dy: v.dy * scale } : {}),
+    }
+  }
+  return out
 }
 
 /**
@@ -473,6 +535,8 @@ export function estimateSheetChordSystemClearances(
     gapAboveStaff?: number
     markStyle?: SheetChordMarkStyle
     fontSize?: number
+    offsetY?: number
+    markLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
   },
 ): number[] {
   if (!measures.length) return []
@@ -538,20 +602,29 @@ export function resolveChordMarkVerticalOverlaps(
   boxH: number,
 ): SheetChordMarkBox[] {
   if (boxes.length < 2) return [...boxes]
-  const h = Math.max(8, boxH)
-  const lineStep = h + Math.max(2, Math.round(h * 0.12))
+  // Pack tightly to the nominal label band (boxH already matches on-screen height).
+  const h = Math.max(8, Math.round(boxH))
+  const lineStep = h + 1
 
   const gapXFor = (a: SheetChordMarkBox, b: SheetChordMarkBox): number => {
     if (a.markStyle === 'span' && b.markStyle === 'span') return 0
+    // Slight X slack so near-touching boxed labels still stack.
     return 2
+  }
+
+  const collideW = (box: SheetChordMarkBox): number => {
+    if (box.markStyle === 'span') return box.width
+    return Math.max(box.width, MIN_BOXED_W)
   }
 
   const overlaps = (a: SheetChordMarkBox, b: SheetChordMarkBox): boolean => {
     if (a.systemIndex !== b.systemIndex) return false
     const gapX = gapXFor(a, b)
+    const aw = collideW(a)
+    const bw = collideW(b)
     return (
-      a.left < b.left + b.width + gapX &&
-      b.left < a.left + a.width + gapX &&
+      a.left < b.left + bw + gapX &&
+      b.left < a.left + aw + gapX &&
       a.top < b.top + h &&
       b.top < a.top + h
     )

@@ -44,6 +44,9 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
   const clearSketchSelection = lazyFn(() => deps.clearSketchSelection)
   const current = deps.current
   const deleteSelectedTuplet = lazyFn(() => deps.deleteSelectedTuplet)
+  const markSheetMeasuresDirtyFromTickRange = lazyFn(
+    () => deps.markSheetMeasuresDirtyFromTickRange,
+  )
   const noteClipboard = deps.noteClipboard
   const patchView = lazyFn(() => deps.patchView)
   const pushHistory = lazyFn(() => deps.pushHistory)
@@ -53,6 +56,11 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
   const selectedNoteIds = deps.selectedNoteIds
   const selectedNotes = deps.selectedNotes
   const selectedTupletId = deps.selectedTupletId
+
+  function dirtyNoteSpan(startTick: number, durationTicks: number): void {
+    const start = Math.max(0, startTick)
+    markSheetMeasuresDirtyFromTickRange(start, start + Math.max(1, durationTicks))
+  }
 
   function clearNoteSelection(): void {
     selectedNoteIds.value = []
@@ -96,6 +104,7 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
       view: { ...p.view, mode: 'compose' },
       updatedAt: now(),
     }
+    dirtyNoteSpan(startTick, durationTicks)
     selectNote(note.id)
     selectedExpressionId.value = null
     scheduleSave()
@@ -110,6 +119,7 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
     const p = current.value
     if (!p) return
     if (opts?.history !== false) pushHistory()
+    const prev = p.notes.find((n: any) => n.id === id)
     const notes = sanitizeNoteTies(
       p.notes.map((n: any) => {
         if (n.id !== id) return n
@@ -130,6 +140,8 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
         )
       : p.lengthTicks
     current.value = { ...p, notes, lengthTicks, updatedAt: now() }
+    if (prev) dirtyNoteSpan(prev.startTick, prev.durationTicks)
+    if (hit) dirtyNoteSpan(hit.startTick, hit.durationTicks)
     scheduleSave()
   }
 
@@ -151,6 +163,7 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
       p.notes.map((n: any) => {
         const u = byId.get(n.id)
         if (!u) return n
+        dirtyNoteSpan(n.startTick, n.durationTicks)
         const next = { ...n }
         if (u.midi != null) {
           next.midi = Math.max(TAG_ROLL_MIDI_MIN, Math.min(TAG_ROLL_MIDI_MAX, Math.round(u.midi)))
@@ -158,6 +171,7 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
         if (u.startTick != null) next.startTick = Math.max(0, Math.round(u.startTick))
         if (u.durationTicks != null) next.durationTicks = Math.max(1, Math.round(u.durationTicks))
         lengthTicks = ensureLengthForNote(lengthTicks, next.startTick, next.durationTicks, mTicks)
+        dirtyNoteSpan(next.startTick, next.durationTicks)
         return next
       }),
     )
@@ -173,6 +187,9 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
     const p = current.value
     if (!p || !ids.length) return
     const remove = new Set(ids)
+    for (const n of p.notes) {
+      if (remove.has(n.id)) dirtyNoteSpan(n.startTick, n.durationTicks)
+    }
     pushHistory()
     const notes = sanitizeNoteTies(
       clearTiesInvolving(p.notes, remove).filter((n) => !remove.has(n.id)),
@@ -347,6 +364,13 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
     if (!applied) return false
     pushHistory()
     current.value = { ...applied.project, updatedAt: now() }
+    if (applied.spanTicks != null) {
+      markSheetMeasuresDirtyFromTickRange(
+        applied.origin,
+        applied.origin + applied.spanTicks,
+      )
+      tryBoundInspectPasteHighlight(applied.origin, applied.origin + applied.spanTicks)
+    }
     selectedExpressionId.value = null
     if (applied.createdTupletIds.length) {
       selectedNoteIds.value = []
@@ -354,9 +378,6 @@ export function createTagRollNoteEditActions(deps: StoreDeps) {
     } else {
       selectedNoteIds.value = applied.createdIds
       selectTuplet(null)
-    }
-    if (applied.spanTicks != null) {
-      tryBoundInspectPasteHighlight(applied.origin, applied.origin + applied.spanTicks)
     }
     scheduleSave()
     return true

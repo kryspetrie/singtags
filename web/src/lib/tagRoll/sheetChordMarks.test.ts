@@ -8,9 +8,11 @@ import {
   collectSheetChordMarkSpans,
   estimateChordLabelWidthPx,
   estimateSheetChordSystemClearances,
+  estimateUnitChordClearancesForPlaces,
   formatSheetChordLabel,
   paintSheetChordMarks,
   resolveChordMarkVerticalOverlaps,
+  sheetChordMarkLayoutOpts,
   type SheetChordMarkSpan,
 } from './sheetChordMarks'
 import { createEmptyTagRollProject } from './normalize'
@@ -274,7 +276,7 @@ describe('formatSheetChordLabel', () => {
 })
 
 describe('collectSheetChordMarkSpans', () => {
-  it('honors Format toggles on screen (forceInclude off)', () => {
+  it('honors Format toggles when forceInclude is off (screen / print / export)', () => {
     const p = createEmptyTagRollProject()
     p.harmonySketch = [
       {
@@ -297,7 +299,7 @@ describe('collectSheetChordMarkSpans', () => {
     expect(spans[0]!.label).toMatch(/C7|C/)
   })
 
-  it('forceInclude paints Sketch + Detected even when toggles are off', () => {
+  it('forceInclude still available for explicit dump-all callers/tests', () => {
     const p = createEmptyTagRollProject()
     p.harmonySketch = [
       {
@@ -465,9 +467,9 @@ describe('appendSheetChordMarksToSvg', () => {
     // Full-measure span uses barlines: x=50, width=250.
     expect(Number(rect.getAttribute('x'))).toBeCloseTo(50 / 1.25, 5)
     expect(Number(rect.getAttribute('width'))).toBeCloseTo(250 / 1.25, 5)
-    // Sketch only (no Detected data) → row 0: 125 - gap10 - boxH28 = 87
-    expect(Number(rect.getAttribute('y'))).toBeCloseTo(87 / 1.25, 5)
-    expect(Number(rect.getAttribute('height'))).toBeCloseTo(28 / 1.25, 5)
+    // Sketch only (no Detected) → row 0: 125 - round(6×1.25) - boxH25 = 92 → unit 73.6
+    expect(Number(rect.getAttribute('y'))).toBeCloseTo(73.6, 5)
+    expect(Number(rect.getAttribute('height'))).toBeCloseTo(25 / 1.25, 5)
     expect(svg.querySelector('text')!.getAttribute('font-family')).toMatch(/Academico/)
     expect(svg.querySelector('text')!.getAttribute('font-weight')).toBe('500')
   })
@@ -568,6 +570,38 @@ describe('resolveChordMarkVerticalOverlaps', () => {
     expect(out[1]!.top).toBeLessThan(50)
   })
 
+  it('stacks near-adjacent boxed marks that share estimated footprint', () => {
+    // Under-estimated widths used to miss collisions (HTML was max-content).
+    const out = resolveChordMarkVerticalOverlaps(
+      [
+        {
+          id: 'a',
+          left: 0,
+          top: 40,
+          width: 14,
+          label: 'I',
+          variant: 'sketch',
+          row: 0,
+          markStyle: 'boxed',
+          systemIndex: 0,
+        },
+        {
+          id: 'b',
+          left: 16,
+          top: 40,
+          width: 14,
+          label: 'V',
+          variant: 'sketch',
+          row: 0,
+          markStyle: 'boxed',
+          systemIndex: 0,
+        },
+      ],
+      18,
+    )
+    expect(out[1]!.top).toBeLessThan(out[0]!.top)
+  })
+
   it('does not stack marks on different systems', () => {
     const out = resolveChordMarkVerticalOverlaps(
       [
@@ -637,5 +671,55 @@ describe('estimateSheetChordSystemClearances', () => {
     )
     expect(single[0]!).toBeGreaterThan(0)
     expect(stacked[0]!).toBeGreaterThan(single[0]!)
+  })
+
+  it('scales chord layout opts into paint space with paintMul', () => {
+    const p = createEmptyTagRollProject()
+    p.view.sheetScoreScale = 1
+    p.view.sheetChordGap = 1
+    p.view.sheetShowLyrics = false
+    const base = sheetChordMarkLayoutOpts(p)
+    const paint = sheetChordMarkLayoutOpts(p, { paintMul: 2 })
+    expect(paint.boxHeight).toBe(base.boxHeight * 2)
+    expect(paint.gapAboveStaff).toBe(base.gapAboveStaff * 2)
+    expect(paint.fontSize).toBeGreaterThan(base.fontSize)
+  })
+
+  it('keeps unit clearance stable when sizeScale includes screen supersample', () => {
+    const p = createEmptyTagRollProject()
+    p.view.sheetScoreScale = 1
+    p.view.sheetChordGap = 1
+    p.view.sheetShowLyrics = false
+    p.view.sheetChordMarkStyle = 'boxed'
+    p.view.sheetShowSketchChords = true
+    p.harmonySketch = [
+      {
+        id: 'sk1',
+        startTick: 0,
+        endTick: 240,
+        rootPc: 0,
+        quality: 'major',
+        source: 'user',
+        locked: true,
+      },
+    ]
+    const places = [
+      { mi: 0, x: 40, width: 120, systemIndex: 0 },
+    ]
+    const atUser = estimateUnitChordClearancesForPlaces(p, places, {
+      measureTicks: 480,
+      lengthTicks: 480,
+      sizeScale: 1,
+      forceInclude: true,
+    })
+    const atPaint = estimateUnitChordClearancesForPlaces(p, places, {
+      measureTicks: 480,
+      lengthTicks: 480,
+      sizeScale: 2,
+      forceInclude: true,
+    })
+    expect(atUser[0]!).toBeGreaterThan(0)
+    // Unit-space clearance must not shrink when engravingSize = user × RENDER_RATIO.
+    expect(atPaint[0]!).toBeCloseTo(atUser[0]!, 5)
   })
 })

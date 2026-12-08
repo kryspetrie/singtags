@@ -1,8 +1,40 @@
 /**
  * Shared clamps and defaults for Tag Studio sheet engraving prefs.
  */
-import type { TagRollViewPrefs } from './types'
+import type { TagRollSheetLyricWeight, TagRollViewPrefs } from './types'
 import { TAG_ROLL_DEFAULT_VIEW } from './types'
+
+export function normalizeSheetLyricWeight(v: unknown): TagRollSheetLyricWeight {
+  return v === 'medium' || v === 'bold' ? v : 'normal'
+}
+
+/**
+ * CSS / SVG numeric weight for a lyric weight pref.
+ * Academico only ships Regular + Bold, so Medium and Bold both use 700;
+ * Bold adds a stroke via {@link sheetLyricWeightStrokePx}.
+ */
+export function sheetLyricWeightCss(w: TagRollSheetLyricWeight): string {
+  if (w === 'bold' || w === 'medium') return '700'
+  return '400'
+}
+
+/** VexFlow Annotation fontWeight string. */
+export function sheetLyricWeightAnnotation(w: TagRollSheetLyricWeight): string {
+  if (w === 'bold' || w === 'medium') return 'bold'
+  return 'normal'
+}
+
+/**
+ * Extra SVG stroke to distinguish Bold from Medium (same Academico Bold face).
+ * Medium = bold face only; Bold = bold face + hairline stroke.
+ */
+export function sheetLyricWeightStrokePx(
+  w: TagRollSheetLyricWeight,
+  fontPx: number,
+): number {
+  if (w !== 'bold') return 0
+  return Math.max(0.45, Math.round(Math.max(9, fontPx) * 0.055 * 10) / 10)
+}
 
 /** Global measure / note-density multipliers. */
 export const SHEET_MEASURE_SCALE_MIN = 0.35
@@ -102,6 +134,7 @@ export type SheetFormatSnapshot = Pick<
   | 'sheetSystemGap'
   | 'sheetTopMargin'
   | 'sheetLyricSize'
+  | 'sheetLyricWeight'
   | 'sheetStraightLyrics'
   | 'sheetLyricOffsets'
   | 'sheetLyricPartVisible'
@@ -110,6 +143,10 @@ export type SheetFormatSnapshot = Pick<
   | 'sheetShowDetectedChords'
   | 'sheetChordLabelMode'
   | 'sheetChordMarkStyle'
+  | 'sheetChordGap'
+  | 'sheetChordOffsetY'
+  | 'sheetExprOffsetY'
+  | 'sheetRampBandScale'
   | 'sheetShowEngravedHeader'
   | 'sheetShowEngravedFooter'
   | 'sheetPadding'
@@ -148,6 +185,7 @@ export function defaultSheetFormat(): SheetFormatSnapshot {
     sheetSystemGap: v.sheetSystemGap,
     sheetTopMargin: v.sheetTopMargin,
     sheetLyricSize: v.sheetLyricSize,
+    sheetLyricWeight: v.sheetLyricWeight,
     sheetStraightLyrics: v.sheetStraightLyrics !== false,
     sheetLyricOffsets: { ...v.sheetLyricOffsets },
     sheetLyricPartVisible: { ...v.sheetLyricPartVisible },
@@ -156,6 +194,10 @@ export function defaultSheetFormat(): SheetFormatSnapshot {
     sheetShowDetectedChords: v.sheetShowDetectedChords,
     sheetChordLabelMode: v.sheetChordLabelMode,
     sheetChordMarkStyle: v.sheetChordMarkStyle,
+    sheetChordGap: v.sheetChordGap,
+    sheetChordOffsetY: v.sheetChordOffsetY,
+    sheetExprOffsetY: v.sheetExprOffsetY,
+    sheetRampBandScale: v.sheetRampBandScale,
     sheetShowEngravedHeader: v.sheetShowEngravedHeader,
     sheetShowEngravedFooter: v.sheetShowEngravedFooter,
     sheetPadding: v.sheetPadding,

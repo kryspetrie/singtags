@@ -17,8 +17,9 @@ export type SheetSystemStackOpts = {
   /** Per-system px above the staff top reserved for chord marks. */
   chordClearanceBySystem: readonly number[]
   /**
-   * Expression / top pad already reserved above the first system on a page.
-   * Chord clearance beyond this adds extra top inset.
+   * Lyric / expression headroom already folded into pageContentTopY /
+   * continuousOriginY. Chord clearance beyond this pushes the first staff down
+   * so marks stay below the title band and above the staff.
    */
   existingTopHeadroom: number
   pageMode: boolean
@@ -44,9 +45,11 @@ export function stackSheetSystems<T extends SheetSystemStackPlace>(
   const clearance = (si: number) =>
     Math.max(0, opts.chordClearanceBySystem[si] ?? 0)
 
+  /** Extra inset so chord stack fits above staff without eating the title. */
   const firstExtra = (si: number) =>
     Math.max(0, clearance(si) - opts.existingTopHeadroom)
 
+  /** Between systems: need room for the next system's chords above its staff. */
   const gapBefore = (si: number) =>
     Math.max(opts.baseSystemGap, clearance(si))
 

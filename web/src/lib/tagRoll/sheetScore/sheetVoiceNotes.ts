@@ -96,6 +96,7 @@ export function buildVoiceNotes(
   openTies: Map<string, SheetTieAnchor>,
   spellFor?: (writtenMidi: number, tick: number) => SpelledPitch,
   systemIndex = 0,
+  lyricFontWeight = 'normal',
 ): StaveNote[] {
   const clef = vexNoteClef(staff.clef)
   const notes: StaveNote[] = []
@@ -165,9 +166,9 @@ export function buildVoiceNotes(
     const lyricText = parsed?.text || undefined
     if (lyricText && !straightLyrics) {
       const ann = factory.Annotation({ text: lyricText, vJustify: 'bottom' })
-      ann.setFontSize(lyricFontPx)
-      // Match vector PDF outlines (regular Academico) — never synthetic bold.
-      ann.fontWeight = 'normal'
+      // VexFlow treats bare numbers as pt (×4/3 vs SVG px). Match straight lanes.
+      ann.setFontSize(`${Math.max(9, lyricFontPx)}px`)
+      ann.fontWeight = lyricFontWeight
       ann.setTextLine(lyricTextLineForVoice(e.voice, lyricOffsets[e.partId] ?? 0))
       note.addModifier(ann, 0)
     }

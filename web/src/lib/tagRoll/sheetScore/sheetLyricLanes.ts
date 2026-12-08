@@ -21,12 +21,12 @@ export type LyricLanePlaced = OverlayPlaced & {
 const LYRIC_TEXT_LINE_V1 = 2
 const LYRIC_TEXT_LINE_V2 = 3
 
-/** Engraved lyric fill — lighter than noteheads so syllables don't shout. */
-export const SHEET_LYRIC_FILL = '#6e6963'
-/** Opaque backdrop so lyrics stay readable over staff lines. */
-export const SHEET_LYRIC_BACKDROP_FILL = '#ffffff'
+/** Engraved lyric fill — match notehead ink (not muted grey). */
+export const SHEET_LYRIC_FILL = '#1a1a1a'
 
-/** Approximate advance for a lyric syllable (backdrop width). */
+const DEFAULT_LINE_PX = 10
+
+/** Approximate advance for a lyric syllable (melisma / spacing helpers). */
 export function estimateLyricBackdropWidthPx(text: string, fontPx: number): number {
   const fs = Math.max(8, fontPx)
   let units = 0
@@ -39,7 +39,7 @@ export function estimateLyricBackdropWidthPx(text: string, fontPx: number): numb
   return Math.max(fs * 0.75, Math.round(units * fs + fs * 0.45))
 }
 
-/** White box behind a lyric at (x,y); side matches dominant-baseline. */
+/** @deprecated Kept for tests; lyrics no longer draw opaque backdrops. */
 export function lyricBackdropBox(
   x: number,
   y: number,
@@ -49,24 +49,56 @@ export function lyricBackdropBox(
 ): { x: number; y: number; width: number; height: number } {
   const fs = Math.max(8, fontPx)
   const width = estimateLyricBackdropWidthPx(text, fs)
-  const height = Math.round(fs * 1.2)
+  const height = Math.round(fs * 1.15)
   const top =
     side === 'above'
-      ? y - height + Math.round(fs * 0.18) // alphabetic baseline near box bottom
-      : y - Math.round(fs * 0.12) // hanging: top of glyphs near y
+      ? y - height
+      : y
   return { x: x - width / 2, y: top, width, height }
 }
 
-/** Paint notes/beams above lyric backdrops (flat VexFlow SVG children). */
+/**
+ * Apply Bold stroke to VexFlow Annotation lyric texts (non-straight mode).
+ * Call after factory.draw() so Annotation SVG nodes exist.
+ */
+export function applyAnnotationLyricWeightStyle(
+  host: HTMLElement,
+  opts: { fontPx: number; fontWeight: string; weightStrokePx?: number },
+): void {
+  const svg = host.querySelector('svg')
+  if (!svg) return
+  const stroke = Math.max(0, opts.weightStrokePx ?? 0)
+  const weight = opts.fontWeight?.trim() || '400'
+  const nodes = svg.querySelectorAll(
+    'g.vf-annotation text, g[class*="annotation"] text, text.vf-annotation',
+  )
+  for (const node of nodes) {
+    const el = node as SVGTextElement
+    el.classList.add('sheet-lyric-annotation')
+    el.setAttribute('font-weight', weight)
+    el.style.fontWeight = weight
+    el.style.fontSynthesis = 'none'
+    if (stroke > 0) {
+      el.classList.add('sheet-lyric-weighted')
+      const fill = el.getAttribute('fill') || SHEET_LYRIC_FILL
+      el.style.stroke = fill
+      el.style.strokeWidth = String(stroke)
+      el.style.setProperty('paint-order', 'stroke fill')
+      el.style.setProperty('-webkit-text-stroke', '0')
+    }
+  }
+}
+
+/** Paint notes/beams above lyric text (nested VexFlow groups OK). */
 export function raiseSheetNoteLayers(svg: SVGSVGElement): void {
   const nodes = svg.querySelectorAll(
     [
-      ':scope > g.vf-stavenote',
-      ':scope > g.vf-beam',
-      ':scope > g.vf-stavetie',
-      ':scope > g[class*="stavenote"]',
-      ':scope > g[class*="beam"]',
-      ':scope > g[class*="stavetie"]',
+      'g.vf-stavenote',
+      'g.vf-beam',
+      'g.vf-stavetie',
+      'g[class*="stavenote"]',
+      'g[class*="beam"]',
+      'g[class*="stavetie"]',
     ].join(', '),
   )
   for (const n of nodes) svg.appendChild(n)
@@ -78,14 +110,6 @@ export function lyricTextLineForVoice(voice: 1 | 2, offset = 0): number {
   return Math.max(0, Math.round((base + offset) * 10) / 10)
 }
 
-/** Default staff-line gap used when callers omit `linePx`. */
-const DEFAULT_LINE_PX = 10
-
-/**
- * Fallback clearance from staff edge past typical stem tips (~3.5 spaces)
- * into the white space above/below. Used for spacing estimates and when
- * stem extents are unavailable after draw.
- */
 export function lyricLaneClearancePx(
   fontPx: number,
   linePx = DEFAULT_LINE_PX,
@@ -93,25 +117,23 @@ export function lyricLaneClearancePx(
 ): number {
   const font = Math.max(9, fontPx)
   const stemScale = Math.max(0.4, stemLength)
-  const stemPastStaff = Math.round(Math.max(8, linePx) * 3.5 * stemScale)
-  const pad = Math.round(font * 0.25)
+  // ~2.25 spaces past the staff — enough for typical stems without parking
+  // syllables (and thus chords) half a staff away in empty air.
+  const stemPastStaff = Math.round(Math.max(8, linePx) * 2.25 * stemScale)
+  const pad = Math.round(font * 0.28)
   return stemPastStaff + pad
 }
 
 /** Hairline gap between stem tip (or staff fallback) and lyric ink. */
 export function lyricStemPadPx(fontPx: number): number {
-  return Math.max(3, Math.round(Math.max(9, fontPx) * 0.28))
+  return Math.max(3, Math.round(Math.max(9, fontPx) * 0.3))
 }
 
-/** Per-part nudge in px (positive = further from staff). */
+/** Per-part nudge in px (positive = further from the staff). */
 export function lyricLaneNudgePx(fontPx: number, offset: number): number {
   return offset * Math.max(3, fontPx * 0.4)
 }
 
-/**
- * How far above the staff top a straight above-lane lyric extends (unit px),
- * including clearance, user nudge, and approx glyph height.
- */
 export function straightLyricAboveExtentPx(
   fontPx: number,
   offset = 0,
@@ -122,7 +144,7 @@ export function straightLyricAboveExtentPx(
   return (
     lyricLaneClearancePx(fontPx, linePx, stemLength) +
     lyricLaneNudgePx(fontPx, o) +
-    Math.round(Math.max(9, fontPx) * 0.9)
+    Math.round(Math.max(9, fontPx) * 0.85)
   )
 }
 
@@ -135,10 +157,6 @@ export function isSheetLyricPartVisible(
   return view.sheetLyricPartVisible?.[partId] !== false
 }
 
-/**
- * Max above-staff lyric extent for parts whose lane sits above the top staff.
- * Used to lift chord marks and top headroom when straight lyrics are on.
- */
 export function maxStraightLyricAboveExtentPx(
   fontPx: number,
   offsets: Readonly<Record<string, number>>,
@@ -162,21 +180,20 @@ export function maxStraightLyricAboveExtentPx(
 
 /**
  * Extra staff-spaces so lead (below upper) + bari (above lower) both clear
- * stems in the shared inter-staff white space.
+ * stems in the shared inter-staff white space. Lyric presets already open the
+ * gap; this only adds what stem-cleared lanes still need.
  */
 export function straightLyricStaveGapExtra(
   fontPx: number,
-  linePx: number,
+  linePx = DEFAULT_LINE_PX,
   stemLength = 1,
 ): number {
   const lp = Math.max(8, linePx)
   const oneLane =
     (lyricLaneClearancePx(fontPx, lp, stemLength) + Math.max(9, fontPx) * 0.85) / lp
-  // Preset lyrics gaps already ~8.5–15; add only what stem-clear lanes still need.
   return Math.max(1.5, Math.round((oneLane * 2 + 0.6 - 9) * 10) / 10)
 }
 
-/** Top expression headroom + below-staff tail for lyric lanes. */
 export function sheetLyricSystemPads(opts: {
   straightLyrics: boolean
   lyricFontPx: number
@@ -188,9 +205,9 @@ export function sheetLyricSystemPads(opts: {
   stemLength?: number
   linePx?: number
 }): { exprHeadroom: number; staffTailPad: number } {
-  const font = opts.lyricFontPx
-  const stem = opts.stemLength ?? 1
+  const font = Math.max(9, opts.lyricFontPx)
   const linePx = opts.linePx ?? DEFAULT_LINE_PX
+  const stem = opts.stemLength ?? 1
   const topClear = opts.straightLyrics
     ? maxStraightLyricAboveExtentPx(
         font,
@@ -210,7 +227,7 @@ export function sheetLyricSystemPads(opts: {
   }
 }
 
-/** Screen-px chord gap above staff, lifted for straight above-staff lyrics. */
+/** Screen/paint-px chord gap above staff, lifted for straight above-staff lyrics. */
 export function sheetChordGapAboveStaffPx(
   view: Pick<
     TagRollViewPrefs,
@@ -221,11 +238,16 @@ export function sheetChordGapAboveStaffPx(
     | 'sheetLyricPartVisible'
     | 'sheetScoreScale'
     | 'sheetStemLength'
+    | 'sheetChordGap'
   >,
   abovePartIds: readonly string[],
+  /** Override score scale (e.g. userSize × screen render ratio for HTML overlays). */
+  scaleOverride?: number,
 ): number {
-  const s = Math.max(0.55, view.sheetScoreScale ?? 1)
-  let gap = Math.round(8 * s)
+  const s = Math.max(0.55, scaleOverride ?? view.sheetScoreScale ?? 1)
+  const gapMul = Math.max(0.5, Math.min(2.5, view.sheetChordGap ?? 1))
+  // Comfort gap only — Format "Chord gap" should not invent empty lyric bands.
+  let gap = Math.round(6 * s * gapMul)
   const straight =
     view.sheetShowLyrics !== false && view.sheetStraightLyrics !== false
   if (!straight || !abovePartIds.length) return gap
@@ -236,7 +258,10 @@ export function sheetChordGapAboveStaffPx(
     (id) => isSheetLyricPartVisible(view, id),
     view.sheetStemLength ?? 0.8,
   )
-  if (extent > 0) gap = Math.max(gap, Math.round(extent * s) + Math.round(4 * s))
+  if (extent > 0) {
+    // Sit just above above-staff lyric ink; keep a hairline of air (not × gapMul).
+    gap = Math.max(gap, Math.round(extent * s) + Math.round(3 * s))
+  }
   return gap
 }
 
@@ -249,23 +274,27 @@ const SPACE_BETWEEN_STAVES_LYRICS_TIGHT = 10.5
 const SPACE_BETWEEN_STAVES_LYRICS = 12.5
 const SPACE_BETWEEN_STAVES_LYRICS_WIDE = 16.5
 
+/**
+ * Base top-to-top stave gap. With lyrics on, use the wider lyric presets so
+ * below-upper + above-lower syllables fit without eating noteheads/stems.
+ */
 export function staveGapSpaces(
-  gap: 'tight' | 'normal' | 'wide',
+  pref: 'tight' | 'normal' | 'wide' | string | undefined,
   showLyrics: boolean,
   fine = 1,
 ): number {
   let base: number
   if (showLyrics) {
-    if (gap === 'tight') base = SPACE_BETWEEN_STAVES_LYRICS_TIGHT
-    else if (gap === 'wide') base = SPACE_BETWEEN_STAVES_LYRICS_WIDE
+    if (pref === 'tight') base = SPACE_BETWEEN_STAVES_LYRICS_TIGHT
+    else if (pref === 'wide') base = SPACE_BETWEEN_STAVES_LYRICS_WIDE
     else base = SPACE_BETWEEN_STAVES_LYRICS
-  } else if (gap === 'tight') base = SPACE_BETWEEN_STAVES_TIGHT
-  else if (gap === 'wide') base = SPACE_BETWEEN_STAVES_WIDE
+  } else if (pref === 'tight') base = SPACE_BETWEEN_STAVES_TIGHT
+  else if (pref === 'wide') base = SPACE_BETWEEN_STAVES_WIDE
   else base = SPACE_BETWEEN_STAVES
-  return Math.max(3.5, Math.round(base * fine * 10) / 10)
+  return Math.max(3.5, Math.round(base * Math.max(0.4, Math.min(2.8, fine)) * 10) / 10)
 }
 
-function staffEdgeYs(note: StaveNote): { top: number; bot: number } | null {
+export function staffEdgeYs(note: StaveNote): { top: number; bot: number } | null {
   try {
     const stave = note.getStave()
     if (!stave) return null
@@ -301,8 +330,9 @@ export function noteStemInkYs(note: StaveNote): { top: number; bot: number } | n
 }
 
 /**
- * Straight-lane Y: in the white space above (v1 / stem-up) or below (v2 /
- * stem-down), past the furthest stem tip on that staff+voice.
+ * Straight-lane baseline Y.
+ * Above: alphabetic baseline (glyphs sit above y, toward empty space).
+ * Below: hanging top (glyphs hang down from y).
  */
 export function straightLyricLaneY(
   side: 'above' | 'below',
@@ -321,6 +351,7 @@ export function straightLyricLaneY(
       stemExtreme != null && Number.isFinite(stemExtreme)
         ? stemExtreme - pad
         : fromStaff
+    // Alphabetic baseline just above the obstacle.
     return Math.min(fromStaff, fromStem) - nudgePx
   }
   const fromStaff = staffEdge + clear
@@ -328,6 +359,7 @@ export function straightLyricLaneY(
     stemExtreme != null && Number.isFinite(stemExtreme)
       ? stemExtreme + pad
       : fromStaff
+  // Hanging: y is the top of the text.
   return Math.max(fromStaff, fromStem) + nudgePx
 }
 
@@ -341,6 +373,8 @@ type LaneAgg = {
 /**
  * Draw one straight lyric line per voice: above (v1) / below (v2) its staff.
  * Call after VexFlow draw(), before SVG size scale.
+ *
+ * Simple text only — no backdrop pills. Notes are re-parented above lyrics.
  */
 export function drawStraightLyricLanes(
   host: HTMLElement,
@@ -351,6 +385,10 @@ export function drawStraightLyricLanes(
     stemLength?: number
     /** Match sheet text font (e.g. Academico) — same as VexFlow annotations. */
     fontFamily?: string
+    /** CSS numeric weight (400 / 700). */
+    fontWeight?: string
+    /** Extra stroke width for Bold (Academico has no separate Black face). */
+    weightStrokePx?: number
     /** Per-part nudge in lyric-line units; positive moves further from the staff. */
     offsets?: Readonly<Record<string, number>>
     /** Return false to skip a part’s lyrics. */
@@ -364,10 +402,11 @@ export function drawStraightLyricLanes(
   const stemLength = opts.stemLength ?? 1
   const offsets = opts.offsets ?? {}
   const family = opts.fontFamily?.trim() || 'Academico'
+  const fontWeight = opts.fontWeight?.trim() || '400'
+  const weightStroke = Math.max(0, opts.weightStrokePx ?? 0)
   const visible = opts.partVisible ?? (() => true)
   const ns = 'http://www.w3.org/2000/svg'
 
-  // Stem extremes per staff+voice so the whole lane clears every stem tip.
   const lanes = new Map<string, LaneAgg>()
   for (const p of placed) {
     if (p.voice !== 1 && p.voice !== 2) continue
@@ -377,9 +416,7 @@ export function drawStraightLyricLanes(
     const key = `${edges.top}|${p.voice}`
     const cur = lanes.get(key)
     const extreme =
-      p.voice === 1
-        ? (ink?.top ?? edges.top)
-        : (ink?.bot ?? edges.bot)
+      p.voice === 1 ? (ink?.top ?? edges.top) : (ink?.bot ?? edges.bot)
     if (!cur) {
       lanes.set(key, {
         staffTop: edges.top,
@@ -398,7 +435,6 @@ export function drawStraightLyricLanes(
   layer.setAttribute('class', 'sheet-lyric-layer')
   layer.setAttribute('data-sheet-lyric-layer', '1')
 
-  // Group by staff+voice+part for syllabic sequence + melisma extenders.
   type LyricHit = {
     placed: LyricLanePlaced
     x: number
@@ -454,19 +490,6 @@ export function drawStraightLyricLanes(
       if (!parsed) continue
       const text = parsed.text
       if (text) {
-        const g = document.createElementNS(ns, 'g')
-        g.setAttribute('class', 'sheet-lyric-syllable')
-        const box = lyricBackdropBox(hit.x, hit.y, text, fontPx, hit.side)
-        const rect = document.createElementNS(ns, 'rect')
-        rect.setAttribute('class', 'sheet-lyric-backdrop')
-        rect.setAttribute('x', String(box.x))
-        rect.setAttribute('y', String(box.y))
-        rect.setAttribute('width', String(box.width))
-        rect.setAttribute('height', String(box.height))
-        rect.setAttribute('rx', String(Math.max(1, Math.round(fontPx * 0.12))))
-        rect.setAttribute('fill', SHEET_LYRIC_BACKDROP_FILL)
-        rect.setAttribute('stroke', 'none')
-
         const el = document.createElementNS(ns, 'text')
         el.setAttribute('class', 'sheet-lyric-lane')
         el.setAttribute('data-sheet-lyric-lane', hit.side)
@@ -474,33 +497,39 @@ export function drawStraightLyricLanes(
         el.setAttribute('x', String(hit.x))
         el.setAttribute('y', String(hit.y))
         el.setAttribute('text-anchor', 'middle')
+        // Above: alphabetic (baseline near staff). Below: hanging (top near staff).
         el.setAttribute(
           'dominant-baseline',
-          hit.side === 'above' ? 'auto' : 'hanging',
+          hit.side === 'above' ? 'alphabetic' : 'hanging',
         )
         el.setAttribute('fill', SHEET_LYRIC_FILL)
         el.setAttribute('font-size', String(fontPx))
-        el.setAttribute('font-weight', '400')
+        el.setAttribute('font-weight', fontWeight)
         el.setAttribute('font-style', 'normal')
         el.setAttribute('font-family', `"${family}", Academico, serif`)
-        // Regular face only — browser synthetic bold is why lyrics looked heavier
-        // than vector PDF outlines of the same Academico OTF.
         el.style.fontFamily = `"${family}", Academico, serif`
-        el.style.fontWeight = '400'
+        el.style.fontWeight = fontWeight
         el.style.fontStyle = 'normal'
         el.style.fontStretch = 'normal'
         el.style.fontSynthesis = 'none'
+        if (weightStroke > 0) {
+          el.classList.add('sheet-lyric-weighted')
+          el.style.stroke = SHEET_LYRIC_FILL
+          el.style.strokeWidth = String(weightStroke)
+          el.style.setProperty('paint-order', 'stroke fill')
+          el.style.setProperty('-webkit-text-stroke', '0')
+        } else {
+          el.style.stroke = 'none'
+          el.style.strokeWidth = '0'
+          el.style.setProperty('-webkit-text-stroke', '0')
+          el.style.setProperty('paint-order', 'normal')
+        }
         el.style.setProperty('-webkit-font-smoothing', 'antialiased')
         el.style.setProperty('-moz-osx-font-smoothing', 'grayscale')
-        el.style.setProperty('-webkit-text-stroke', '0')
-        el.style.setProperty('paint-order', 'normal')
         el.textContent = text
-        g.appendChild(rect)
-        g.appendChild(el)
-        layer.appendChild(g)
+        layer.appendChild(el)
       }
 
-      // Melisma / word-extension line to the next onset when this syllable continues.
       if (parsed.extendAfter && i + 1 < hits.length) {
         const next = hits[i + 1]!
         const fromX =
@@ -511,13 +540,17 @@ export function drawStraightLyricLanes(
           ? estimateLyricBackdropWidthPx(next.parsed.text, fontPx) / 2 + 1
           : 0)
         if (toX > fromX + 4) {
+          const lineY =
+            hit.side === 'above'
+              ? hit.y - Math.round(fontPx * 0.15)
+              : hit.y + Math.round(fontPx * 0.55)
           const line = document.createElementNS(ns, 'line')
           line.setAttribute('class', 'sheet-lyric-extender')
           line.setAttribute('data-sheet-lyric-extender', hit.side)
           line.setAttribute('x1', String(fromX))
           line.setAttribute('x2', String(toX))
-          line.setAttribute('y1', String(hit.y))
-          line.setAttribute('y2', String(next.y))
+          line.setAttribute('y1', String(lineY))
+          line.setAttribute('y2', String(lineY))
           line.setAttribute('stroke', SHEET_LYRIC_FILL)
           line.setAttribute('stroke-width', String(Math.max(1, fontPx * 0.08)))
           line.setAttribute('fill', 'none')
@@ -528,8 +561,15 @@ export function drawStraightLyricLanes(
   }
 
   if (layer.childNodes.length) {
-    svg.appendChild(layer)
-    // Staff lines stay under lyrics; notes/beams paint above the white boxes.
-    raiseSheetNoteLayers(svg)
+    // Lyrics under notes: insert before first note group when possible.
+    const firstNote = svg.querySelector(
+      'g.vf-stavenote, g[class*="stavenote"]',
+    )
+    if (firstNote?.parentNode === svg) {
+      svg.insertBefore(layer, firstNote)
+    } else {
+      svg.appendChild(layer)
+      raiseSheetNoteLayers(svg)
+    }
   }
 }

@@ -93,14 +93,12 @@ async function render(): Promise<void> {
       engravingScale: props.project.view.sheetEngravingScale ?? 1,
       scoreScale: props.project.view.sheetScoreScale ?? 1,
       chordDetectSegments: props.detectSegments,
-      chordForceInclude: true,
     })
     if (g !== gen) return
     const svg = host.querySelector('svg')
     if (svg) {
-      paintSheetChordMarks(svg, next, props.project, props.detectSegments, {
-        forceInclude: true,
-      })
+      // Same Format toggles as the live sheet (no forceInclude).
+      paintSheetChordMarks(svg, next, props.project, props.detectSegments)
     }
     layout.value = next
   } catch (e) {

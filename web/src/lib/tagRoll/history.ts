@@ -1,6 +1,10 @@
 /**
  * Document snapshots for Tag Studio undo/redo.
- * View prefs (scroll, playhead, mode) are excluded so undoing does not jump the viewport.
+ * Transient view chrome (scroll, zoom, playhead, mode) is excluded so undoing
+ * does not jump the viewport. Sheet engraving / mark layout is included.
+ *
+ * Legacy stacks may omit `sheetEngraving`; apply then keeps the live view
+ * engraving (must not wipe modern format tweaks).
  */
 import type {
   PianoSoundEngineId,
@@ -24,6 +28,11 @@ import type {
 import { TAG_ROLL_DEFAULT_CLEF_FAMILY, TAG_ROLL_DEFAULT_SOUND_ENVELOPE } from './types'
 import { TAG_ROLL_DEFAULT_SWING } from './swingMap'
 import { syncProjectMix } from './mix'
+import {
+  applySheetEngravingToView,
+  captureSheetEngraving,
+  type SheetEngravingSnapshot,
+} from './sheetEngravingHistory'
 
 export const TAG_ROLL_HISTORY_LIMIT = 80
 
@@ -61,6 +70,8 @@ export type TagRollDocumentSnapshot = {
   melodyPasses: TagRollMelodyPass[]
   harmonySketch: HarmonySketchSpan[]
   localEntryId: string | null
+  /** Sheet engraving + mark/measure layout (optional on legacy stacks). */
+  sheetEngraving?: SheetEngravingSnapshot
 }
 
 export function captureDocumentSnapshot(p: TagRollProject): TagRollDocumentSnapshot {
@@ -98,6 +109,7 @@ export function captureDocumentSnapshot(p: TagRollProject): TagRollDocumentSnaps
     melodyPasses: (p.melodyPasses ?? []).map((l) => ({ ...l })),
     harmonySketch: (p.harmonySketch ?? []).map((s) => ({ ...s })),
     localEntryId: p.localEntryId,
+    sheetEngraving: captureSheetEngraving(p.view),
   }
 }
 
@@ -127,6 +139,7 @@ export function applyDocumentSnapshot(
         ]
   const expressions = snap.expressions?.map((e) => ({ ...e })) ?? []
   const parts = snap.parts.map((x) => ({ ...x }))
+  const view = applySheetEngravingToView(p.view, snap.sheetEngraving)
   return {
     ...p,
     title: snap.title,
@@ -166,6 +179,7 @@ export function applyDocumentSnapshot(
     melodyPasses: (snap.melodyPasses ?? []).map((l) => ({ ...l })),
     harmonySketch: (snap.harmonySketch ?? []).map((s) => ({ ...s })),
     localEntryId: snap.localEntryId,
+    view,
     updatedAt: Date.now(),
   }
 }

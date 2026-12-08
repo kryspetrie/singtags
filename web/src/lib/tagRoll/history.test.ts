@@ -8,9 +8,11 @@ import {
 import { createEmptyTagRollProject } from './normalize'
 
 describe('tagRoll history', () => {
-  it('captures and restores document fields without view prefs', () => {
+  it('captures and restores document fields without transient view chrome', () => {
     const p = createEmptyTagRollProject({ title: 'A' })
     p.view.scrollX = 99
+    p.view.sheetScrollX = 40
+    p.view.sheetChordOffsetY = -7
     p.notes.push({
       id: 'n1',
       partId: p.parts[0]!.id,
@@ -21,13 +23,17 @@ describe('tagRoll history', () => {
     const snap = captureDocumentSnapshot(p)
     expect(snap.title).toBe('A')
     expect(snap.notes).toHaveLength(1)
+    expect(snap.sheetEngraving?.sheetChordOffsetY).toBe(-7)
 
     const other = createEmptyTagRollProject({ title: 'B' })
     other.view.scrollX = 0
+    other.view.sheetScrollX = 0
     const restored = applyDocumentSnapshot(other, snap)
     expect(restored.title).toBe('A')
     expect(restored.notes).toHaveLength(1)
     expect(restored.view.scrollX).toBe(0)
+    expect(restored.view.sheetScrollX).toBe(0)
+    expect(restored.view.sheetChordOffsetY).toBe(-7)
   })
 
   it('dedupes identical undo pushes', () => {

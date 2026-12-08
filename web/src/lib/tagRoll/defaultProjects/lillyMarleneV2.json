@@ -2,6 +2,10 @@
   "schema": "singtags.tagRoll.project.v1",
   "id": "seed-lilly-marlene-v2",
   "title": "Lilly Marlene (v2)",
+  "subtitle": "",
+  "composer": "",
+  "arranger": "",
+  "sheetNote": "",
   "bpm": 80,
   "ppq": 480,
   "snapTicks": 240,
@@ -20,6 +24,15 @@
       "id": "trt-ramp-tre_e38efadd-9ea4-4c4f-9aa6-67154d03dc17",
       "tick": 3600,
       "bpm": 30
+    }
+  ],
+  "keyMarkers": [
+    {
+      "id": "trk_tNiuBYOEur",
+      "tick": 0,
+      "tonality": 0,
+      "tonalityMode": "major",
+      "preferFlats": false
     }
   ],
   "expressions": [
@@ -41,6 +54,12 @@
   ],
   "soundEngine": "synth",
   "pitchPipeSoundId": "mellow",
+  "soundfontId": "ydp-grand",
+  "soundfontPatch": {
+    "bankMSB": 0,
+    "bankLSB": 0,
+    "program": 0
+  },
   "blowPitchEnabled": false,
   "metronomeEnabled": true,
   "metronomeSwing": true,
@@ -112,6 +131,27 @@
       "partId": "trp_3c013ac2-0c5a-4e03-b965-5d503e385693",
       "volume": 0.75,
       "pan": 0.2,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "partId": "mix:harmony-sketch",
+      "volume": 0.62,
+      "pan": 0,
+      "mute": false,
+      "solo": false
+    },
+    {
+      "partId": "mix:harmony-detected",
+      "volume": 0.55,
+      "pan": 0,
+      "mute": true,
+      "solo": false
+    },
+    {
+      "partId": "mix:metronome",
+      "volume": 1,
+      "pan": 0,
       "mute": false,
       "solo": false
     }
@@ -237,7 +277,9 @@
       "lyric": "lene"
     }
   ],
+  "tuplets": [],
   "melodyPasses": [],
+  "harmonySketch": [],
   "localEntryId": null,
   "view": {
     "cellW": 125,
@@ -251,12 +293,71 @@
     "playheadTick": 0,
     "focusActivePart": false,
     "scaleHighlight": false,
+    "roleDisplay": "off",
+    "showNoteNames": true,
+    "showNoteLyrics": true,
     "scoreSurface": "roll",
     "sheetZoom": 79,
     "sheetShowLyrics": true,
+    "sheetStraightLyrics": true,
+    "sheetLayout": "continuous",
+    "sheetMeasureSizing": "dynamic",
+    "sheetFullJustify": true,
+    "sheetNoteColors": false,
+    "sheetShowCrossoverMarks": true,
+    "sheetStaveGap": "normal",
+    "sheetMeasureScale": 1,
+    "sheetNoteSpacing": 1,
+    "sheetBeatStretch": 1,
+    "sheetStaveGapFine": 0.85,
+    "sheetSystemGap": 0.65,
+    "sheetTopMargin": 0.85,
+    "sheetLyricSize": 11,
+    "sheetLyricWeight": "normal",
+    "sheetLyricOffsets": {},
+    "sheetLyricPartVisible": {},
+    "sheetPlaybackHighlight": true,
+    "sheetShowSketchChords": false,
+    "sheetShowDetectedChords": false,
+    "sheetChordLabelMode": "both",
+    "sheetChordMarkStyle": "boxed",
+    "sheetChordGap": 1,
+    "sheetChordOffsetY": 0,
+    "sheetExprOffsetY": -22,
+    "sheetRampBandScale": 1,
+    "sheetChordMarkLayout": {},
+    "sheetMeasureLayout": {
+      "2": {
+        "exprOffsetY": -17
+      }
+    },
+    "sheetAutoFixOverlaps": false,
+    "sheetShowEngravedHeader": true,
+    "sheetShowEngravedFooter": true,
+    "sheetPadding": 1,
+    "sheetMinBarWidth": 1,
+    "sheetClefGutter": 0.9,
+    "sheetTimeFactor": 1,
+    "sheetBottomMargin": 0.75,
+    "sheetMarginLeftIn": 0.3,
+    "sheetMarginRightIn": 0.3,
+    "sheetMarginTopIn": 0.3,
+    "sheetMarginBottomIn": 0.3,
+    "sheetScoreScale": 0.95,
+    "sheetEngravingScale": 0.95,
+    "sheetPageWidthIn": 8.5,
+    "sheetPageHeightIn": 11,
+    "sheetPageDpi": 144,
+    "sheetPageViewZoom": 1,
+    "sheetMusicFont": "bravura",
+    "sheetTextFont": "academico",
+    "sheetStaffLineWeight": 1,
+    "sheetStemLength": 0.8,
+    "sheetPartNames": false,
+    "sheetFormatByLayout": {},
     "sheetScrollX": 0,
     "sheetScrollY": 0
   },
   "createdAt": 0,
-  "updatedAt": 0
+  "updatedAt": 1796416575791
 }

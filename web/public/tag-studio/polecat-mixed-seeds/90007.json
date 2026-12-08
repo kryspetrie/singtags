@@ -2674,6 +2674,7 @@
     "sheetSystemGap": 0.65,
     "sheetTopMargin": 0.85,
     "sheetLyricSize": 11,
+    "sheetLyricWeight": "normal",
     "sheetLyricOffsets": {},
     "sheetLyricPartVisible": {},
     "sheetPlaybackHighlight": true,
@@ -2681,6 +2682,17 @@
     "sheetShowDetectedChords": false,
     "sheetChordLabelMode": "both",
     "sheetChordMarkStyle": "boxed",
+    "sheetChordGap": 1,
+    "sheetChordOffsetY": 0,
+    "sheetExprOffsetY": 0,
+    "sheetRampBandScale": 1,
+    "sheetChordMarkLayout": {},
+    "sheetMeasureLayout": {
+      "0": {
+        "exprOffsetY": -22
+      }
+    },
+    "sheetAutoFixOverlaps": false,
     "sheetShowEngravedHeader": true,
     "sheetShowEngravedFooter": true,
     "sheetPadding": 1,
@@ -2692,8 +2704,8 @@
     "sheetMarginRightIn": 0.3,
     "sheetMarginTopIn": 0.3,
     "sheetMarginBottomIn": 0.3,
-    "sheetEngravingScale": 0.95,
     "sheetScoreScale": 0.95,
+    "sheetEngravingScale": 0.95,
     "sheetPageWidthIn": 8.5,
     "sheetPageHeightIn": 11,
     "sheetPageDpi": 144,
@@ -2708,5 +2720,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 1793998687469,
-  "updatedAt": 1793998687469
+  "updatedAt": 1796416581243
 }

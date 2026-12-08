@@ -46,6 +46,9 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
   const clearSketchSelection = lazyFn(() => deps.clearSketchSelection)
   const current = deps.current
   const expressionTool = deps.expressionTool
+  const markSheetMeasuresDirtyFromTickRange = lazyFn(
+    () => deps.markSheetMeasuresDirtyFromTickRange,
+  )
   const patchProject = lazyFn(() => deps.patchProject)
   const patchView = lazyFn(() => deps.patchView)
   const pointerTool = deps.pointerTool
@@ -55,6 +58,24 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
   const selectedTupletId = deps.selectedTupletId
   const tupletTool = deps.tupletTool
   const tupletCreateRatio = deps.tupletCreateRatio
+
+  function dirtyExprSpan(expr: {
+    tick?: number
+    startTick?: number
+    endTick?: number
+  }): void {
+    if (typeof expr.startTick === 'number') {
+      const end =
+        typeof expr.endTick === 'number'
+          ? Math.max(expr.startTick + 1, expr.endTick)
+          : expr.startTick + 1
+      markSheetMeasuresDirtyFromTickRange(expr.startTick, end)
+      return
+    }
+    if (typeof expr.tick === 'number') {
+      markSheetMeasuresDirtyFromTickRange(expr.tick, expr.tick + 1)
+    }
+  }
 
   function setPlayheadTick(tick: number, opts?: { snap?: boolean }): void {
     const p = current.value
@@ -118,6 +139,7 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
       tempoMarkers: markers,
       updatedAt: now(),
     }
+    markSheetMeasuresDirtyFromTickRange(snapped, snapped + 1)
     scheduleSave()
   }
 
@@ -129,6 +151,7 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
     const p = current.value
     if (!p) return
     if (opts?.history !== false) pushHistory()
+    const prev = p.tempoMarkers.find((m: any) => m.id === id)
     const tempoMarkers = p.tempoMarkers.map((m: any) => {
       if (m.id !== id) return m
       return {
@@ -140,11 +163,18 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
     })
     tempoMarkers.sort((a: any, b: any) => a.tick - b.tick)
     const zero = tempoMarkers.find((m: any) => m.tick === 0)
+    const next = tempoMarkers.find((m: any) => m.id === id)
     current.value = {
       ...p,
       tempoMarkers,
       bpm: zero?.bpm ?? p.bpm,
       updatedAt: now(),
+    }
+    const keys = Object.keys(patch)
+    const layoutOnly = keys.length > 0 && keys.every((k) => k === 'layout')
+    if (!layoutOnly) {
+      if (prev) markSheetMeasuresDirtyFromTickRange(prev.tick, prev.tick + 1)
+      if (next) markSheetMeasuresDirtyFromTickRange(next.tick, next.tick + 1)
     }
     scheduleSave()
   }
@@ -164,6 +194,7 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
       tempoMarkers: p.tempoMarkers.filter((m: any) => m.id !== id),
       updatedAt: now(),
     }
+    markSheetMeasuresDirtyFromTickRange(target.tick, target.tick + 1)
     if (selectedExpressionId.value === id) selectedExpressionId.value = null
     scheduleSave()
   }
@@ -196,6 +227,7 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
       bpm: zero?.bpm ?? p.bpm,
       updatedAt: now(),
     }
+    dirtyExprSpan(expr)
     selectedExpressionId.value = expr.id
     clearNoteSelection()
     scheduleSave()
@@ -209,18 +241,26 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
     const p = current.value
     if (!p) return
     if (opts?.history !== false) pushHistory()
+    const prev = p.expressions.find((e: any) => e.id === id)
     const expressions = p.expressions.map((e: any) => {
       if (e.id !== id) return e
       return { ...e, ...patch } as TagRollExpression
     })
     const tempoMarkers = syncMarkersForExpressions(p.tempoMarkers, expressions)
     const zero = tempoMarkers.find((m) => m.tick === 0)
+    const next = expressions.find((e: any) => e.id === id)
     current.value = {
       ...p,
       expressions,
       tempoMarkers,
       bpm: zero?.bpm ?? p.bpm,
       updatedAt: now(),
+    }
+    const keys = Object.keys(patch)
+    const layoutOnly = keys.length > 0 && keys.every((k) => k === 'layout')
+    if (!layoutOnly) {
+      if (prev) dirtyExprSpan(prev)
+      if (next) dirtyExprSpan(next)
     }
     scheduleSave()
   }
@@ -233,9 +273,11 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
     const p = current.value
     if (!p) return
     pushHistory()
+    const prev = p.expressions.find((e: any) => e.id === id)
     const expressions = p.expressions.filter((e: any) => e.id !== id)
     const tempoMarkers = syncMarkersForExpressions(p.tempoMarkers, expressions)
     const zero = tempoMarkers.find((m) => m.tick === 0)
+    if (prev) dirtyExprSpan(prev)
     current.value = {
       ...p,
       expressions,

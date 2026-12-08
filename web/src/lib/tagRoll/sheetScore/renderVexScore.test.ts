@@ -718,6 +718,74 @@ describe('renderVexSheetScore', () => {
     host.remove()
   }, 20000)
 
+  it('keeps annotation lyric size in px (not pt) like straight lanes', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    const lead = p.parts.find((x) => x.name === 'Lead')!
+    p.notes = [
+      {
+        id: 'l',
+        partId: lead.id,
+        midi: 60,
+        startTick: 0,
+        durationTicks: TAG_ROLL_PPQ,
+        lyric: 'Hey',
+      },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    await renderVexSheetScore({
+      host,
+      project: p,
+      pxPerBeat: 40,
+      showLyrics: true,
+      straightLyrics: false,
+      lyricSize: 14,
+    })
+    const ann = host.querySelector(
+      'g.vf-annotation text, g[class*="annotation"] text, text.sheet-lyric-annotation',
+    ) as SVGTextElement | null
+    expect(ann).toBeTruthy()
+    const size = ann!.getAttribute('font-size') || ann!.style.fontSize
+    // Must be 14px — bare 14 would be 14pt (~18.7px) in VexFlow.
+    expect(String(size)).toMatch(/^14(\.0+)?px$/i)
+    host.remove()
+  }, 20000)
+
+  it('widens the system when straight lyrics need inter-staff room', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    const tenor = p.parts.find((x) => x.name === 'Tenor')!
+    const lead = p.parts.find((x) => x.name === 'Lead')!
+    const bari = p.parts.find((x) => x.name === 'Bari')!
+    const bass = p.parts.find((x) => x.name === 'Bass')!
+    p.notes = [
+      { id: 't', partId: tenor.id, midi: 67, startTick: 0, durationTicks: TAG_ROLL_PPQ, lyric: 'Ten' },
+      { id: 'l', partId: lead.id, midi: 60, startTick: 0, durationTicks: TAG_ROLL_PPQ, lyric: 'Lead' },
+      { id: 'r', partId: bari.id, midi: 55, startTick: 0, durationTicks: TAG_ROLL_PPQ, lyric: 'Bar' },
+      { id: 'b', partId: bass.id, midi: 48, startTick: 0, durationTicks: TAG_ROLL_PPQ, lyric: 'Bass' },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const noLyrics = await renderVexSheetScore({
+      host,
+      project: p,
+      pxPerBeat: 40,
+      showLyrics: false,
+      straightLyrics: true,
+    })
+    const withLyrics = await renderVexSheetScore({
+      host,
+      project: p,
+      pxPerBeat: 40,
+      showLyrics: true,
+      straightLyrics: true,
+    })
+    // Lyric presets open the TTBB stave gap so lead/bari lanes fit between staves.
+    expect(withLyrics.systemBodyHeight).toBeGreaterThan(noLyrics.systemBodyHeight + 40)
+    host.remove()
+  }, 20000)
+
   it('draws straight lyric lanes above/below each staff', async () => {
     await ensureVexFonts()
     const p = createEmptyTagRollProject()
@@ -754,8 +822,7 @@ describe('renderVexSheetScore', () => {
     expect(a[0]!).toBeLessThan(b[0]!)
     expect(b[0]!).toBeLessThan(a[1]!)
     expect(a[1]!).toBeLessThan(b[1]!)
-    const backs = host.querySelectorAll('.sheet-lyric-backdrop')
-    expect(backs.length).toBe(4)
+    expect(host.querySelectorAll('.sheet-lyric-backdrop').length).toBe(0)
     const svg = host.querySelector('svg')!
     const kids = [...svg.children]
     const lyricIdx = kids.findIndex((el) => el.classList?.contains('sheet-lyric-layer'))

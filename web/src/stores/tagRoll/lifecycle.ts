@@ -53,6 +53,7 @@ export function createTagRollLifecycleActions(deps: StoreDeps) {
 
   const busy = deps.busy
   const clearNoteSelection = lazyFn(() => deps.clearNoteSelection)
+  const clearSheetDirtyMeasures = lazyFn(() => deps.clearSheetDirtyMeasures)
   const current = deps.current
   const error = deps.error
   const expressionTool = deps.expressionTool
@@ -106,6 +107,7 @@ export function createTagRollLifecycleActions(deps: StoreDeps) {
         ? { ...p, mix: hydrateProjectMix(p.parts, p.mix) }
         : null
       clearNoteSelection()
+      clearSheetDirtyMeasures()
       selectedExpressionId.value = null
       selectedTupletId.value = null
       tupletTool.value = false

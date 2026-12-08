@@ -118,6 +118,7 @@ async function renderOffscreen(
     systemGap: project.view.sheetSystemGap ?? 1,
     topMargin: project.view.sheetTopMargin ?? 1,
     lyricSize: project.view.sheetLyricSize ?? 12,
+    lyricWeight: project.view.sheetLyricWeight ?? 'normal',
     lyricOffsets: project.view.sheetLyricOffsets ?? {},
     lyricPartVisible: project.view.sheetLyricPartVisible ?? {},
     paddingScale: project.view.sheetPadding ?? 1,
@@ -137,12 +138,11 @@ async function renderOffscreen(
     engravingScale: project.view.sheetEngravingScale ?? 1,
     scoreScale: project.view.sheetScoreScale ?? 1,
     chordDetectSegments: opts?.detectSegments,
-    chordForceInclude: true,
+    // Honor Format Sketch/Detected toggles — same as on-screen sheet.
   })
   const svg = host.querySelector('svg')
   if (!svg) throw new Error('No sheet SVG to export')
-  // PDF / image always include available Sketch + Detected labels for theory review.
-  paintSheetChordMarks(svg, layout, project, opts?.detectSegments, { forceInclude: true })
+  paintSheetChordMarks(svg, layout, project, opts?.detectSegments)
   return { host, layout, svg }
 }
 

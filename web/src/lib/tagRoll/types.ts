@@ -165,6 +165,9 @@ export type TagRollSheetLayout = 'continuous' | 'page'
 /** Sheet chord overlay chrome (text-only / duration span / tight lead-sheet box). */
 export type TagRollSheetChordMarkStyle = 'off' | 'span' | 'boxed'
 
+/** Lyric weight for sheet engraving (straight lanes + annotations). */
+export type TagRollSheetLyricWeight = 'normal' | 'medium' | 'bold'
+
 /**
  * How measure widths are computed (applies to continuous and page):
  * - equal — every bar the same beat-proportional width
@@ -205,10 +208,18 @@ export type TagRollTimeSignature = {
   denominator: number
 }
 
+/** Optional sheet overlay nudge for a tempo / expression mark. */
+export type TagRollSheetMarkLayout = {
+  dx?: number
+  dy?: number
+}
+
 export type TagRollTempoMarker = {
   id: string
   tick: number
   bpm: number
+  /** Sheet overlay position nudge (layout px). */
+  layout?: TagRollSheetMarkLayout
 }
 
 /** Key signature change (Mods lane); tick 0 mirrors project tonality fields. */
@@ -228,6 +239,8 @@ export type TagRollFermata = {
   holdTicks: number
   /** Silence after the hold before playback continues (musical ticks). */
   gapTicks: number
+  /** Sheet overlay position nudge (layout px). */
+  layout?: TagRollSheetMarkLayout
 }
 
 export type TagRollTempoRamp = {
@@ -237,6 +250,8 @@ export type TagRollTempoRamp = {
   endTick: number
   startBpm: number
   endBpm: number
+  /** Sheet overlay position nudge (layout px). */
+  layout?: TagRollSheetMarkLayout
 }
 
 export type TagRollExpression = TagRollFermata | TagRollTempoRamp
@@ -298,7 +313,10 @@ export type TagRollViewPrefs = {
   showNoteLyrics: boolean
   /** View mode: piano roll (default) or sheet music. */
   scoreSurface: TagRollScoreSurface
-  /** Sheet surface: pixels per beat (independent of piano-roll cellW). */
+  /**
+   * Sheet surface: measure density in pixels per beat (independent of piano-roll
+   * cellW). Not display magnification — use {@link sheetPageViewZoom} for %.
+   */
   sheetZoom: number
   /** Sheet surface: show lyrics. */
   sheetShowLyrics: boolean
@@ -342,6 +360,8 @@ export type TagRollViewPrefs = {
   sheetTopMargin: number
   /** Lyric font size (px) under staves. */
   sheetLyricSize: number
+  /** Lyric font weight (straight lanes + Annotation mode). */
+  sheetLyricWeight: TagRollSheetLyricWeight
   /**
    * Per-part lyric vertical nudge in VexFlow textLine units (0 = default stack).
    * Positive moves further from the staff (above for voice 1, below for voice 2).
@@ -370,6 +390,38 @@ export type TagRollViewPrefs = {
    * - boxed — tight box around the label at the onset (lead-sheet style)
    */
   sheetChordMarkStyle: TagRollSheetChordMarkStyle
+  /**
+   * Multiplier on the default gap between staff top and the chord mark band.
+   * 1 = engraving default.
+   */
+  sheetChordGap: number
+  /** Global vertical nudge for all sheet chord marks (layout px; up is negative). */
+  sheetChordOffsetY: number
+  /** Global vertical nudge for tempo / fermata / rit overlays (layout px; up is negative). */
+  sheetExprOffsetY: number
+  /** Multiplier on the rit/accel band height above chord clearance. */
+  sheetRampBandScale: number
+  /**
+   * Per-chord-mark position overrides keyed by mark id and/or
+   * `${variant}:${startTick}` fallback.
+   */
+  sheetChordMarkLayout: Record<string, TagRollSheetMarkLayout>
+  /**
+   * Per-measure layout patches (NLE-style break from document defaults).
+   * Keyed by measure index.
+   */
+  sheetMeasureLayout: Record<number, {
+    chordOffsetY?: number
+    exprOffsetY?: number
+    topHeadroom?: number
+    noteSpacing?: number
+    barDensity?: number
+  }>
+  /**
+   * When true, after sheet render settles, auto-apply measure layout lifts for
+   * overlapping marks (debounced, max a couple passes). Off for final polish.
+   */
+  sheetAutoFixOverlaps: boolean
   /** Title / credits block above the score in sheet view. */
   sheetShowEngravedHeader: boolean
   /** Footer note block below the score. */
@@ -405,8 +457,8 @@ export type TagRollViewPrefs = {
   /** Page layout: CSS px per inch for screen/print preview (default 96). */
   sheetPageDpi: number
   /**
-   * Page layout only: display magnification of the rendered page paper
-   * (does not reflow engraving). 1 = 100%.
+   * Sheet display magnification for Continuous and Page (does not reflow
+   * engraving). 1 = 100%. Key name kept for project persistence.
    */
   sheetPageViewZoom: number
   /** SMuFL music font. */
@@ -571,6 +623,7 @@ export const TAG_ROLL_DEFAULT_VIEW: TagRollViewPrefs = {
   sheetSystemGap: 0.65,
   sheetTopMargin: 0.85,
   sheetLyricSize: 11,
+  sheetLyricWeight: 'normal',
   sheetLyricOffsets: {},
   sheetLyricPartVisible: {},
   sheetPlaybackHighlight: true,
@@ -578,6 +631,13 @@ export const TAG_ROLL_DEFAULT_VIEW: TagRollViewPrefs = {
   sheetShowDetectedChords: false,
   sheetChordLabelMode: 'both',
   sheetChordMarkStyle: 'boxed',
+  sheetChordGap: 1,
+  sheetChordOffsetY: 0,
+  sheetExprOffsetY: 0,
+  sheetRampBandScale: 1,
+  sheetChordMarkLayout: {},
+  sheetMeasureLayout: {},
+  sheetAutoFixOverlaps: false,
   sheetShowEngravedHeader: true,
   sheetShowEngravedFooter: true,
   sheetPadding: 1,

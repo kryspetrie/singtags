@@ -3,8 +3,10 @@
  * Sheet engraving format — fields filtered by Continuous vs Page view.
  * Format settings are stashed per layout when switching views.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { TagRollProject } from '../../lib/tagRoll/types'
+import { measureTicks } from '../../lib/tagRoll/tempoMap'
+import { sheetEngraveLengthTicks } from '../../lib/tagRoll/sheetScore/engraveLength'
 import {
   SHEET_BOTTOM_MARGIN_MAX,
   SHEET_BOTTOM_MARGIN_MIN,
@@ -44,32 +46,143 @@ import {
   sheetPageHeightPx,
   sheetPageWidthPx,
 } from '../../lib/tagRoll/sheetPage'
-import { TAG_ROLL_DEFAULT_VIEW } from '../../lib/tagRoll/types'
+import {
+  SHEET_CHORD_GAP_MAX,
+  SHEET_CHORD_GAP_MIN,
+  SHEET_CHORD_OFFSET_Y_MAX,
+  SHEET_CHORD_OFFSET_Y_MIN,
+  SHEET_EXPR_OFFSET_Y_MAX,
+  SHEET_EXPR_OFFSET_Y_MIN,
+  SHEET_RAMP_BAND_SCALE_MAX,
+  SHEET_RAMP_BAND_SCALE_MIN,
+  cloneSheetMeasureLayoutPatch,
+  groupSheetMeasureLayoutSections,
+  measureIndexRange,
+  type SheetMeasureLayoutPatch,
+  type SheetMeasureLayoutSection,
+} from '../../lib/tagRoll/sheetMarkLayout'
+import {
+  copySheetMeasureLayoutClipboard,
+  markSheetMeasureLayoutClipboardCut,
+  pasteSheetMeasureLayoutClipboard,
+  sheetMeasureLayoutClipboardHasEntries,
+} from '../../lib/tagRoll/sheetMeasureLayoutClipboard'
+import type { SheetLayoutHotkeyAction } from '../../lib/tagRoll/sheetLayoutHotkeys'
+import {
+  TAG_ROLL_DEFAULT_VIEW,
+  TAG_ROLL_SHEET_ZOOM_MAX,
+  TAG_ROLL_SHEET_ZOOM_MIN,
+} from '../../lib/tagRoll/types'
 import type { TagRollSheetMusicFont, TagRollSheetTextFont } from '../../lib/tagRoll/types'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import { useTagRollStore } from '../../stores/tagRoll'
 import TagRollSheetLyricsControls from './TagRollSheetLyricsControls.vue'
 
+type FormatFeature =
+  | 'page'
+  | 'staff'
+  | 'measures'
+  | 'layout'
+  | 'lyrics'
+  | 'marks'
+  | 'engraving'
+
+const FORMAT_FEATURES: Array<{
+  id: FormatFeature
+  title: string
+  blurb: string
+}> = [
+  { id: 'page', title: 'Page & size', blurb: 'Score size, margins, page presets' },
+  { id: 'staff', title: 'Staff spacing', blurb: 'Clefs, system gap, gutters' },
+  { id: 'measures', title: 'Measure width', blurb: 'Equal/dynamic bars, density' },
+  { id: 'layout', title: 'Measure layout', blurb: 'Per-section Chord / Expr lifts' },
+  { id: 'lyrics', title: 'Lyrics', blurb: 'Size, weight, per-part lanes' },
+  { id: 'marks', title: 'Marks', blurb: 'Chords, tempo/expr lifts, spacing' },
+  { id: 'engraving', title: 'Engraving', blurb: 'Fonts, stems, playback chrome' },
+]
+
 const props = defineProps<{
   project: TagRollProject
+  selectedMeasureIndices?: number[]
+  troubleMeasureIndices?: number[]
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   close: []
+  'update:selectedMeasureIndices': [indices: number[]]
+  autoFix: [indices: number[] | undefined]
 }>()
 
 const store = useTagRollStore()
 const linkMargins = ref(true)
+/** Coalesce continuous range-slider edits into one undo step. */
+let formatSliderGesture = false
 
-const open = ref({
-  scale: true,
-  margins: true,
-  spacing: true,
-  measures: true,
-  lyrics: true,
-  page: true,
-  options: true,
+const autoFixStatus = ref<string | null>(null)
+let autoFixStatusTimer: ReturnType<typeof setTimeout> | null = null
+
+function showAutoFixStatus(message: string): void {
+  autoFixStatus.value = message
+  if (autoFixStatusTimer) clearTimeout(autoFixStatusTimer)
+  autoFixStatusTimer = setTimeout(() => {
+    autoFixStatus.value = null
+    autoFixStatusTimer = null
+  }, 5200)
+}
+
+function undoAutoFix(): void {
+  store.undo()
+  autoFixStatus.value = null
+  if (autoFixStatusTimer) {
+    clearTimeout(autoFixStatusTimer)
+    autoFixStatusTimer = null
+  }
+}
+
+function isGestureTarget(t: EventTarget | null): boolean {
+  if (!t) return false
+  const el = t as HTMLElement
+  return !!(
+    el.closest?.('input[type="range"]') ||
+    el.closest?.('.xy-pad')
+  )
+}
+
+function onFormatPointerDown(e: PointerEvent): void {
+  if (e.button !== 0 || !isGestureTarget(e.target)) return
+  if (formatSliderGesture) return
+  formatSliderGesture = true
+  store.beginFormatGesture()
+  window.addEventListener('pointerup', onFormatPointerUp, true)
+  window.addEventListener('pointercancel', onFormatPointerUp, true)
+}
+
+function onFormatPointerUp(): void {
+  if (!formatSliderGesture) return
+  formatSliderGesture = false
+  store.endFormatGesture()
+  window.removeEventListener('pointerup', onFormatPointerUp, true)
+  window.removeEventListener('pointercancel', onFormatPointerUp, true)
+}
+
+onBeforeUnmount(() => {
+  onFormatPointerUp()
+  if (autoFixStatusTimer) clearTimeout(autoFixStatusTimer)
 })
+
+const activeFeature = ref<FormatFeature | null>(null)
+
+const activeFeatureMeta = computed(
+  () => FORMAT_FEATURES.find((f) => f.id === activeFeature.value) ?? null,
+)
+
+function openFeature(id: FormatFeature): void {
+  activeFeature.value = id
+}
+
+function backToFeatures(): void {
+  activeFeature.value = null
+}
 
 const layout = computed(() => props.project.view.sheetLayout ?? 'continuous')
 const sizing = computed(() => props.project.view.sheetMeasureSizing ?? 'dynamic')
@@ -212,6 +325,18 @@ function numInput(name: keyof ReturnType<typeof defaultSheetFormat>, e: Event): 
     case 'sheetEngravingScale':
       store.setSheetScoreScale(v)
       break
+    case 'sheetChordGap':
+      store.setSheetChordGap(v)
+      break
+    case 'sheetChordOffsetY':
+      store.setSheetChordOffsetY(v)
+      break
+    case 'sheetExprOffsetY':
+      store.setSheetExprOffsetY(v)
+      break
+    case 'sheetRampBandScale':
+      store.setSheetRampBandScale(v)
+      break
     default:
       break
   }
@@ -225,32 +350,236 @@ function onTextFont(e: Event): void {
   store.setSheetTextFont((e.target as HTMLSelectElement).value as TagRollSheetTextFont)
 }
 
-function onGroupToggle(key: keyof typeof open.value, e: Event): void {
-  open.value[key] = (e.target as HTMLDetailsElement).open
+function onMarkXyX(v: number): void {
+  store.setSheetChordOffsetY(v)
 }
+
+function onMarkXyY(v: number): void {
+  store.setSheetExprOffsetY(v)
+}
+
+/** Recommended global spacing (idempotent), then geometric overlap lifts. */
+function applyAutoMarkSpacing(): void {
+  store.autoSpaceSheetMarks()
+  emit('autoFix', undefined)
+}
+
+function onSectionXyX(v: number): void {
+  applyToSelection({
+    ...inspectPatch.value,
+    chordOffsetY: v,
+  })
+}
+
+function onSectionXyY(v: number): void {
+  applyToSelection({
+    ...inspectPatch.value,
+    exprOffsetY: v,
+  })
+}
+
+/* ── Selected measure-layout section (bottom lane paints the ranges) ── */
+
+const selectedSorted = computed(() =>
+  [...(props.selectedMeasureIndices ?? [])].sort((a, b) => a - b),
+)
+
+const layoutSections = computed(() =>
+  groupSheetMeasureLayoutSections(props.project.view.sheetMeasureLayout),
+)
+
+const selectedSection = computed((): SheetMeasureLayoutSection | null => {
+  const s = selectedSorted.value
+  if (!s.length) return null
+  const start = s[0]!
+  const end = s[s.length - 1]!
+  if (s.length !== end - start + 1) return null
+  const hit = layoutSections.value.find((sec) => sec.start === start && sec.end === end)
+  if (hit) return hit
+  return {
+    id: `sel${start}-${end}`,
+    start,
+    end,
+    patch:
+      cloneSheetMeasureLayoutPatch(props.project.view.sheetMeasureLayout?.[start]) ?? {
+        chordOffsetY: 0,
+        exprOffsetY: 0,
+      },
+  }
+})
+
+const inspectPatch = computed((): SheetMeasureLayoutPatch => ({
+  ...(selectedSection.value?.patch ?? {}),
+}))
+
+function sectionLabel(sec: { start: number; end: number }): string {
+  if (sec.start === sec.end) return `m${sec.start + 1}`
+  return `m${sec.start + 1}–${sec.end + 1}`
+}
+
+/** Bumped so Paste button reactivity tracks the shared clipboard. */
+const clipTick = ref(0)
+const hasLayoutClip = computed(() => {
+  clipTick.value
+  return sheetMeasureLayoutClipboardHasEntries()
+})
+
+function applyToSelection(patch: SheetMeasureLayoutPatch): void {
+  if (!selectedSorted.value.length) return
+  store.setSheetMeasureLayoutMany(selectedSorted.value, patch)
+}
+
+function nudgeSelectionY(delta: number, field: 'chordOffsetY' | 'exprOffsetY'): void {
+  if (!selectedSorted.value.length) return
+  applyToSelection({
+    ...inspectPatch.value,
+    [field]: (inspectPatch.value[field] ?? 0) + delta,
+  })
+}
+
+function clearSelectionTweaks(): void {
+  if (!selectedSorted.value.length) return
+  store.clearSheetMeasureLayoutMany(selectedSorted.value)
+  emit('update:selectedMeasureIndices', [])
+}
+
+function copyTweaks(): void {
+  copySheetMeasureLayoutClipboard(
+    props.project.view.sheetMeasureLayout,
+    selectedSorted.value,
+    inspectPatch.value,
+  )
+  clipTick.value++
+}
+
+function cutTweaks(): void {
+  copyTweaks()
+  if (!sheetMeasureLayoutClipboardHasEntries()) return
+  markSheetMeasureLayoutClipboardCut()
+  clipTick.value++
+  store.clearSheetMeasureLayoutMany(selectedSorted.value)
+  emit('update:selectedMeasureIndices', [])
+}
+
+const measureCount = computed(() => {
+  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
+  const len = sheetEngraveLengthTicks(props.project, mLen)
+  return Math.max(1, Math.ceil(len / Math.max(1, mLen)))
+})
+
+function pasteTweaks(): void {
+  if (!selectedSorted.value.length) return
+  const result = pasteSheetMeasureLayoutClipboard(
+    props.project.view.sheetMeasureLayout,
+    selectedSorted.value[0]!,
+    measureCount.value,
+  )
+  clipTick.value++
+  if (!result) return
+  store.replaceSheetMeasureLayout(result.map)
+  if (result.destIndices.length) {
+    emit('update:selectedMeasureIndices', result.destIndices)
+  }
+}
+
+function selectTroubleMeasures(): void {
+  emit('update:selectedMeasureIndices', [...(props.troubleMeasureIndices ?? [])])
+}
+
+function selectAllSections(): void {
+  emit(
+    'update:selectedMeasureIndices',
+    layoutSections.value.flatMap((s) => measureIndexRange(s.start, s.end)),
+  )
+}
+
+function clearMeasureSelection(): void {
+  emit('update:selectedMeasureIndices', [])
+}
+
+function autoFixSelection(): void {
+  const targets = selectedSorted.value.length
+    ? selectedSorted.value
+    : (props.troubleMeasureIndices ?? [])
+  emit('autoFix', targets.length ? targets : undefined)
+}
+
+function handleLayoutHotkeyAction(action: SheetLayoutHotkeyAction): boolean {
+  switch (action.type) {
+    case 'nudgeMeasureY': {
+      if (!selectedSorted.value.length) return false
+      nudgeSelectionY(action.delta, action.field)
+      return true
+    }
+    case 'clearMeasureTweaks':
+      clearSelectionTweaks()
+      return true
+    case 'copyMeasureTweaks':
+      copyTweaks()
+      return true
+    case 'cutMeasureTweaks':
+      cutTweaks()
+      return true
+    case 'pasteMeasureTweaks':
+      pasteTweaks()
+      return true
+    default:
+      return false
+  }
+}
+
+defineExpose({ showAutoFixStatus, handleLayoutHotkeyAction })
 </script>
 
 <template>
-  <section class="format-panel" aria-label="Sheet format">
+  <section
+    class="format-panel"
+    aria-label="Sheet format"
+    @pointerdown.capture="onFormatPointerDown"
+  >
     <header class="head">
       <div>
-        <h3 class="title">Sheet format</h3>
+        <div class="title-row">
+          <button
+            v-if="activeFeature"
+            type="button"
+            class="back"
+            title="All format features"
+            @click="backToFeatures"
+          >
+            ←
+          </button>
+          <h3 class="title">
+            {{ activeFeatureMeta ? activeFeatureMeta.title : 'Sheet format' }}
+          </h3>
+        </div>
         <p class="hint">
-          Settings for <strong>{{ layoutLabel }}</strong> only. Switch views to edit the other.
-          Media-bar <strong>W</strong> is viewport zoom; Size truly scales notation (notes, staves,
-          barlines, ornaments) together.
+          <template v-if="!activeFeature">
+            Settings for <strong>{{ layoutLabel }}</strong> only. Pick a feature to adjust.
+          </template>
+          <template v-else>
+            {{ activeFeatureMeta?.blurb }} · <strong>{{ layoutLabel }}</strong> view
+          </template>
         </p>
       </div>
       <button type="button" class="close" title="Close" @click="$emit('close')">✕</button>
     </header>
 
     <div class="scroll">
-      <details
-        class="group"
-        :open="open.scale"
-        @toggle="onGroupToggle('scale', $event)"
-      >
-        <summary class="group-title">Size</summary>
+      <div v-if="!activeFeature" class="feature-grid" role="navigation" aria-label="Format features">
+        <button
+          v-for="f in FORMAT_FEATURES"
+          :key="f.id"
+          type="button"
+          class="feature-card"
+          @click="openFeature(f.id)"
+        >
+          <span class="feature-title">{{ f.title }}</span>
+          <span class="feature-blurb">{{ f.blurb }}</span>
+        </button>
+      </div>
+
+      <div v-show="activeFeature === 'page'" class="feature-panel">
         <div class="group-body">
           <label
             class="slider-row"
@@ -268,16 +597,6 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
               @input="numInput('sheetScoreScale', $event)"
             />
           </label>
-        </div>
-      </details>
-
-      <details
-        class="group"
-        :open="open.margins"
-        @toggle="onGroupToggle('margins', $event)"
-      >
-        <summary class="group-title">Margins</summary>
-        <div class="group-body">
           <p class="page-hint">
             Inches from the {{ isPage ? 'page' : 'strip' }} edge. Linked keeps all four equal.
           </p>
@@ -411,15 +730,57 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
               />
             </label>
           </div>
+          <template v-if="isPage">
+            <div class="preset-row">
+              <button
+                type="button"
+                class="preset"
+                :class="{ on: isLetterPage(pageWIn, pageHIn) }"
+                @click="store.setSheetPagePreset('letter')"
+              >
+                Letter 8.5×11
+              </button>
+              <button
+                type="button"
+                class="preset"
+                :class="{ on: isA4Page(pageWIn, pageHIn) }"
+                @click="store.setSheetPagePreset('a4')"
+              >
+                A4
+              </button>
+            </div>
+            <p class="page-hint">{{ pagePxLabel }}</p>
+            <label class="slider-row">
+              <span class="slider-label">Page width</span>
+              <span class="slider-val">{{ inches(pageWIn) }}</span>
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_PAGE_WIDTH_IN_MIN"
+                :max="SHEET_PAGE_WIDTH_IN_MAX"
+                step="0.05"
+                :value="pageWIn"
+                @input="numInput('sheetPageWidthIn', $event)"
+              />
+            </label>
+            <label class="slider-row">
+              <span class="slider-label">Page height</span>
+              <span class="slider-val">{{ inches(pageHIn) }}</span>
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_PAGE_HEIGHT_IN_MIN"
+                :max="SHEET_PAGE_HEIGHT_IN_MAX"
+                step="0.05"
+                :value="pageHIn"
+                @input="numInput('sheetPageHeightIn', $event)"
+              />
+            </label>
+          </template>
         </div>
-      </details>
+      </div>
 
-      <details
-        class="group"
-        :open="open.spacing"
-        @toggle="onGroupToggle('spacing', $event)"
-      >
-        <summary class="group-title">Spacing</summary>
+      <div v-show="activeFeature === 'staff'" class="feature-panel">
         <div class="group-body">
           <label class="inline-row">
             <span>Clef preset</span>
@@ -466,15 +827,36 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
               @input="numInput('sheetSystemGap', $event)"
             />
           </label>
+          <label class="slider-row">
+            <span class="slider-label">Clef area</span>
+            <span class="slider-val">{{ pct(project.view.sheetClefGutter ?? 1) }}</span>
+            <input
+              type="range"
+              class="slider"
+              :min="SHEET_CLEF_GUTTER_MIN"
+              :max="SHEET_CLEF_GUTTER_MAX"
+              step="0.05"
+              :value="project.view.sheetClefGutter ?? 1"
+              @input="numInput('sheetClefGutter', $event)"
+            />
+          </label>
+          <label class="slider-row">
+            <span class="slider-label">Below staff</span>
+            <span class="slider-val">{{ pct(project.view.sheetBottomMargin ?? 1) }}</span>
+            <input
+              type="range"
+              class="slider"
+              :min="SHEET_BOTTOM_MARGIN_MIN"
+              :max="SHEET_BOTTOM_MARGIN_MAX"
+              step="0.05"
+              :value="project.view.sheetBottomMargin ?? 1"
+              @input="numInput('sheetBottomMargin', $event)"
+            />
+          </label>
         </div>
-      </details>
+      </div>
 
-      <details
-        class="group"
-        :open="open.measures"
-        @toggle="onGroupToggle('measures', $event)"
-      >
-        <summary class="group-title">Measure sizing</summary>
+      <div v-show="activeFeature === 'measures'" class="feature-panel">
         <div class="group-body">
           <div class="segment" role="group" aria-label="Measure sizing">
             <button
@@ -560,120 +942,275 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
               @input="numInput('sheetMinBarWidth', $event)"
             />
           </label>
-        </div>
-      </details>
-
-      <details
-        class="group"
-        :open="open.lyrics"
-        @toggle="onGroupToggle('lyrics', $event)"
-      >
-        <summary class="group-title">Lyrics &amp; title</summary>
-        <div class="group-body">
-          <TagRollSheetLyricsControls :project="project" />
           <label
-            class="toggle-row"
-            :class="{ on: project.view.sheetShowEngravedHeader !== false }"
+            class="slider-row"
+            :title="tagRollTip('Horizontal density (px per beat). Display % zoom is separate (toolbar / W). Ctrl+wheel also adjusts this.')"
           >
-            <span class="toggle-title">{{ isPage ? 'Title on page 1' : 'Title block' }}</span>
+            <span class="slider-label">Bar density</span>
+            <span class="slider-val">{{ Math.round(project.view.sheetZoom ?? 40) }}</span>
             <input
-              type="checkbox"
-              class="setting-switch"
-              role="switch"
-              :checked="project.view.sheetShowEngravedHeader !== false"
-              @change="toggleChecked(store.setSheetShowEngravedHeader, $event)"
-            />
-          </label>
-          <label
-            class="toggle-row"
-            :class="{ on: project.view.sheetShowEngravedFooter !== false }"
-          >
-            <span class="toggle-title">Footer note</span>
-            <input
-              type="checkbox"
-              class="setting-switch"
-              role="switch"
-              :checked="project.view.sheetShowEngravedFooter !== false"
-              @change="toggleChecked(store.setSheetShowEngravedFooter, $event)"
+              type="range"
+              class="slider"
+              :min="TAG_ROLL_SHEET_ZOOM_MIN"
+              :max="TAG_ROLL_SHEET_ZOOM_MAX"
+              step="1"
+              :value="project.view.sheetZoom ?? 40"
+              @input="store.setSheetZoom(Number(($event.target as HTMLInputElement).value))"
             />
           </label>
         </div>
-      </details>
+      </div>
 
-      <details
-        v-if="isPage"
-        class="group"
-        :open="open.page"
-        @toggle="onGroupToggle('page', $event)"
-      >
-        <summary class="group-title">Page size</summary>
+      <div v-show="activeFeature === 'layout'" class="feature-panel">
         <div class="group-body">
-          <div class="preset-row">
+          <p class="page-hint">
+            Place / stretch sections on the bottom Layout lane. With a section selected, set Chord
+            lift and Tempo / expr lift separately (negative = higher on the score).
+          </p>
+          <div class="foot-actions">
             <button
               type="button"
-              class="preset"
-              :class="{ on: isLetterPage(pageWIn, pageHIn) }"
-              @click="store.setSheetPagePreset('letter')"
+              class="btn btn-ghost"
+              :disabled="!(troubleMeasureIndices?.length)"
+              :title="tagRollTip('Select measures that currently have mark overlaps')"
+              @click="selectTroubleMeasures"
             >
-              Letter 8.5×11
+              Select trouble
             </button>
             <button
               type="button"
-              class="preset"
-              :class="{ on: isA4Page(pageWIn, pageHIn) }"
-              @click="store.setSheetPagePreset('a4')"
+              class="btn btn-ghost"
+              :disabled="!layoutSections.length"
+              :title="tagRollTip('Select every layout section')"
+              @click="selectAllSections"
             >
-              A4
+              Select sections
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              :disabled="!selectedSorted.length"
+              @click="clearMeasureSelection"
+            >
+              Clear sel
+            </button>
+            <button
+              type="button"
+              class="btn"
+              :disabled="!(troubleMeasureIndices?.length) && !selectedSorted.length"
+              :title="tagRollTip('Lift Chord/Expr Y on trouble (or selected) measures')"
+              @click="autoFixSelection"
+            >
+              Auto-fix overlaps
             </button>
           </div>
-          <p class="page-hint">{{ pagePxLabel }}</p>
-          <label class="slider-row">
-            <span class="slider-label">Width</span>
-            <span class="slider-val">{{ inches(pageWIn) }}</span>
-            <input
-              type="range"
-              class="slider"
-              :min="SHEET_PAGE_WIDTH_IN_MIN"
-              :max="SHEET_PAGE_WIDTH_IN_MAX"
-              step="0.05"
-              :value="pageWIn"
-              @input="numInput('sheetPageWidthIn', $event)"
-            />
-          </label>
-          <label class="slider-row">
-            <span class="slider-label">Height</span>
-            <span class="slider-val">{{ inches(pageHIn) }}</span>
-            <input
-              type="range"
-              class="slider"
-              :min="SHEET_PAGE_HEIGHT_IN_MIN"
-              :max="SHEET_PAGE_HEIGHT_IN_MAX"
-              step="0.05"
-              :value="pageHIn"
-              @input="numInput('sheetPageHeightIn', $event)"
-            />
-          </label>
-        </div>
-      </details>
 
-      <details
-        class="group"
-        :open="open.options"
-        @toggle="onGroupToggle('options', $event)"
-      >
-        <summary class="group-title">Options</summary>
+          <template v-if="selectedSorted.length">
+            <p class="inspect-label">
+              {{
+                selectedSection
+                  ? `Section ${sectionLabel(selectedSection)}`
+                  : `${selectedSorted.length} measures`
+              }}
+            </p>
+            <label
+              class="slider-row"
+              :title="tagRollTip('Vertical lift for chords in this section (negative = higher)')"
+            >
+              <span class="slider-label">Chord lift</span>
+              <span class="slider-val">{{ inspectPatch.chordOffsetY ?? 0 }}</span>
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_CHORD_OFFSET_Y_MIN"
+                :max="SHEET_CHORD_OFFSET_Y_MAX"
+                step="1"
+                :value="inspectPatch.chordOffsetY ?? 0"
+                @input="onSectionXyX(Number(($event.target as HTMLInputElement).value))"
+              />
+            </label>
+            <label
+              class="slider-row"
+              :title="tagRollTip('Vertical lift for tempo / rit. / fermata in this section (negative = higher)')"
+            >
+              <span class="slider-label">Tempo / expr lift</span>
+              <span class="slider-val">{{ inspectPatch.exprOffsetY ?? 0 }}</span>
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_EXPR_OFFSET_Y_MIN"
+                :max="SHEET_EXPR_OFFSET_Y_MAX"
+                step="1"
+                :value="inspectPatch.exprOffsetY ?? 0"
+                @input="onSectionXyY(Number(($event.target as HTMLInputElement).value))"
+              />
+            </label>
+            <div class="foot-actions">
+              <button type="button" class="btn btn-ghost" @click="clearSelectionTweaks">
+                Clear section
+              </button>
+              <button type="button" class="btn btn-ghost" @click="copyTweaks">Copy</button>
+              <button type="button" class="btn btn-ghost" @click="cutTweaks">Cut</button>
+              <button
+                type="button"
+                class="btn"
+                :disabled="!hasLayoutClip || !selectedSorted.length"
+                @click="pasteTweaks"
+              >
+                Paste
+              </button>
+            </div>
+          </template>
+          <p v-else class="page-hint">
+            No section selected — drag on the Layout lane, or use Select trouble / sections.
+          </p>
+          <p v-if="autoFixStatus" class="fix-status" role="status">
+            {{ autoFixStatus }}
+            <button type="button" class="undo-link" @click="undoAutoFix">Undo</button>
+          </p>
+        </div>
+      </div>
+
+      <div v-show="activeFeature === 'lyrics'" class="feature-panel">
         <div class="group-body">
-          <label class="slider-row">
-            <span class="slider-label">Clef area</span>
-            <span class="slider-val">{{ pct(project.view.sheetClefGutter ?? 1) }}</span>
+          <TagRollSheetLyricsControls :project="project" />
+        </div>
+      </div>
+
+      <div v-show="activeFeature === 'marks'" class="feature-panel">
+        <div class="group-body">
+          <label
+            class="toggle-row"
+            :class="{ on: project.view.sheetShowSketchChords === true }"
+            :title="tagRollTip('Chord boxes above the staff for Sketch chords')"
+          >
+            <span class="toggle-title">Sketch chords</span>
+            <input
+              type="checkbox"
+              class="setting-switch"
+              role="switch"
+              :checked="project.view.sheetShowSketchChords === true"
+              @change="toggleChecked(store.setSheetShowSketchChords, $event)"
+            />
+          </label>
+          <label
+            class="toggle-row"
+            :class="{ on: project.view.sheetShowDetectedChords === true }"
+            :title="tagRollTip('Chord boxes above the staff for Detected chords')"
+          >
+            <span class="toggle-title">Detected chords</span>
+            <input
+              type="checkbox"
+              class="setting-switch"
+              role="switch"
+              :checked="project.view.sheetShowDetectedChords === true"
+              @change="toggleChecked(store.setSheetShowDetectedChords, $event)"
+            />
+          </label>
+          <div
+            v-if="project.view.sheetShowSketchChords || project.view.sheetShowDetectedChords"
+            class="field"
+          >
+            <span class="field-label">Chord marks</span>
+            <div class="segment" role="group" aria-label="Sheet chord mark style">
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ on: (project.view.sheetChordMarkStyle ?? 'boxed') === 'off' }"
+                :title="tagRollTip('Chord labels only — no background boxes')"
+                @click="store.setSheetChordMarkStyle('off')"
+              >
+                Off
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ on: project.view.sheetChordMarkStyle === 'span' }"
+                :title="tagRollTip('Duration span bands between chord changes')"
+                @click="store.setSheetChordMarkStyle('span')"
+              >
+                Span
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ on: (project.view.sheetChordMarkStyle ?? 'boxed') === 'boxed' }"
+                :title="tagRollTip('Tight box around each label at the onset (lead-sheet style)')"
+                @click="store.setSheetChordMarkStyle('boxed')"
+              >
+                Boxed
+              </button>
+            </div>
+          </div>
+          <div
+            v-if="project.view.sheetShowSketchChords || project.view.sheetShowDetectedChords"
+            class="field"
+          >
+            <span class="field-label">Chord labels</span>
+            <div class="segment" role="group" aria-label="Sheet chord label mode">
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ on: (project.view.sheetChordLabelMode ?? 'both') === 'name' }"
+                :title="tagRollTip('Show absolute chord names (C7)')"
+                @click="store.setSheetChordLabelMode('name')"
+              >
+                Name
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ on: (project.view.sheetChordLabelMode ?? 'both') === 'roman' }"
+                :title="tagRollTip('Show roman numerals (V7)')"
+                @click="store.setSheetChordLabelMode('roman')"
+              >
+                Roman
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ on: (project.view.sheetChordLabelMode ?? 'both') === 'both' }"
+                :title="tagRollTip('Show name and roman together — C7 (V7)')"
+                @click="store.setSheetChordLabelMode('both')"
+              >
+                Both
+              </button>
+            </div>
+          </div>
+          <p class="page-hint">
+            Two separate vertical lifts on the score (negative = higher above the staff). Chord
+            lift needs Sketch/Detected chords on; Tempo / expr lift moves ♩=, rit., fermata.
+          </p>
+          <label
+            class="slider-row"
+            :title="tagRollTip('Move all chord labels up/down (negative = higher)')"
+          >
+            <span class="slider-label">Chord lift</span>
+            <span class="slider-val">{{ project.view.sheetChordOffsetY ?? 0 }}</span>
             <input
               type="range"
               class="slider"
-              :min="SHEET_CLEF_GUTTER_MIN"
-              :max="SHEET_CLEF_GUTTER_MAX"
-              step="0.05"
-              :value="project.view.sheetClefGutter ?? 1"
-              @input="numInput('sheetClefGutter', $event)"
+              :min="SHEET_CHORD_OFFSET_Y_MIN"
+              :max="SHEET_CHORD_OFFSET_Y_MAX"
+              step="1"
+              :value="project.view.sheetChordOffsetY ?? 0"
+              @input="onMarkXyX(Number(($event.target as HTMLInputElement).value))"
+            />
+          </label>
+          <label
+            class="slider-row"
+            :title="tagRollTip('Move tempo, rit., and fermata marks up/down (negative = higher)')"
+          >
+            <span class="slider-label">Tempo / expr lift</span>
+            <span class="slider-val">{{ project.view.sheetExprOffsetY ?? 0 }}</span>
+            <input
+              type="range"
+              class="slider"
+              :min="SHEET_EXPR_OFFSET_Y_MIN"
+              :max="SHEET_EXPR_OFFSET_Y_MAX"
+              step="1"
+              :value="project.view.sheetExprOffsetY ?? 0"
+              @input="onMarkXyY(Number(($event.target as HTMLInputElement).value))"
             />
           </label>
           <label class="slider-row">
@@ -689,19 +1226,75 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
               @input="numInput('sheetTopMargin', $event)"
             />
           </label>
-          <label class="slider-row">
-            <span class="slider-label">Below staff</span>
-            <span class="slider-val">{{ pct(project.view.sheetBottomMargin ?? 1) }}</span>
+          <label
+            class="slider-row"
+            :title="tagRollTip('Vertical gap above chord labels (scale of staff spacing)')"
+          >
+            <span class="slider-label">Chord gap</span>
+            <span class="slider-val">{{ pct(project.view.sheetChordGap ?? 1) }}</span>
             <input
               type="range"
               class="slider"
-              :min="SHEET_BOTTOM_MARGIN_MIN"
-              :max="SHEET_BOTTOM_MARGIN_MAX"
+              :min="SHEET_CHORD_GAP_MIN"
+              :max="SHEET_CHORD_GAP_MAX"
               step="0.05"
-              :value="project.view.sheetBottomMargin ?? 1"
-              @input="numInput('sheetBottomMargin', $event)"
+              :value="project.view.sheetChordGap ?? 1"
+              @input="numInput('sheetChordGap', $event)"
             />
           </label>
+          <label
+            class="slider-row"
+            :title="tagRollTip('Scale ramp / span band height for chord marks')"
+          >
+            <span class="slider-label">Ramp band</span>
+            <span class="slider-val">{{ pct(project.view.sheetRampBandScale ?? 1) }}</span>
+            <input
+              type="range"
+              class="slider"
+              :min="SHEET_RAMP_BAND_SCALE_MIN"
+              :max="SHEET_RAMP_BAND_SCALE_MAX"
+              step="0.05"
+              :value="project.view.sheetRampBandScale ?? 1"
+              @input="numInput('sheetRampBandScale', $event)"
+            />
+          </label>
+          <label
+            class="toggle-row"
+            :class="{ on: project.view.sheetAutoFixOverlaps === true }"
+            :title="tagRollTip('Debounced per-measure lifts for overlapping marks. Turn off for final polish.')"
+          >
+            <span class="toggle-title">Auto-fix overlaps while editing</span>
+            <input
+              type="checkbox"
+              class="setting-switch"
+              role="switch"
+              :checked="project.view.sheetAutoFixOverlaps === true"
+              @change="store.setSheetAutoFixOverlaps(($event.target as HTMLInputElement).checked)"
+            />
+          </label>
+          <div class="foot-actions">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              :title="tagRollTip('Apply recommended chord/tempo spacing once, then lift leftover overlaps')"
+              @click="applyAutoMarkSpacing"
+            >
+              Auto spacing
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              :title="tagRollTip('Clear global + per-mark Y offsets')"
+              @click="store.resetSheetMarkOffsets()"
+            >
+              Reset mark offsets
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-show="activeFeature === 'engraving'" class="feature-panel">
+        <div class="group-body">
           <label class="inline-row">
             <span>Music font</span>
             <select
@@ -801,104 +1394,32 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
           </label>
           <label
             class="toggle-row"
-            :class="{ on: project.view.sheetShowSketchChords === true }"
-            :title="tagRollTip('Chord boxes above the staff for Sketch chords')"
+            :class="{ on: project.view.sheetShowEngravedHeader !== false }"
           >
-            <span class="toggle-title">Sketch chords</span>
+            <span class="toggle-title">{{ isPage ? 'Title on page 1' : 'Title block' }}</span>
             <input
               type="checkbox"
               class="setting-switch"
               role="switch"
-              :checked="project.view.sheetShowSketchChords === true"
-              @change="toggleChecked(store.setSheetShowSketchChords, $event)"
+              :checked="project.view.sheetShowEngravedHeader !== false"
+              @change="toggleChecked(store.setSheetShowEngravedHeader, $event)"
             />
           </label>
           <label
             class="toggle-row"
-            :class="{ on: project.view.sheetShowDetectedChords === true }"
-            :title="tagRollTip('Chord boxes above the staff for Detected chords')"
+            :class="{ on: project.view.sheetShowEngravedFooter !== false }"
           >
-            <span class="toggle-title">Detected chords</span>
+            <span class="toggle-title">Footer note</span>
             <input
               type="checkbox"
               class="setting-switch"
               role="switch"
-              :checked="project.view.sheetShowDetectedChords === true"
-              @change="toggleChecked(store.setSheetShowDetectedChords, $event)"
+              :checked="project.view.sheetShowEngravedFooter !== false"
+              @change="toggleChecked(store.setSheetShowEngravedFooter, $event)"
             />
           </label>
-          <div
-            v-if="project.view.sheetShowSketchChords || project.view.sheetShowDetectedChords"
-            class="field"
-          >
-            <span class="field-label">Chord marks</span>
-            <div class="segment" role="group" aria-label="Sheet chord mark style">
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ on: (project.view.sheetChordMarkStyle ?? 'boxed') === 'off' }"
-                :title="tagRollTip('Chord labels only — no background boxes')"
-                @click="store.setSheetChordMarkStyle('off')"
-              >
-                Off
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ on: project.view.sheetChordMarkStyle === 'span' }"
-                :title="tagRollTip('Duration span bands between chord changes')"
-                @click="store.setSheetChordMarkStyle('span')"
-              >
-                Span
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ on: (project.view.sheetChordMarkStyle ?? 'boxed') === 'boxed' }"
-                :title="tagRollTip('Tight box around each label at the onset (lead-sheet style)')"
-                @click="store.setSheetChordMarkStyle('boxed')"
-              >
-                Boxed
-              </button>
-            </div>
-          </div>
-          <div
-            v-if="project.view.sheetShowSketchChords || project.view.sheetShowDetectedChords"
-            class="field"
-          >
-            <span class="field-label">Chord labels</span>
-            <div class="segment" role="group" aria-label="Sheet chord label mode">
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ on: (project.view.sheetChordLabelMode ?? 'both') === 'name' }"
-                :title="tagRollTip('Show absolute chord names (C7)')"
-                @click="store.setSheetChordLabelMode('name')"
-              >
-                Name
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ on: (project.view.sheetChordLabelMode ?? 'both') === 'roman' }"
-                :title="tagRollTip('Show roman numerals (V7)')"
-                @click="store.setSheetChordLabelMode('roman')"
-              >
-                Roman
-              </button>
-              <button
-                type="button"
-                class="seg-btn"
-                :class="{ on: (project.view.sheetChordLabelMode ?? 'both') === 'both' }"
-                :title="tagRollTip('Show name and roman together — C7 (V7)')"
-                @click="store.setSheetChordLabelMode('both')"
-              >
-                Both
-              </button>
-            </div>
-          </div>
         </div>
-      </details>
+      </div>
     </div>
 
     <footer class="foot">
@@ -958,10 +1479,65 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
   justify-content: space-between;
   gap: 0.5rem;
 }
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.back {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  border-radius: 6px;
+  width: 1.75rem;
+  height: 1.75rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+}
 .title {
   margin: 0;
   font-size: 0.95rem;
   font-weight: 750;
+}
+.feature-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.4rem;
+}
+.feature-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 92%, var(--fg) 4%);
+  color: var(--fg);
+  padding: 0.55rem 0.65rem;
+  cursor: pointer;
+  font: inherit;
+}
+.feature-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+.feature-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.feature-blurb {
+  font-size: 0.7rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.feature-panel {
+  min-width: 0;
+}
+.feature-panel .group-body {
+  padding: 0;
 }
 .hint {
   margin: 0.2rem 0 0;
@@ -1175,4 +1751,30 @@ function onGroupToggle(key: keyof typeof open.value, e: Event): void {
 .foot-hint { margin: 0; font-size: 0.68rem; line-height: 1.35; color: var(--muted); }
 .foot-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .foot-actions .btn { flex: 1 1 auto; }
+.inspect-label {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--fg);
+}
+.fix-status {
+  margin: 0.15rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+}
+.undo-link {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
 </style>

@@ -5,6 +5,7 @@ import {
   lyricBackdropBox,
   lyricLaneClearancePx,
   maxStraightLyricAboveExtentPx,
+  staveGapSpaces,
   straightLyricAboveExtentPx,
   straightLyricLaneY,
   straightLyricStaveGapExtra,
@@ -12,15 +13,23 @@ import {
 
 describe('sheetLyricLanes', () => {
   it('clears typical stem tips past the staff edge', () => {
-    // ~3.5 spaces + font pad — sits in the white space beyond stems.
-    expect(lyricLaneClearancePx(11, 10)).toBeGreaterThanOrEqual(35)
-    expect(lyricLaneClearancePx(11, 10)).toBeLessThan(50)
+    // ~2.25 spaces + font pad — beyond stems without a huge empty band.
+    expect(lyricLaneClearancePx(11, 10)).toBeGreaterThanOrEqual(22)
+    expect(lyricLaneClearancePx(11, 10)).toBeLessThan(40)
     expect(lyricLaneClearancePx(14, 10)).toBeGreaterThan(lyricLaneClearancePx(11, 10))
   })
 
   it('adds stave-gap room for two stem-cleared lyric lanes', () => {
     expect(straightLyricStaveGapExtra(11, 10)).toBeGreaterThanOrEqual(1.5)
     expect(straightLyricStaveGapExtra(11, 10)).toBeLessThan(8)
+  })
+
+  it('widens the base stave gap when lyrics are on', () => {
+    const noLyrics = staveGapSpaces('normal', false)
+    const withLyrics = staveGapSpaces('normal', true)
+    expect(withLyrics).toBeGreaterThan(noLyrics + 4)
+    expect(staveGapSpaces('tight', true)).toBeGreaterThan(staveGapSpaces('tight', false))
+    expect(staveGapSpaces('wide', true)).toBeGreaterThan(staveGapSpaces('wide', false))
   })
 
   it('places above/below lanes past stem tips (or staff fallback)', () => {
@@ -57,7 +66,7 @@ describe('sheetLyricLanes', () => {
     ).toBe(false)
   })
 
-  it('sizes a white lyric backdrop around the syllable', () => {
+  it('sizes a lyric backdrop around the syllable', () => {
     const w = estimateLyricBackdropWidthPx('Love', 11)
     expect(w).toBeGreaterThan(20)
     const above = lyricBackdropBox(100, 50, 'Love', 11, 'above')

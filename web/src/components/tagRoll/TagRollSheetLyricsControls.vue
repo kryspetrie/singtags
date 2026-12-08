@@ -86,6 +86,38 @@ function onVisible(partId: string, e: Event): void {
         @input="store.setSheetLyricSize(Number(($event.target as HTMLInputElement).value))"
       />
     </label>
+    <div class="weight-row">
+      <span class="slider-label">Lyric weight</span>
+      <div class="segment" role="group" aria-label="Lyric weight">
+        <button
+          type="button"
+          class="seg-btn"
+          :class="{ on: (project.view.sheetLyricWeight ?? 'normal') === 'normal' }"
+          :aria-pressed="(project.view.sheetLyricWeight ?? 'normal') === 'normal'"
+          @click="store.setSheetLyricWeight('normal')"
+        >
+          Regular
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          :class="{ on: project.view.sheetLyricWeight === 'medium' }"
+          :aria-pressed="project.view.sheetLyricWeight === 'medium'"
+          @click="store.setSheetLyricWeight('medium')"
+        >
+          Medium
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          :class="{ on: project.view.sheetLyricWeight === 'bold' }"
+          :aria-pressed="project.view.sheetLyricWeight === 'bold'"
+          @click="store.setSheetLyricWeight('bold')"
+        >
+          Bold
+        </button>
+      </div>
+    </div>
     <p class="hint">
       {{
         straight
@@ -175,6 +207,37 @@ function onVisible(partId: string, e: Event): void {
 .slider {
   width: 100%;
   accent-color: var(--accent);
+}
+.weight-row {
+  display: grid;
+  grid-template-columns: 6.5rem 1fr;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0.15rem;
+  font-size: 0.78rem;
+}
+.segment {
+  display: inline-flex;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  padding: 0.28rem 0.45rem;
+  cursor: pointer;
+}
+.seg-btn + .seg-btn {
+  border-left: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+.seg-btn.on {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg);
+  font-weight: 650;
 }
 .lyric-part {
   display: grid;
