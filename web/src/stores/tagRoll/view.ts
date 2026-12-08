@@ -64,7 +64,8 @@ export function createTagRollViewActions(deps: StoreDeps) {
   const withHistory = lazyFn(() => deps.withHistory)
 
   function setMode(mode: TagRollEditorMode): void {
-    if (mode !== 'compose') clearNoteSelection()
+    // Lyrics keeps the clicked note selected so the strip can load its syllable.
+    if (mode !== 'compose' && mode !== 'lyrics') clearNoteSelection()
     if (mode === 'view') setExpressionTool(null)
     patchView({ mode })
   }

@@ -11,7 +11,9 @@
 
 Arrangers sketch on the piano roll (Compose / Lyrics). When they switch to **View**, they see the arrangement as **sheet music**: two bracketed staves in traditional barbershop layout, scrolling **horizontally without page wraps**, with the **same playback cursor** and **same measure grid** as the roll.
 
-This is **view-only**. No note entry, drag, or lyric edit on the staff. Compose remains the editor; View becomes the score reader.
+This is **content view-only**: no note entry, pitch drag, or lyric text edit on the staff. Compose remains the content editor; View is the score reader.
+
+**Layout** polishing (chord/tempo mark placement, measure lifts, spacing) lives in sheet **Edit layout** mode — see [tag-studio-sheet-edit-layout-mode.md](tag-studio-sheet-edit-layout-mode.md).
 
 ---
 

@@ -28,6 +28,18 @@ import {
   defaultSheetFormat,
   SHEET_BEAT_STRETCH_MAX,
   SHEET_BEAT_STRETCH_MIN,
+  SHEET_LYRIC_BACKSHIFT_MAX,
+  SHEET_LYRIC_BACKSHIFT_MIN,
+  SHEET_LYRIC_DODGE_GAP_MAX,
+  SHEET_LYRIC_DODGE_GAP_MIN,
+  SHEET_PART_NAME_GAP_MAX,
+  SHEET_PART_NAME_GAP_MIN,
+  SHEET_PART_NAME_GUTTER_MAX,
+  SHEET_PART_NAME_GUTTER_MIN,
+  SHEET_PART_NAME_OFFSET_Y_MAX,
+  SHEET_PART_NAME_OFFSET_Y_MIN,
+  SHEET_PART_NAME_SIZE_MAX,
+  SHEET_PART_NAME_SIZE_MIN,
   SHEET_LYRIC_SIZE_MAX,
   SHEET_LYRIC_SIZE_MIN,
   SHEET_LYRIC_LINE_OFFSET_MAX,
@@ -363,6 +375,28 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
 
   function setSheetLyricWeight(sheetLyricWeight: TagRollSheetLyricWeight): void {
     patchEngraving({ sheetLyricWeight: normalizeSheetLyricWeight(sheetLyricWeight) })
+  }
+
+  function setSheetLyricDodgeGap(sheetLyricDodgeGap: number): void {
+    patchEngraving({
+      sheetLyricDodgeGap: clampSheetFormat(
+        sheetLyricDodgeGap,
+        SHEET_LYRIC_DODGE_GAP_MIN,
+        SHEET_LYRIC_DODGE_GAP_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetLyricDodgeGap,
+      ),
+    })
+  }
+
+  function setSheetLyricBackshift(sheetLyricBackshift: number): void {
+    patchEngraving({
+      sheetLyricBackshift: clampSheetFormat(
+        sheetLyricBackshift,
+        SHEET_LYRIC_BACKSHIFT_MIN,
+        SHEET_LYRIC_BACKSHIFT_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetLyricBackshift,
+      ),
+    })
   }
 
   function setSheetLyricOffset(partId: string, offset: number): void {
@@ -1028,6 +1062,46 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   function setSheetPartNames(on: boolean): void {
     patchEngraving({ sheetPartNames: on })
   }
+  function setSheetPartNameSize(sheetPartNameSize: number): void {
+    patchEngraving({
+      sheetPartNameSize: clampSheetFormat(
+        sheetPartNameSize,
+        SHEET_PART_NAME_SIZE_MIN,
+        SHEET_PART_NAME_SIZE_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetPartNameSize,
+      ),
+    })
+  }
+  function setSheetPartNameGap(sheetPartNameGap: number): void {
+    patchEngraving({
+      sheetPartNameGap: clampSheetFormat(
+        sheetPartNameGap,
+        SHEET_PART_NAME_GAP_MIN,
+        SHEET_PART_NAME_GAP_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetPartNameGap,
+      ),
+    })
+  }
+  function setSheetPartNameOffsetY(sheetPartNameOffsetY: number): void {
+    patchEngraving({
+      sheetPartNameOffsetY: clampSheetFormat(
+        sheetPartNameOffsetY,
+        SHEET_PART_NAME_OFFSET_Y_MIN,
+        SHEET_PART_NAME_OFFSET_Y_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetPartNameOffsetY,
+      ),
+    })
+  }
+  function setSheetPartNameGutter(sheetPartNameGutter: number): void {
+    patchEngraving({
+      sheetPartNameGutter: clampSheetFormat(
+        sheetPartNameGutter,
+        SHEET_PART_NAME_GUTTER_MIN,
+        SHEET_PART_NAME_GUTTER_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetPartNameGutter,
+      ),
+    })
+  }
 
   function setSheetPageWidthIn(sheetPageWidthIn: number): void {
     patchEngraving({
@@ -1082,6 +1156,8 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetTopMargin,
     setSheetLyricSize,
     setSheetLyricWeight,
+    setSheetLyricDodgeGap,
+    setSheetLyricBackshift,
     setSheetLyricOffset,
     resetSheetLyricOffsets,
     setSheetPlaybackHighlight,
@@ -1140,6 +1216,10 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetStaffLineWeight,
     setSheetStemLength,
     setSheetPartNames,
+    setSheetPartNameSize,
+    setSheetPartNameGap,
+    setSheetPartNameOffsetY,
+    setSheetPartNameGutter,
     setSheetPageWidthIn,
     setSheetPageHeightIn,
     setSheetPageDpi,

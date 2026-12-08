@@ -358,10 +358,20 @@ export type TagRollViewPrefs = {
   sheetSystemGap: number
   /** Room above staves for tempo / expression marks. */
   sheetTopMargin: number
-  /** Lyric font size (px) under staves. */
+  /** Lyric font size in typographic points (rendered at 96dpi → CSS px). */
   sheetLyricSize: number
   /** Lyric font weight (straight lanes + Annotation mode). */
   sheetLyricWeight: TagRollSheetLyricWeight
+  /**
+   * Straight-lane overlap dodge: vertical gap between stacked syllables, as a
+   * multiple of lyric em (1 ≈ one line of type).
+   */
+  sheetLyricDodgeGap: number
+  /**
+   * Max left nudge (em) for an earlier syllable when two would overlap on the
+   * base lane. 0 disables the horizontal cheat (stack only).
+   */
+  sheetLyricBackshift: number
   /**
    * Per-part lyric vertical nudge in VexFlow textLine units (0 = default stack).
    * Positive moves further from the staff (above for voice 1, below for voice 2).
@@ -471,6 +481,14 @@ export type TagRollViewPrefs = {
   sheetStemLength: number
   /** Part names at the start of each system. */
   sheetPartNames: boolean
+  /** Part-name font size in typographic points. */
+  sheetPartNameSize: number
+  /** Vertical gap between stacked names on one staff (× part-name em). */
+  sheetPartNameGap: number
+  /** Vertical nudge for the part-name stack (layout px; up is negative). */
+  sheetPartNameOffsetY: number
+  /** Scale of the auto left gutter reserved for part names. */
+  sheetPartNameGutter: number
   /**
    * Stashed Format snapshots for the inactive layout (Continuous ↔ Page).
    * Live fields on `view` are always for the current `sheetLayout`.
@@ -622,8 +640,10 @@ export const TAG_ROLL_DEFAULT_VIEW: TagRollViewPrefs = {
   sheetStaveGapFine: 0.85,
   sheetSystemGap: 0.65,
   sheetTopMargin: 0.85,
-  sheetLyricSize: 11,
+  sheetLyricSize: 16,
   sheetLyricWeight: 'normal',
+  sheetLyricDodgeGap: 1,
+  sheetLyricBackshift: 1,
   sheetLyricOffsets: {},
   sheetLyricPartVisible: {},
   sheetPlaybackHighlight: true,
@@ -660,6 +680,10 @@ export const TAG_ROLL_DEFAULT_VIEW: TagRollViewPrefs = {
   sheetStaffLineWeight: 1,
   sheetStemLength: 0.8,
   sheetPartNames: false,
+  sheetPartNameSize: 11,
+  sheetPartNameGap: 1.25,
+  sheetPartNameOffsetY: 0,
+  sheetPartNameGutter: 1,
   sheetFormatByLayout: {},
   sheetScrollX: 0,
   sheetScrollY: 0,

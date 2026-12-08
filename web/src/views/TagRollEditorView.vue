@@ -212,6 +212,8 @@ const keyChangeOpen = ref(false)
 const tweaksOpen = ref(false)
 const sheetFormatOpen = ref(false)
 const sheetPrintOpen = ref(false)
+/** Session-only sheet “Edit layout” submode (lane + mark chrome + Format). */
+const sheetLayoutEdit = ref(false)
 /** NLE measure-layout strip selection (synced with sheet highlights). */
 const sheetSelectedMeasures = ref<number[]>([])
 const sheetTroubleMeasures = ref<number[]>([])
@@ -359,7 +361,8 @@ function openCoachFromToolbar(): void {
   if (!coachFeaturesEnabled.value) return
   keyChangeOpen.value = false
   tweaksOpen.value = false
-  sheetFormatOpen.value = false
+  if (sheetLayoutEdit.value) exitSheetLayoutEdit()
+  else sheetFormatOpen.value = false
   toggleCoach()
 }
 const saveBusy = ref(false)
@@ -418,7 +421,8 @@ function onLaneChordEdit(variant: 'declared' | 'detected', target: ChordAnalysis
   coachOpen.value = false
   keyChangeOpen.value = false
   tweaksOpen.value = false
-  sheetFormatOpen.value = false
+  if (sheetLayoutEdit.value) exitSheetLayoutEdit()
+  else sheetFormatOpen.value = false
   store.assignNoteRolesActive = false
   laneChordSession.value = { variant, segId: target.id }
   if (variant === 'declared') store.selectSketchSpans([target.id])
@@ -2014,6 +2018,7 @@ function toggleHarmonize(): void {
     keyChangeOpen.value = false
     tweaksOpen.value = false
     store.assignNoteRolesActive = false
+    if (sheetLayoutEdit.value) exitSheetLayoutEdit()
     harmonizeOpen.value = true
   }
 }
@@ -2045,12 +2050,45 @@ function toggleTweaks(): void {
   }
 }
 
-function onSheetFormatClose(): void {
+function exitSheetLayoutEdit(): void {
+  if (!sheetLayoutEdit.value) return
+  sheetLayoutEdit.value = false
   sheetFormatOpen.value = false
+  sheetSelectedMeasures.value = []
+  sheetViewportRef.value?.clearMarkSelection?.()
+}
+
+async function enterSheetLayoutEdit(): Promise<void> {
+  if (!sheetViewActive.value) return
+  sheetLayoutEdit.value = true
+  clearLaneChordSession()
+  coachOpen.value = false
+  if (harmonizeOpen.value) onHarmonizeClose()
+  keyChangeOpen.value = false
+  tweaksOpen.value = false
+  marksOpen.value = false
+  partsOpen.value = false
+  sheetPrintOpen.value = false
+  store.assignNoteRolesActive = false
+  sheetFormatOpen.value = true
+  await nextTick()
+  // Stay on the Format feature grid — don't auto-drill into Marks/Layout.
+  sheetFormatPanelRef.value?.openFeature?.(null)
+}
+
+/** Format toolbar toggle = enter/exit layout editing. */
+function toggleSheetFormat(): void {
+  if (sheetLayoutEdit.value) exitSheetLayoutEdit()
+  else void enterSheetLayoutEdit()
+}
+
+function onSheetFormatClose(): void {
+  exitSheetLayoutEdit()
 }
 
 function openSheetPrint(): void {
-  sheetFormatOpen.value = false
+  if (sheetLayoutEdit.value) exitSheetLayoutEdit()
+  else sheetFormatOpen.value = false
   sheetPrintOpen.value = true
   if (project.value?.view.sheetLayout !== 'page') {
     store.setSheetLayout('page')
@@ -2059,22 +2097,6 @@ function openSheetPrint(): void {
 
 function onSheetPrintClose(): void {
   sheetPrintOpen.value = false
-}
-
-function toggleSheetFormat(): void {
-  if (sheetFormatOpen.value) {
-    onSheetFormatClose()
-    return
-  }
-  clearLaneChordSession()
-  coachOpen.value = false
-  if (harmonizeOpen.value) onHarmonizeClose()
-  keyChangeOpen.value = false
-  tweaksOpen.value = false
-  marksOpen.value = false
-  partsOpen.value = false
-  store.assignNoteRolesActive = false
-  sheetFormatOpen.value = true
 }
 
 function sheetExportOpts() {
@@ -2134,6 +2156,7 @@ const sheetViewActive = computed(
 
 watch(sheetViewActive, (on) => {
   if (!on) {
+    if (sheetLayoutEdit.value) exitSheetLayoutEdit()
     sheetFormatOpen.value = false
     sheetPrintOpen.value = false
     sheetSelectedMeasures.value = []
@@ -2306,7 +2329,7 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
 
-  if (sheetSurface) {
+  if (sheetSurface && sheetLayoutEdit.value) {
     const markSel = sheetViewportRef.value?.getMarkSelection?.() ?? null
     const ctx = sheetLayoutHotkeyContextFromEvent(e, {
       markSelected: !!markSel,
@@ -2430,6 +2453,10 @@ function onKeyDown(e: KeyboardEvent): void {
     }
     // Selection first — keep Chords / Coach open until Esc with nothing selected.
     if (clearRollSelection()) return
+    if (sheetLayoutEdit.value) {
+      exitSheetLayoutEdit()
+      return
+    }
     if (harmonizeOpen.value) {
       onHarmonizeClose()
       return
@@ -2944,6 +2971,7 @@ function onKeyDown(e: KeyboardEvent): void {
                 :playing="store.transportPlaying"
                 :detect-segments="chordDetectSegments"
                 :selected-measure-indices="sheetSelectedMeasures"
+                :layout-edit="sheetLayoutEdit"
                 @scroll="(x, y) => store.setSheetScroll(x, y)"
                 @playhead="onUserPlayhead"
                 @sheet-zoom="(z) => store.setSheetZoom(z)"
@@ -2953,7 +2981,7 @@ function onKeyDown(e: KeyboardEvent): void {
                 @auto-fix-status="(msg) => sheetFormatPanelRef?.showAutoFixStatus?.(msg)"
               />
               <TagRollSheetMeasureLane
-                v-if="project.view.mode === 'view' && project.view.scoreSurface === 'sheet'"
+                v-if="sheetLayoutEdit"
                 ref="sheetMeasureLaneRef"
                 :project="project"
                 :selected-indices="sheetSelectedMeasures"
@@ -2962,7 +2990,7 @@ function onKeyDown(e: KeyboardEvent): void {
                 @auto-fix="(idxs) => sheetViewportRef?.runAutoFixOverlaps?.(idxs)"
               />
               <TagRollViewport
-                v-else
+                v-if="!(project.view.mode === 'view' && project.view.scoreSurface === 'sheet')"
                 ref="viewportRef"
                 :project="project"
                 :selected-note-ids="store.selectedNoteIds"
@@ -3066,6 +3094,7 @@ function onKeyDown(e: KeyboardEvent): void {
           <TagRollLyricsLane
             v-if="showPianoTote && !prefs.tagRollLyricsLaneCollapsed"
             :left-gutter-px="leftGutterPx"
+            @note-focused="ensureSelectedNoteInView"
           />
           </div>
           <TagRollMediaBar

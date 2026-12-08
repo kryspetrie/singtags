@@ -815,7 +815,12 @@ onUnmounted(() => {
         type="button"
         class="btn sm"
         :class="{ on: sheetFormatOpen }"
-        :title="tagRollTip('Sheet engraving format — right dock')"
+        :title="
+          sheetFormatOpen
+            ? tagRollTip('Close format / finish layout editing', 'Esc')
+            : tagRollTip('Format sheet — move marks, measure lane, spacing')
+        "
+        :aria-pressed="sheetFormatOpen"
         :aria-expanded="sheetFormatOpen"
         @click="emit('openSheetFormat')"
       >

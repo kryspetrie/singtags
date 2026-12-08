@@ -148,6 +148,7 @@ export function buildVoiceNotes(
       e.tieStart,
       e.tieStop,
       systemIndex,
+      stemUp,
     )
     const showPartLyric = showLyrics && lyricPartOn(e.partId)
     const parsed: ParsedLyricSyllable | null =
@@ -158,12 +159,18 @@ export function buildVoiceNotes(
       lyricOpen =
         parsed.syllabic === 'begin' ||
         parsed.syllabic === 'middle' ||
+        parsed.hyphenAfter ||
         parsed.extendAfter
       if (parsed.syllabic === 'end' || parsed.syllabic === 'single') {
-        lyricOpen = parsed.extendAfter
+        lyricOpen = parsed.hyphenAfter || parsed.extendAfter
       }
     }
-    const lyricText = parsed?.text || undefined
+    // Annotation mode can't place a mid-gap dash — keep "-" on the syllable.
+    const lyricText = parsed
+      ? parsed.hyphenAfter && parsed.text
+        ? `${parsed.text}-`
+        : parsed.text || undefined
+      : undefined
     if (lyricText && !straightLyrics) {
       const ann = factory.Annotation({ text: lyricText, vJustify: 'bottom' })
       // VexFlow treats bare numbers as pt (×4/3 vs SVG px). Match straight lanes.
