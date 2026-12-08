@@ -443,14 +443,23 @@ describe('renderVexSheetScore', () => {
       }))
       .filter((t) => /Tenor|Lead|Bari|Bass/.test(t.text))
 
-    // One label per staff on system 0 only (joined "Tenor · Lead" / "Bari · Bass").
-    expect(labels.length).toBe(2)
-    expect(labels.some((l) => l.text.includes('Tenor'))).toBe(true)
-    expect(labels.some((l) => l.text.includes('Bass') || l.text.includes('Bari'))).toBe(true)
+    // One StaveText per voice on system 0, stacked (not "Tenor · Lead").
+    expect(labels.length).toBe(4)
+    expect(labels.map((l) => l.text).sort()).toEqual(['Bari', 'Bass', 'Lead', 'Tenor'])
+    expect(labels.every((l) => !l.text.includes('·'))).toBe(true)
     for (const l of labels) {
       expect(Number.isFinite(l.x)).toBe(true)
       expect(l.x).toBeGreaterThanOrEqual(0)
     }
+    // Stacked pair on a staff should clear each other vertically (font-based step).
+    const withY = [...host.querySelectorAll('text')]
+      .map((el) => ({
+        text: (el.textContent ?? '').trim(),
+        y: Number(el.getAttribute('y') ?? NaN),
+      }))
+      .filter((t) => t.text === 'Tenor' || t.text === 'Lead')
+    expect(withY).toHaveLength(2)
+    expect(Math.abs(withY[0]!.y - withY[1]!.y)).toBeGreaterThanOrEqual(12)
     host.remove()
   }, 30000)
 
@@ -718,7 +727,7 @@ describe('renderVexSheetScore', () => {
     host.remove()
   }, 20000)
 
-  it('keeps annotation lyric size in px (not pt) like straight lanes', async () => {
+  it('paints annotation lyrics from points (pt→px) like straight lanes', async () => {
     await ensureVexFonts()
     const p = createEmptyTagRollProject()
     const lead = p.parts.find((x) => x.name === 'Lead')!
@@ -740,15 +749,16 @@ describe('renderVexSheetScore', () => {
       pxPerBeat: 40,
       showLyrics: true,
       straightLyrics: false,
-      lyricSize: 14,
+      lyricSize: 15, // 15pt → 20px at 96dpi
     })
     const ann = host.querySelector(
       'g.vf-annotation text, g[class*="annotation"] text, text.sheet-lyric-annotation',
     ) as SVGTextElement | null
     expect(ann).toBeTruthy()
     const size = ann!.getAttribute('font-size') || ann!.style.fontSize
-    // Must be 14px — bare 14 would be 14pt (~18.7px) in VexFlow.
-    expect(String(size)).toMatch(/^14(\.0+)?px$/i)
+    // Pref is pt; paint uses converted CSS px so VexFlow does not treat a bare
+    // number as pt a second time.
+    expect(String(size)).toMatch(/^20(\.0+)?px$/i)
     host.remove()
   }, 20000)
 
@@ -781,7 +791,8 @@ describe('renderVexSheetScore', () => {
       showLyrics: true,
       straightLyrics: true,
     })
-    // Lyric presets open the TTBB stave gap so lead/bari lanes fit between staves.
+    // Lyric presets + pad open the TTBB stave gap so lead/bari lanes fit.
+    // (No-lyrics still keeps a stem-safe floor — delta is the lyric band, not a collapse.)
     expect(withLyrics.systemBodyHeight).toBeGreaterThan(noLyrics.systemBodyHeight + 40)
     host.remove()
   }, 20000)

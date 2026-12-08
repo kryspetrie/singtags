@@ -14,6 +14,12 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   { id: 'mode-compose', keys: 'E', label: 'Compose mode', group: 'modes' },
   { id: 'mode-lyrics', keys: 'Y', label: 'Toggle Lyrics lane', group: 'modes' },
   {
+    id: 'sheet-layout-edit',
+    keys: 'Format / Esc',
+    label: 'Sheet: Format opens layout editing (marks + measure lane); Esc finishes',
+    group: 'modes',
+  },
+  {
     id: 'tuplet-tool',
     keys: 'T',
     label: 'Tuplet tool — choose ratio, drag a written span; Enter edits pitches',

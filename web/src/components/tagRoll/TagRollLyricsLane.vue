@@ -2,6 +2,7 @@
 /**
  * Lyrics bottom lane — type syllables per note on the active part (Space / Dash advance).
  * Opened from the media-bar toggle (not auto on selection).
+ * Selection and the lyric cursor stay in sync so the roll highlight matches the strip.
  */
 import { computed, ref, watch } from 'vue'
 import { notesForPartSorted } from '../../lib/tagRoll/notesAtTick'
@@ -11,6 +12,11 @@ import TagRollBottomLaneShell from './TagRollBottomLaneShell.vue'
 
 const props = defineProps<{
   leftGutterPx?: number
+}>()
+
+const emit = defineEmits<{
+  /** Fired after the edit target moves (commit / back / click sync). */
+  'note-focused': [noteId: string]
 }>()
 
 const store = useTagRollStore()
@@ -45,18 +51,62 @@ const cursorIndex = computed(() => {
   return partNotes.value.findIndex((n) => n.id === id)
 })
 
+function loadNote(id: string | null, opts?: { emitFocus?: boolean }): void {
+  const notes = partNotes.value
+  if (!id || !notes.some((n) => n.id === id)) {
+    lyricCursorNoteId.value = null
+    buffer.value = ''
+    return
+  }
+  lyricCursorNoteId.value = id
+  buffer.value = notes.find((n) => n.id === id)?.lyric ?? ''
+  if (opts?.emitFocus !== false) emit('note-focused', id)
+}
+
+/** Move roll selection + lyric cursor onto this note. */
+function focusNote(id: string): void {
+  const note = partNotes.value.find((n) => n.id === id)
+  if (!note) return
+  store.selectNote(id)
+  store.setPlayheadTick(note.startTick, { snap: false })
+  loadNote(id)
+}
+
 function initCursor(): void {
+  const p = project.value
+  if (!p) {
+    lyricCursorNoteId.value = null
+    buffer.value = ''
+    return
+  }
+  // Prefer the selected note’s part so opening Lyrics keeps the clicked syllable.
+  const selected = store.selectedNoteId
+  const selectedNote = selected
+    ? p.notes.find((n) => n.id === selected)
+    : null
+  if (
+    selectedNote &&
+    selectedNote.partId !== p.view.activePartId &&
+    p.parts.some((part) => part.id === selectedNote.partId)
+  ) {
+    store.patchView({ activePartId: selectedNote.partId })
+    // partNotes updates next tick; activePartId watch re-runs initCursor.
+    return
+  }
   const notes = partNotes.value
   if (!notes.length) {
     lyricCursorNoteId.value = null
     buffer.value = ''
     return
   }
-  const selected = store.selectedNoteId
-  const hit = selected && notes.some((n) => n.id === selected) ? selected : notes[0]!.id
-  lyricCursorNoteId.value = hit
-  const note = notes.find((n) => n.id === hit)
-  buffer.value = note?.lyric ?? ''
+  const hit =
+    selected && notes.some((n) => n.id === selected) ? selected : notes[0]!.id
+  // Align selection with the strip when opening / switching parts.
+  if (store.selectedNoteId !== hit) {
+    focusNote(hit)
+  } else {
+    loadNote(hit)
+  }
 }
 
 /** Lane open ↔ lyrics editor mode (parent also syncs on unmount). */
@@ -81,11 +131,9 @@ watch(
   () => store.selectedNoteId,
   (id) => {
     if (!open.value || !id) return
-    const notes = partNotes.value
-    if (!notes.some((n) => n.id === id)) return
-    if (lyricCursorNoteId.value === id) return
-    lyricCursorNoteId.value = id
-    buffer.value = notes.find((n) => n.id === id)?.lyric ?? ''
+    if (!partNotes.value.some((n) => n.id === id)) return
+    // Always refresh buffer from the selected note (re-click after advance, etc.).
+    loadNote(id)
     queueMicrotask(() => inputRef.value?.focus())
   },
 )
@@ -94,13 +142,14 @@ function commitAndAdvance(text: string): void {
   const id = lyricCursorNoteId.value
   if (!id) return
   store.setLyric(id, text)
-  buffer.value = ''
   const notes = partNotes.value
   const idx = notes.findIndex((n) => n.id === id)
-  if (idx < 0 || idx >= notes.length - 1) return
-  const next = notes[idx + 1]!
-  lyricCursorNoteId.value = next.id
-  buffer.value = next.lyric ?? ''
+  if (idx < 0 || idx >= notes.length - 1) {
+    // Stay on last note with its committed text visible.
+    buffer.value = text
+    return
+  }
+  focusNote(notes[idx + 1]!.id)
 }
 
 function goPrevious(): void {
@@ -109,13 +158,11 @@ function goPrevious(): void {
   const notes = partNotes.value
   const idx = notes.findIndex((n) => n.id === id)
   if (idx <= 0) return
-  const prev = notes[idx - 1]!
-  lyricCursorNoteId.value = prev.id
-  buffer.value = prev.lyric ?? ''
+  focusNote(notes[idx - 1]!.id)
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  if (e.key === ' ' || e.code === 'Space') {
+  if (e.key === ' ' || e.code === 'Space' || e.key === 'Enter') {
     e.preventDefault()
     commitAndAdvance(buffer.value)
     return
@@ -156,7 +203,7 @@ function onKeydown(e: KeyboardEvent): void {
         />
       </label>
       <p class="hint">
-        Space commits · Dash hyphen · Backspace (empty) back
+        Space / Enter commits · Dash hyphen · Backspace (empty) back
         <template v-if="cursorIndex >= 0">
           · {{ cursorIndex + 1 }}/{{ partNotes.length }}
         </template>

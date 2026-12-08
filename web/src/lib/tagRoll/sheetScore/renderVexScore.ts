@@ -5,6 +5,7 @@ import {
   Factory,
   StaveModifierPosition,
   StaveNote,
+  StaveText,
   Voice,
   VexFlow,
   type Stave,
@@ -16,13 +17,20 @@ import {
   vexTextFontName,
 } from '../sheetFonts'
 import {
+  SHEET_LYRIC_SIZE_DEFAULT,
+  SHEET_PART_NAME_GAP_DEFAULT,
+  SHEET_PART_NAME_GUTTER_DEFAULT,
+  SHEET_PART_NAME_OFFSET_Y_DEFAULT,
+  SHEET_PART_NAME_SIZE_DEFAULT,
   SHEET_STAFF_LINE_MAX,
   SHEET_STAFF_LINE_MIN,
   clampSheetFormat,
   normalizeSheetLyricWeight,
+  sheetLyricSizePtToPx,
   sheetLyricWeightAnnotation,
   sheetLyricWeightCss,
   sheetLyricWeightStrokePx,
+  sheetPartNameSizePtToPx,
 } from '../sheetFormat'
 import {
   SHEET_PAGE_GAP_PX,
@@ -64,6 +72,11 @@ import {
 } from './restPlacement'
 import { buildSheetRhythm, type SheetRhythmEvent } from './rhythmLayout'
 import { staffCrossoverNoteIds } from './sheetCrossover'
+import {
+  estimatePartNameGutterPx,
+  partNameLineStepPx,
+  partNameStackShiftYs,
+} from './sheetPartNames'
 import {
   applyAnnotationLyricWeightStyle,
   drawStraightLyricLanes,
@@ -189,9 +202,15 @@ const SYSTEM_GAP_PX = 10
 const SYSTEM_BELOW_STEM_SPACES = 5
 /** Near-overlap stem room at System rows = 0% (staff-spaces). */
 const SYSTEM_BELOW_STEM_SPACES_MIN = 1.25
-const DEFAULT_LYRIC_FONT_PX = 12
 const LYRIC_OFFSET_GAP_SPACES = 0.45
-const LYRIC_STAVE_SPACE_BELOW = 4
+/**
+ * Extra top-to-top staff-spaces when lyrics are on. Formerly VexFlow
+ * `spaceBelow` (4, or 5 with straight lanes). Kept in `spaceBetweenStaves`
+ * so toggling lyrics off cannot collapse the grand staff by zeroing
+ * spaceBelow while also switching to a smaller preset.
+ */
+const LYRIC_STAVE_GAP_PAD = 4
+const LYRIC_STAVE_GAP_PAD_STRAIGHT = 5
 
 /**
  * Render the project as a VexFlow score into `host`.
@@ -237,10 +256,14 @@ export async function renderVexSheetScore(opts: {
   systemGap?: number
   /** Expression band above staves (legacy multiplier; prefer marginTopIn). */
   topMargin?: number
-  /** Lyric font size (px). */
+  /** Lyric font size in typographic points. */
   lyricSize?: number
   /** Lyric font weight. */
   lyricWeight?: TagRollSheetLyricWeight
+  /** Straight-lane overlap dodge gap (em multiple). */
+  lyricDodgeGap?: number
+  /** Max left syllable nudge before stacking (em). */
+  lyricBackshift?: number
   /** Per-part lyric nudges (textLine units). Missing part visibility = shown. */
   lyricOffsets?: Readonly<Record<string, number>>
   lyricPartVisible?: Readonly<Record<string, boolean>>
@@ -262,6 +285,14 @@ export async function renderVexSheetScore(opts: {
   stemLength?: number
   /** Part names (default false). */
   showPartNames?: boolean
+  /** Part-name font size in points. */
+  partNameSize?: number
+  /** Stack gap between names on one staff (× em). */
+  partNameGap?: number
+  /** Vertical nudge for the part-name stack (px). */
+  partNameOffsetY?: number
+  /** Scale of auto left gutter for part names. */
+  partNameGutter?: number
   /**
    * Extra top band on page 1 for title / credits HTML.
    * Systems begin below this so metadata sits on the page, not above it.
@@ -303,7 +334,7 @@ export async function renderVexSheetScore(opts: {
     0.4,
     opts.scoreScale ?? opts.engravingScale ?? 1,
   )
-  const lyricFontPx = Math.round(opts.lyricSize ?? DEFAULT_LYRIC_FONT_PX)
+  const lyricFontPx = sheetLyricSizePtToPx(opts.lyricSize ?? SHEET_LYRIC_SIZE_DEFAULT)
   const lyricWeight = normalizeSheetLyricWeight(opts.lyricWeight)
   const lyricWeightCss = sheetLyricWeightCss(lyricWeight)
   const lyricWeightAnn = sheetLyricWeightAnnotation(lyricWeight)
@@ -325,6 +356,14 @@ export async function renderVexSheetScore(opts: {
   )
   const stemLength = clampSheetStemLength(opts.stemLength, 1)
   const showPartNames = opts.showPartNames === true
+  const partNameFontPx = sheetPartNameSizePtToPx(
+    opts.partNameSize ?? SHEET_PART_NAME_SIZE_DEFAULT,
+  )
+  const partNameGapEm = opts.partNameGap ?? SHEET_PART_NAME_GAP_DEFAULT
+  const partNameOffsetY =
+    opts.partNameOffsetY ?? SHEET_PART_NAME_OFFSET_Y_DEFAULT
+  const partNameGutterScale =
+    opts.partNameGutter ?? SHEET_PART_NAME_GUTTER_DEFAULT
   const headerBandScreen = Math.max(0, Math.round(opts.headerBandPx ?? 0))
   const sheetLayout: TagRollSheetLayout =
     opts.sheetLayout === 'page' ? 'page' : 'continuous'
@@ -342,9 +381,6 @@ export async function renderVexSheetScore(opts: {
   const linePx = 10
   const inchesToPxScreen = (inches: number) => Math.max(0, Math.round(inches * pageDpi))
   const inchesToPx = (inches: number) => inchesToPxScreen(inches) / sizeScale
-  // Extra gutter so StaveText LEFT part names are not clipped into the margin.
-  const partNameGutter = showPartNames ? 78 : 0
-  const leftPad = inchesToPx(opts.marginLeftIn ?? 0.3) + partNameGutter
   const rightPad = inchesToPx(opts.marginRightIn ?? 0.3)
   const topPad = inchesToPx(opts.marginTopIn ?? 0.3)
   const bottomPad = inchesToPx(opts.marginBottomIn ?? 0.3)
@@ -370,6 +406,15 @@ export async function renderVexSheetScore(opts: {
     melodyPartId: project.view.melodyPartId,
     notes: project.notes,
   })
+  // Extra gutter sized from label width + font so LEFT StaveText isn't clipped.
+  const partNameGutter = showPartNames
+    ? estimatePartNameGutterPx(
+        assignment.staves.map((s) => s.labels),
+        partNameFontPx,
+        partNameGutterScale,
+      )
+    : 0
+  const leftPad = inchesToPx(opts.marginLeftIn ?? 0.3) + partNameGutter
   const abovePartIds =
     assignment.staves[0]?.voices.filter((v) => v.voice === 1).map((v) => v.partId) ?? []
   const { exprHeadroom, staffTailPad } = sheetLyricSystemPads({
@@ -390,12 +435,21 @@ export async function renderVexSheetScore(opts: {
   const beatsPerMeasure = mLen / ppq
 
   const staveCount = Math.max(1, assignment.staves.length)
+  const baseStaveGap = staveGapSpaces(staveGapPref, showLyrics, staveGapFine)
   const staveGap =
-    staveGapSpaces(staveGapPref, showLyrics, staveGapFine) +
+    baseStaveGap +
     (showLyrics ? maxLyricOffset * LYRIC_OFFSET_GAP_SPACES : 0) +
-    (straightLyrics ? straightLyricStaveGapExtra(lyricFontPx, linePx, stemLength) : 0)
-  // VexFlow `spaceBetweenStaves` is top-to-top. System.format() also advances that
-  // gap *after* the last stave, and stems/ledgers hang below the bottom staff.
+    (straightLyrics
+      ? straightLyricStaveGapExtra(lyricFontPx, linePx, stemLength, baseStaveGap)
+      : 0) +
+    (showLyrics
+      ? straightLyrics
+        ? LYRIC_STAVE_GAP_PAD_STRAIGHT
+        : LYRIC_STAVE_GAP_PAD
+      : 0)
+  // VexFlow System.format advances `spaceBelow` then `spaceBetweenStaves` after
+  // each stave (including the last). We keep spaceBelow at 0 so staveGap alone
+  // is the true top-to-top. Stems/ledgers still hang below the bottom staff.
   // System rows: 100% = comfortable body + SYSTEM_GAP_PX; 0% ≈ flush; >100% widens hard.
   const staffStackHeight =
     Math.max(0, staveCount - 1) * staveGap * linePx + 4 * linePx
@@ -726,20 +780,32 @@ export async function renderVexSheetScore(opts: {
       }
       applySheetAccidentals(voices, printedKey)
 
-      const stave = system.addStave({
-        voices,
-        spaceBelow: showLyrics
-          ? LYRIC_STAVE_SPACE_BELOW + (straightLyrics ? 1 : 0)
-          : 0,
-      })
+      // Lyric / stem room lives in `spaceBetweenStaves` (staveGap). Do not also
+      // set spaceBelow — toggling lyrics used to zero it and collapse the grand staff.
+      const stave = system.addStave({ voices })
       stave.setStyle({ ...stave.getStyle(), lineWidth: staffLineWidth, strokeStyle: '#000000' })
-      // Part names once, on the first system only. StaveText LEFT already sits
-      // left of the clef (staveX − width − 24); a further negative shiftX was
-      // pushing labels off the left edge of the SVG.
+      // Part names once, on the first system only — one StaveText per voice,
+      // stacked with a font-based line step (VexFlow has no newline).
+      // LEFT already sits at staveX − width − 24; keep a small positive shiftX
+      // so long labels never push past the SVG’s left edge.
       if (showPartNames && pl.systemIndex === 0 && systemStart) {
-        const partLabel = staff.labels.filter(Boolean).join(' · ')
-        if (partLabel) {
-          stave.setStaveText(partLabel, StaveModifierPosition.LEFT, { shiftX: 4 })
+        const names = staff.labels.map((s) => s.trim()).filter(Boolean)
+        if (names.length) {
+          const lineStep = partNameLineStepPx(partNameFontPx, partNameGapEm)
+          const shifts = partNameStackShiftYs(
+            names.length,
+            lineStep,
+            partNameOffsetY,
+          )
+          const family = vexTextFontName(textId)
+          names.forEach((name, i) => {
+            const st = new StaveText(name, StaveModifierPosition.LEFT, {
+              shiftX: 4,
+              shiftY: shifts[i] ?? 0,
+            })
+            st.setFont(family, `${Math.max(8, Math.round(partNameFontPx))}px`)
+            stave.addModifier(st)
+          })
         }
       }
       staveRefs.push(stave)
@@ -801,6 +867,8 @@ export async function renderVexSheetScore(opts: {
       weightStrokePx: lyricWeightStroke,
       offsets: lyricOffsets,
       partVisible: lyricPartOn,
+      dodgeGapEm: opts.lyricDodgeGap ?? 1,
+      maxBackshiftEm: opts.lyricBackshift ?? 1,
     })
   } else if (showLyrics) {
     applyAnnotationLyricWeightStyle(host, {

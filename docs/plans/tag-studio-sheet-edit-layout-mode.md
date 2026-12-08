@@ -1,6 +1,7 @@
 # Tag Studio — Sheet “Edit layout” mode
 
-> **Status:** Proposed  
+> **Status:** Phase 0 in progress  
+
 > **Created:** 2026-04-08  
 > **Goal:** Add an explicit **Edit layout** mode for sheet view that makes every movable engraving affordance visible, shows the measure Layout lane + Format dock, and evolves spatial Format sliders into on-canvas drag handles where that is clearer.  
 > **Related:** [tag-studio-sheet-view.md](tag-studio-sheet-view.md), [tag-studio-ux-polish.md](tag-studio-ux-polish.md), [tag-roll.md](tag-roll.md)
@@ -89,11 +90,11 @@ Also in the model but **no Format UI** today: `sheetBeatStretch`, `sheetTimeFact
 | **View** (default) | Clean print/read | Layout lane **hidden**; Format closed unless user opens it | Optional: drag still allowed **or** locked until Edit (decision §8.1) |
 | **Edit layout** | Score + tools | Lane **shown**; Format **opened** to layout-relevant panel; draggable items **highlighted** | Full drag / nudge / dblclick reset |
 
-Entry points (recommended):
+Entry points (implemented Phase 0):
 
-- Toolbar toggle: **Edit layout** (sheet-only), next to Format / Continuous|Page.
-- Shortcut (proposed): `E` in sheet view when focus is not in an input (confirm against existing bindings).
-- Esc or **Done** exits to View submode (does not leave sheet surface).
+- Toolbar **Format** (sheet-only) enters layout editing: opens Format dock, shows measure lane, outlines marks.
+- Esc or toggling Format off exits to clean View (does not leave sheet surface).
+- No separate “Edit layout” button or status banner — Format is the single entry.
 
 Persistence: prefer **session-only** (`ref` in editor view) for v1 so opening a tag doesn’t surprise users in edit chrome. Optional later: `view.sheetLayoutEditMode`.
 
@@ -327,14 +328,16 @@ Edit layout should teach in UI, not docs alone:
 
 ## 11. Implementation checklist (Phase 0)
 
-- [ ] Add `sheetLayoutEdit` session state + toolbar control
-- [ ] Gate `TagRollSheetMeasureLane` on Edit layout
-- [ ] Add viewport `layout-edit` class + mark highlight CSS
-- [ ] Auto-open Format; expose `openFeature('marks' | 'layout')`
-- [ ] Esc / Done to exit
-- [ ] Shortcuts overlay blurb
-- [ ] Update [tag-studio-sheet-view.md](tag-studio-sheet-view.md) “view-only” language to distinguish **content** view-only vs **layout** edit
-- [ ] Index this plan in [README.md](README.md)
+- [x] Add `sheetLayoutEdit` session state + toolbar control
+- [x] Gate `TagRollSheetMeasureLane` on Edit layout
+- [x] Add viewport `layout-edit` class + mark highlight CSS
+- [x] Auto-open Format; expose `openFeature('marks' | 'layout')`
+- [x] Esc / Done to exit
+- [x] Shortcuts overlay blurb
+- [x] Update [tag-studio-sheet-view.md](tag-studio-sheet-view.md) “view-only” language to distinguish **content** view-only vs **layout** edit
+- [x] Index this plan in [README.md](README.md)
+- [x] Lock mark drag in View submode (decision §8.1 B)
+- [x] Close Format on Edit exit (decision §8.2 A); `E` left as Compose (no conflict)
 
 ---
 

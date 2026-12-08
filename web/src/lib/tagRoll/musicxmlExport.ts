@@ -164,9 +164,10 @@ function lyricXmlFromEvent(
   let open =
     parsed.syllabic === 'begin' ||
     parsed.syllabic === 'middle' ||
+    parsed.hyphenAfter ||
     parsed.extendAfter
   if (parsed.syllabic === 'end' || parsed.syllabic === 'single') {
-    open = parsed.extendAfter
+    open = parsed.hyphenAfter || parsed.extendAfter
   }
   if (parsed.syllabic === 'extend' || !parsed.text) {
     const ext = parsed.extendAfter
@@ -176,6 +177,7 @@ function lyricXmlFromEvent(
   }
   const syl = musicXmlSyllabicName(parsed.syllabic)
   const sylTag = syl ? `<syllabic>${syl}</syllabic>` : ''
+  // Melisma extend only — hyphens are implied by syllabic begin/middle/end.
   const ext = parsed.extendAfter ? `<extend type="start"/>` : ''
   return {
     xml: `<lyric number="1">${sylTag}<text>${esc(parsed.text)}</text>${ext}</lyric>`,

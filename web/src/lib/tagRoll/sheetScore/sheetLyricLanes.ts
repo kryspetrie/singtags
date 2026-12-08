@@ -4,9 +4,14 @@
  * Also hosts legacy Annotation textLine helpers for non-straight mode.
  */
 import type { StaveNote } from 'vexflow'
+import {
+  SHEET_LYRIC_SIZE_DEFAULT,
+  sheetLyricSizePtToPx,
+} from '../sheetFormat'
 import type { TagRollViewPrefs } from '../types'
 import { noteheadPoint, type OverlayPlaced } from './sheetScoreOverlays'
 import {
+  lyricHyphenCenterX,
   parseLyricSyllable,
   type ParsedLyricSyllable,
 } from './sheetLyricSyllabic'
@@ -55,6 +60,237 @@ export function lyricBackdropBox(
       ? y - height
       : y
   return { x: x - width / 2, y: top, width, height }
+}
+
+type LyricSyllableBox = {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+/** Axis-aligned ink box for a centered straight-lane syllable. */
+export function straightLyricSyllableBox(
+  x: number,
+  y: number,
+  text: string,
+  fontPx: number,
+  side: 'above' | 'below',
+): LyricSyllableBox {
+  const fs = Math.max(8, fontPx)
+  const half = estimateLyricBackdropWidthPx(text, fs) / 2
+  const ascent = Math.round(fs * 0.85)
+  const descent = Math.round(fs * 0.2)
+  if (side === 'above') {
+    // Alphabetic baseline at y.
+    return {
+      left: x - half,
+      right: x + half,
+      top: y - ascent,
+      bottom: y + descent,
+    }
+  }
+  // Hanging baseline at y.
+  return {
+    left: x - half,
+    right: x + half,
+    top: y,
+    bottom: y + ascent + descent,
+  }
+}
+
+/** Left barline X for the measure that owns this note (VexFlow stave origin). */
+export function leftBarlineXForNote(note: StaveNote): number | null {
+  try {
+    const stave = note.getStave()
+    const x = stave?.getX()
+    return stave && Number.isFinite(x) ? (x as number) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Keep a centered syllable’s left ink edge at or just past the measure’s left
+ * barline (beat-1 lyrics that would spill into the previous bar).
+ * Only shifts right; never left.
+ */
+export function clampStraightLyricCenterPastLeftBarline(
+  centerX: number,
+  text: string,
+  fontPx: number,
+  barlineX: number,
+  gapPx = 1,
+): number {
+  if (!text.trim() || !Number.isFinite(centerX) || !Number.isFinite(barlineX)) {
+    return centerX
+  }
+  const half = estimateLyricBackdropWidthPx(text, fontPx) / 2
+  const minCenter = barlineX + Math.max(0, gapPx) + half
+  return Math.max(centerX, minCenter)
+}
+
+function lyricBoxesOverlap(
+  a: LyricSyllableBox,
+  b: LyricSyllableBox,
+  /** Positive = require air; negative = allow this much ink/barline intrusion. */
+  padPx: number,
+): boolean {
+  const p = Number.isFinite(padPx) ? padPx : 0
+  return (
+    a.left < b.right + p &&
+    a.right + p > b.left &&
+    a.top < b.bottom + p &&
+    a.bottom + p > b.top
+  )
+}
+
+/** Default allowed horizontal/vertical ink overlap before a dodge fires (em). */
+const DEFAULT_OVERLAP_SLACK_EM = 0.28
+
+export type StraightLyricOverlapOpts = {
+  fontPx: number
+  /**
+   * Vertical dodge step as a multiple of lyric em (font px). Default 1 ≈ one
+   * line of type between stacked syllables.
+   */
+  dodgeGapEm?: number
+  /**
+   * Max left shift (em) applied to an earlier syllable to keep both on the
+   * base lane. Default 1. Mild barline intrusion after a backshift is fine.
+   */
+  maxBackshiftEm?: number
+  /**
+   * How much boxes may overlap (em) before counting as a collision.
+   * Covers light barline / glyph intrusion. Default ~0.28.
+   */
+  overlapSlackEm?: number
+}
+
+/**
+ * When consecutive straight-lane syllables collide, first try sliding the
+ * earlier word left a little; if that is not enough, stack the later one
+ * vertically (further from the staff, then toward, then extra rows).
+ * Mutates `x` / `y` on items; returns the same array for chaining.
+ */
+export function resolveStraightLyricLaneOverlaps<
+  T extends { x: number; y: number; text: string; side: 'above' | 'below' },
+>(items: T[], fontPxOrOpts: number | StraightLyricOverlapOpts): T[] {
+  const opts: StraightLyricOverlapOpts =
+    typeof fontPxOrOpts === 'number' ? { fontPx: fontPxOrOpts } : fontPxOrOpts
+  const fs = Math.max(8, opts.fontPx)
+  const dodgeEm = Math.max(0.35, Math.min(2.5, opts.dodgeGapEm ?? 1))
+  const step = Math.max(6, Math.round(fs * 0.95 * dodgeEm))
+  // Negative pad = allow a little ink/barline overlap before dodging.
+  const slackEm = Math.max(
+    0,
+    Math.min(0.75, opts.overlapSlackEm ?? DEFAULT_OVERLAP_SLACK_EM),
+  )
+  const pad = -Math.round(fs * slackEm)
+  const maxBackshift = Math.max(0, Math.round(fs * (opts.maxBackshiftEm ?? 1)))
+  const placed: { box: LyricSyllableBox; item: T }[] = []
+
+  const boxAt = (item: T, x: number, y: number, text: string) =>
+    straightLyricSyllableBox(x, y, text, fs, item.side)
+
+  const collidesWith = (
+    box: LyricSyllableBox,
+    except?: T,
+  ): { box: LyricSyllableBox; item: T } | null => {
+    for (let i = placed.length - 1; i >= 0; i--) {
+      const p = placed[i]!
+      if (except && p.item === except) continue
+      if (lyricBoxesOverlap(box, p.box, pad)) return p
+    }
+    return null
+  }
+
+  const tryBackshiftEarlier = (item: T, text: string, baseY: number): boolean => {
+    if (maxBackshift < 1) return false
+    const itemBox = boxAt(item, item.x, baseY, text)
+    const hit = collidesWith(itemBox)
+    if (!hit) return true
+    // Only cheat when the conflict is the immediate earlier neighbor on the
+    // same baseline (horizontal squeeze), not an already-stacked row.
+    if (Math.abs(hit.item.y - baseY) > 1) return false
+
+    const half = estimateLyricBackdropWidthPx(text, fs) / 2
+    const itemLeft = item.x - half
+    const needed = hit.box.right + pad - itemLeft
+    if (needed <= 0) return !collidesWith(itemBox)
+    const shift = Math.min(maxBackshift, Math.ceil(needed))
+    const newX = hit.item.x - shift
+    const hitText = hit.item.text.trim()
+    if (!hitText) return false
+    const shiftedBox = boxAt(hit.item, newX, hit.item.y, hitText)
+    // Don't shove the earlier word into something before it.
+    if (collidesWith(shiftedBox, hit.item)) return false
+    const prevX = hit.item.x
+    const prevBox = hit.box
+    hit.item.x = newX
+    hit.box = shiftedBox
+    if (!collidesWith(boxAt(item, item.x, baseY, text))) return true
+    // Both don't fit after the cheat — leave the earlier word where it was
+    // and fall through to a vertical dodge.
+    hit.item.x = prevX
+    hit.box = prevBox
+    return false
+  }
+
+  for (const item of items) {
+    const text = item.text.trim()
+    if (!text) continue
+
+    const baseY = item.y
+    let x = item.x
+    let y = baseY
+    let box = boxAt(item, x, y, text)
+
+    if (collidesWith(box)) {
+      if (tryBackshiftEarlier(item, text, baseY)) {
+        box = boxAt(item, item.x, baseY, text)
+        x = item.x
+        y = baseY
+      } else {
+        // Prefer further from the staff (above → up; below → down).
+        const away = item.side === 'above' ? baseY - step : baseY + step
+        const toward = item.side === 'above' ? baseY + step : baseY - step
+        const awayBox = boxAt(item, item.x, away, text)
+        if (!collidesWith(awayBox)) {
+          y = away
+          box = awayBox
+        } else {
+          const towardBox = boxAt(item, item.x, toward, text)
+          if (!collidesWith(towardBox)) {
+            y = toward
+            box = towardBox
+          } else {
+            let cleared = false
+            for (let n = 2; n <= 3; n++) {
+              const yy =
+                item.side === 'above' ? baseY - step * n : baseY + step * n
+              const b = boxAt(item, item.x, yy, text)
+              if (!collidesWith(b)) {
+                y = yy
+                box = b
+                cleared = true
+                break
+              }
+            }
+            if (!cleared) {
+              y = item.side === 'above' ? baseY - step * 3 : baseY + step * 3
+              box = boxAt(item, item.x, y, text)
+            }
+          }
+        }
+      }
+    }
+
+    item.x = x
+    item.y = y
+    placed.push({ box, item })
+  }
+  return items
 }
 
 /**
@@ -179,19 +415,36 @@ export function maxStraightLyricAboveExtentPx(
 }
 
 /**
+ * Top-to-top stave spacing in staff-spaces (× stave.space px).
+ * No-lyrics floors leave room for opposing stems (~2+ spaces past each
+ * staff into the gap); lyric presets open further for lead/bari lanes.
+ */
+const SPACE_BETWEEN_STAVES_TIGHT = 8
+const SPACE_BETWEEN_STAVES = 9.5
+const SPACE_BETWEEN_STAVES_WIDE = 12
+const SPACE_BETWEEN_STAVES_LYRICS_TIGHT = 10.5
+const SPACE_BETWEEN_STAVES_LYRICS = 12.5
+const SPACE_BETWEEN_STAVES_LYRICS_WIDE = 16.5
+
+/**
  * Extra staff-spaces so lead (below upper) + bari (above lower) both clear
- * stems in the shared inter-staff white space. Lyric presets already open the
- * gap; this only adds what stem-cleared lanes still need.
+ * stems in the shared inter-staff white space. Returns the deficit vs
+ * `baseTopToTop` (from {@link staveGapSpaces}); callers also add the lyric
+ * stave-gap pad in the engraver.
  */
 export function straightLyricStaveGapExtra(
   fontPx: number,
   linePx = DEFAULT_LINE_PX,
   stemLength = 1,
+  /** Current lyric/no-lyric base top-to-top before this extra (and before pad). */
+  baseTopToTop = SPACE_BETWEEN_STAVES_LYRICS,
 ): number {
   const lp = Math.max(8, linePx)
   const oneLane =
     (lyricLaneClearancePx(fontPx, lp, stemLength) + Math.max(9, fontPx) * 0.85) / lp
-  return Math.max(1.5, Math.round((oneLane * 2 + 0.6 - 9) * 10) / 10)
+  // Staff height (4) + two stem-cleared lyric lanes + air between them.
+  const neededTopToTop = 4 + oneLane * 2 + 1.2
+  return Math.max(0, Math.round((neededTopToTop - baseTopToTop) * 10) / 10)
 }
 
 export function sheetLyricSystemPads(opts: {
@@ -252,7 +505,7 @@ export function sheetChordGapAboveStaffPx(
     view.sheetShowLyrics !== false && view.sheetStraightLyrics !== false
   if (!straight || !abovePartIds.length) return gap
   const extent = maxStraightLyricAboveExtentPx(
-    view.sheetLyricSize ?? 11,
+    sheetLyricSizePtToPx(view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT),
     view.sheetLyricOffsets ?? {},
     abovePartIds,
     (id) => isSheetLyricPartVisible(view, id),
@@ -265,18 +518,9 @@ export function sheetChordGapAboveStaffPx(
   return gap
 }
 
-/** Top-to-top stave spacing in staff-spaces (× stave.space px). */
-const SPACE_BETWEEN_STAVES_TIGHT = 5
-const SPACE_BETWEEN_STAVES = 6.5
-const SPACE_BETWEEN_STAVES_WIDE = 9
-/** Room for stem-cleared lyric lanes in the white space between staves. */
-const SPACE_BETWEEN_STAVES_LYRICS_TIGHT = 10.5
-const SPACE_BETWEEN_STAVES_LYRICS = 12.5
-const SPACE_BETWEEN_STAVES_LYRICS_WIDE = 16.5
-
 /**
- * Base top-to-top stave gap. With lyrics on, use the wider lyric presets so
- * below-upper + above-lower syllables fit without eating noteheads/stems.
+ * Base top-to-top stave gap for VexFlow `spaceBetweenStaves` (with
+ * `spaceBelow` left at 0 so this value alone is the true top-to-top).
  */
 export function staveGapSpaces(
   pref: 'tight' | 'normal' | 'wide' | string | undefined,
@@ -291,7 +535,8 @@ export function staveGapSpaces(
   } else if (pref === 'tight') base = SPACE_BETWEEN_STAVES_TIGHT
   else if (pref === 'wide') base = SPACE_BETWEEN_STAVES_WIDE
   else base = SPACE_BETWEEN_STAVES
-  return Math.max(3.5, Math.round(base * Math.max(0.4, Math.min(2.8, fine)) * 10) / 10)
+  // Keep stems from colliding even at the lowest fine multiplier.
+  return Math.max(7, Math.round(base * Math.max(0.4, Math.min(2.8, fine)) * 10) / 10)
 }
 
 export function staffEdgeYs(note: StaveNote): { top: number; bot: number } | null {
@@ -393,6 +638,10 @@ export function drawStraightLyricLanes(
     offsets?: Readonly<Record<string, number>>
     /** Return false to skip a part’s lyrics. */
     partVisible?: (partId: string) => boolean
+    /** Vertical dodge step as a multiple of lyric em (default 1). */
+    dodgeGapEm?: number
+    /** Max left nudge (em) for earlier syllable before stacking (default 1). */
+    maxBackshiftEm?: number
   },
 ): void {
   const svg = host.querySelector('svg')
@@ -477,69 +726,158 @@ export function drawStraightLyricLanes(
         open =
           hit.parsed.syllabic === 'begin' ||
           hit.parsed.syllabic === 'middle' ||
+          hit.parsed.hyphenAfter ||
           hit.parsed.extendAfter
         if (hit.parsed.syllabic === 'end' || hit.parsed.syllabic === 'single') {
-          open = hit.parsed.extendAfter
+          open = hit.parsed.hyphenAfter || hit.parsed.extendAfter
         }
       }
+    }
+
+    // Beat-1 syllables: don't spill left of this measure’s barline.
+    for (const hit of hits) {
+      const text = hit.parsed?.text
+      if (!text) continue
+      const barX = leftBarlineXForNote(hit.placed.note)
+      if (barX == null) continue
+      hit.x = clampStraightLyricCenterPastLeftBarline(hit.x, text, fontPx, barX)
+    }
+
+    // Dodge horizontal collisions within this part’s straight lane.
+    const overlapRows = hits
+      .filter((h) => !!h.parsed?.text)
+      .map((h) => ({
+        x: h.x,
+        y: h.y,
+        text: h.parsed!.text,
+        side: h.side,
+        hit: h,
+      }))
+    resolveStraightLyricLaneOverlaps(overlapRows, {
+      fontPx,
+      dodgeGapEm: opts.dodgeGapEm,
+      maxBackshiftEm: opts.maxBackshiftEm,
+    })
+    for (const row of overlapRows) {
+      // Left-nudge must not push a syllable back over its measure barline.
+      const barX = leftBarlineXForNote(row.hit.placed.note)
+      const x =
+        barX == null
+          ? row.x
+          : clampStraightLyricCenterPastLeftBarline(
+              row.x,
+              row.text,
+              fontPx,
+              barX,
+            )
+      row.hit.x = x
+      row.hit.y = row.y
+    }
+
+    const styleLyricText = (el: SVGTextElement): void => {
+      el.setAttribute('text-anchor', 'middle')
+      el.setAttribute('fill', SHEET_LYRIC_FILL)
+      el.setAttribute('font-size', String(fontPx))
+      el.setAttribute('font-weight', fontWeight)
+      el.setAttribute('font-style', 'normal')
+      el.setAttribute('font-family', `"${family}", Academico, serif`)
+      el.style.fontFamily = `"${family}", Academico, serif`
+      el.style.fontWeight = fontWeight
+      el.style.fontStyle = 'normal'
+      el.style.fontStretch = 'normal'
+      el.style.fontSynthesis = 'none'
+      if (weightStroke > 0) {
+        el.classList.add('sheet-lyric-weighted')
+        el.style.stroke = SHEET_LYRIC_FILL
+        el.style.strokeWidth = String(weightStroke)
+        el.style.setProperty('paint-order', 'stroke fill')
+        el.style.setProperty('-webkit-text-stroke', '0')
+      } else {
+        el.style.stroke = 'none'
+        el.style.strokeWidth = '0'
+        el.style.setProperty('-webkit-text-stroke', '0')
+        el.style.setProperty('paint-order', 'normal')
+      }
+      el.style.setProperty('-webkit-font-smoothing', 'antialiased')
+      el.style.setProperty('-moz-osx-font-smoothing', 'grayscale')
     }
 
     for (let i = 0; i < hits.length; i++) {
       const hit = hits[i]!
       const parsed = hit.parsed
       if (!parsed) continue
+      let nextLyric: LyricHit | null = null
+      for (let j = i + 1; j < hits.length; j++) {
+        if (hits[j]!.parsed) {
+          nextLyric = hits[j]!
+          break
+        }
+      }
       const text = parsed.text
-      if (text) {
-        const el = document.createElementNS(ns, 'text')
-        el.setAttribute('class', 'sheet-lyric-lane')
-        el.setAttribute('data-sheet-lyric-lane', hit.side)
-        el.setAttribute('data-sheet-lyric-syllabic', parsed.syllabic)
-        el.setAttribute('x', String(hit.x))
-        el.setAttribute('y', String(hit.y))
-        el.setAttribute('text-anchor', 'middle')
-        // Above: alphabetic (baseline near staff). Below: hanging (top near staff).
-        el.setAttribute(
+      // No next syllable → keep the continuation dash on this element.
+      const displayText =
+        parsed.hyphenAfter && !nextLyric
+          ? text
+            ? `${text}-`
+            : '-'
+          : text
+      let textEl: SVGTextElement | null = null
+      if (displayText) {
+        textEl = document.createElementNS(ns, 'text')
+        textEl.setAttribute('class', 'sheet-lyric-lane')
+        textEl.setAttribute('data-sheet-lyric-lane', hit.side)
+        textEl.setAttribute('data-sheet-lyric-syllabic', parsed.syllabic)
+        textEl.setAttribute('x', String(hit.x))
+        textEl.setAttribute('y', String(hit.y))
+        textEl.setAttribute(
           'dominant-baseline',
           hit.side === 'above' ? 'alphabetic' : 'hanging',
         )
-        el.setAttribute('fill', SHEET_LYRIC_FILL)
-        el.setAttribute('font-size', String(fontPx))
-        el.setAttribute('font-weight', fontWeight)
-        el.setAttribute('font-style', 'normal')
-        el.setAttribute('font-family', `"${family}", Academico, serif`)
-        el.style.fontFamily = `"${family}", Academico, serif`
-        el.style.fontWeight = fontWeight
-        el.style.fontStyle = 'normal'
-        el.style.fontStretch = 'normal'
-        el.style.fontSynthesis = 'none'
-        if (weightStroke > 0) {
-          el.classList.add('sheet-lyric-weighted')
-          el.style.stroke = SHEET_LYRIC_FILL
-          el.style.strokeWidth = String(weightStroke)
-          el.style.setProperty('paint-order', 'stroke fill')
-          el.style.setProperty('-webkit-text-stroke', '0')
-        } else {
-          el.style.stroke = 'none'
-          el.style.strokeWidth = '0'
-          el.style.setProperty('-webkit-text-stroke', '0')
-          el.style.setProperty('paint-order', 'normal')
-        }
-        el.style.setProperty('-webkit-font-smoothing', 'antialiased')
-        el.style.setProperty('-moz-osx-font-smoothing', 'grayscale')
-        el.textContent = text
-        layer.appendChild(el)
+        styleLyricText(textEl)
+        textEl.textContent = displayText
+        layer.appendChild(textEl)
       }
 
-      if (parsed.extendAfter && i + 1 < hits.length) {
-        const next = hits[i + 1]!
+      if (parsed.hyphenAfter && nextLyric) {
+        const dashX = lyricHyphenCenterX(
+          hit.x,
+          text,
+          nextLyric.x,
+          nextLyric.parsed?.text ?? '',
+          fontPx,
+          estimateLyricBackdropWidthPx,
+        )
+        if (dashX != null) {
+          const dash = document.createElementNS(ns, 'text')
+          dash.setAttribute('class', 'sheet-lyric-hyphen')
+          dash.setAttribute('data-sheet-lyric-hyphen', hit.side)
+          dash.setAttribute('x', String(dashX))
+          dash.setAttribute('y', String(hit.y))
+          dash.setAttribute(
+            'dominant-baseline',
+            hit.side === 'above' ? 'alphabetic' : 'hanging',
+          )
+          styleLyricText(dash)
+          dash.textContent = '-'
+          layer.appendChild(dash)
+        } else if (textEl && text && textEl.textContent === text) {
+          // Gap too tight — fall back to dash on the first syllable.
+          textEl.textContent = `${text}-`
+        }
+      }
+
+      if (parsed.extendAfter && nextLyric) {
         const fromX =
           text.length > 0
             ? hit.x + estimateLyricBackdropWidthPx(text, fontPx) / 2 + 1
             : hit.x
-        const toX = next.x - (next.parsed?.text
-          ? estimateLyricBackdropWidthPx(next.parsed.text, fontPx) / 2 + 1
-          : 0)
+        const toX = nextLyric.parsed?.text
+          ? nextLyric.x -
+            estimateLyricBackdropWidthPx(nextLyric.parsed.text, fontPx) / 2 -
+            1
+          : nextLyric.x
         if (toX > fromX + 4) {
+          // Keep extender on the starting syllable’s line (not diagonal).
           const lineY =
             hit.side === 'above'
               ? hit.y - Math.round(fontPx * 0.15)

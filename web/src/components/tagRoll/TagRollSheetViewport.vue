@@ -53,6 +53,8 @@ const props = defineProps<{
   detectSegments?: readonly ChordAnalysisSegment[]
   /** Measures selected in the NLE layout strip (highlighted on the score). */
   selectedMeasureIndices?: readonly number[]
+  /** Edit layout mode — mark outlines, drag, Alt-click measure select. */
+  layoutEdit?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -76,6 +78,7 @@ const latestOverlapBoxes = ref<SheetOverlapBox[]>([])
 const selectedMeasureSet = computed(
   () => new Set(props.selectedMeasureIndices ?? []),
 )
+const layoutEdit = computed(() => !!props.layoutEdit)
 
 const wrapRef = ref<HTMLElement | null>(null)
 const scoreHostRef = ref<HTMLElement | null>(null)
@@ -504,8 +507,10 @@ async function rerender(): Promise<void> {
       staveGapFine: props.project.view.sheetStaveGapFine ?? 1,
       systemGap: props.project.view.sheetSystemGap ?? 1,
       topMargin: props.project.view.sheetTopMargin ?? 1,
-      lyricSize: props.project.view.sheetLyricSize ?? 12,
+      lyricSize: props.project.view.sheetLyricSize ?? 16,
       lyricWeight: props.project.view.sheetLyricWeight ?? 'normal',
+      lyricDodgeGap: props.project.view.sheetLyricDodgeGap ?? 1,
+      lyricBackshift: props.project.view.sheetLyricBackshift ?? 1,
       lyricOffsets: props.project.view.sheetLyricOffsets ?? {},
       lyricPartVisible: props.project.view.sheetLyricPartVisible ?? {},
       paddingScale: props.project.view.sheetPadding ?? 1,
@@ -518,6 +523,10 @@ async function rerender(): Promise<void> {
       staffLineWeight: props.project.view.sheetStaffLineWeight ?? 1,
       stemLength: props.project.view.sheetStemLength ?? 0.8,
       showPartNames: props.project.view.sheetPartNames === true,
+      partNameSize: props.project.view.sheetPartNameSize ?? 11,
+      partNameGap: props.project.view.sheetPartNameGap ?? 1.25,
+      partNameOffsetY: props.project.view.sheetPartNameOffsetY ?? 0,
+      partNameGutter: props.project.view.sheetPartNameGutter ?? 1,
       marginLeftIn: props.project.view.sheetMarginLeftIn ?? 0.3,
       marginRightIn: props.project.view.sheetMarginRightIn ?? 0.3,
       marginTopIn: props.project.view.sheetMarginTopIn ?? 0.3,
@@ -642,10 +651,10 @@ function onPointerUp(e: PointerEvent): void {
   } catch {
     /* ignore */
   }
-  // Click (no drag): Alt-click selects a measure into the NLE strip; else clear mark selection.
+  // Click (no drag): Alt-click selects a measure into the NLE strip (Edit layout only).
   if (wasPan && !wasPan.moved && e.button === 0) {
     const local = localPoint(e)
-    if (local && e.altKey) {
+    if (local && e.altKey && layoutEdit.value) {
       const c = contentPointFromLocal(local)
       selectMeasureAt(c.x, c.y, {
         toggle: e.metaKey || e.ctrlKey,
@@ -655,6 +664,38 @@ function onPointerUp(e: PointerEvent): void {
       clearMarkSelection()
     }
   }
+}
+
+function onExprMarkPointerDownGuarded(
+  m: { id: string; source: string },
+  e: PointerEvent,
+): void {
+  if (!layoutEdit.value) return
+  onExprMarkPointerDown(m, e)
+}
+
+function onChordMarkPointerDownGuarded(
+  box: { id: string; spanId?: string; fallbackKey?: string },
+  e: PointerEvent,
+): void {
+  if (!layoutEdit.value) return
+  onChordMarkPointerDown(box, e)
+}
+
+function onExprMarkDblClickGuarded(
+  m: { id: string; source: string },
+  e: MouseEvent,
+): void {
+  if (!layoutEdit.value) return
+  onExprMarkDblClick(m, e)
+}
+
+function onChordMarkDblClickGuarded(
+  box: { id: string; spanId?: string; fallbackKey?: string },
+  e: MouseEvent,
+): void {
+  if (!layoutEdit.value) return
+  onChordMarkDblClick(box, e)
 }
 
 function onWheel(e: WheelEvent): void {
@@ -1002,6 +1043,8 @@ watch(
     props.project.view.sheetTopMargin,
     props.project.view.sheetLyricSize,
     props.project.view.sheetLyricWeight,
+    props.project.view.sheetLyricDodgeGap,
+    props.project.view.sheetLyricBackshift,
     props.project.view.sheetLyricOffsets,
     props.project.view.sheetLyricPartVisible,
     props.project.view.sheetShowEngravedHeader,
@@ -1016,6 +1059,10 @@ watch(
     props.project.view.sheetStaffLineWeight,
     props.project.view.sheetStemLength,
     props.project.view.sheetPartNames,
+    props.project.view.sheetPartNameSize,
+    props.project.view.sheetPartNameGap,
+    props.project.view.sheetPartNameOffsetY,
+    props.project.view.sheetPartNameGutter,
     props.project.view.sheetMarginLeftIn,
     props.project.view.sheetMarginRightIn,
     props.project.view.sheetMarginTopIn,
@@ -1106,7 +1153,7 @@ defineExpose({
   <div
     ref="wrapRef"
     class="sheet-wrap"
-    :class="{ 'page-layout': isPageLayout }"
+    :class="{ 'page-layout': isPageLayout, 'layout-edit': layoutEdit }"
     aria-label="Sheet music view"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -1187,9 +1234,13 @@ defineExpose({
               top: `${m.top}px`,
               width: m.kind === 'rit' || m.kind === 'accel' ? `${m.width}px` : undefined,
             }"
-            :title="tagRollTip('Drag to move · double-click to reset · arrows nudge')"
-            @pointerdown.stop="onExprMarkPointerDown(m, $event)"
-            @dblclick.stop="onExprMarkDblClick(m, $event)"
+            :title="
+              layoutEdit
+                ? tagRollTip('Drag to move · double-click to reset · arrows nudge')
+                : undefined
+            "
+            @pointerdown.stop="onExprMarkPointerDownGuarded(m, $event)"
+            @dblclick.stop="onExprMarkDblClickGuarded(m, $event)"
           >
             <span v-if="m.kind === 'fermata'" class="ferm">𝄐</span>
             <span v-else-if="m.kind === 'tempo'" class="tempo-mark">♩={{ m.bpm }}</span>
@@ -1231,9 +1282,13 @@ defineExpose({
               top: `${box.top}px`,
               width: `${box.width}px`,
             }"
-            :title="tagRollTip(`${box.label} · drag to move · double-click to reset`)"
-            @pointerdown.stop="onChordMarkPointerDown(box, $event)"
-            @dblclick.stop="onChordMarkDblClick(box, $event)"
+            :title="
+              layoutEdit
+                ? tagRollTip(`${box.label} · drag to move · double-click to reset`)
+                : box.label
+            "
+            @pointerdown.stop="onChordMarkPointerDownGuarded(box, $event)"
+            @dblclick.stop="onChordMarkDblClickGuarded(box, $event)"
           >
             {{ box.label }}
           </div>
@@ -1284,11 +1339,11 @@ defineExpose({
       </footer>
     </div>
     <p v-if="renderError" class="err" role="alert">{{ renderError }}</p>
-    <div v-if="overlapCount > 0" class="overlap-banner" role="status">
+    <div v-if="layoutEdit && overlapCount > 0" class="overlap-banner" role="status">
       {{ overlapCount }} overlap{{ overlapCount === 1 ? '' : 's' }} — click a mark to nudge
     </div>
     <div
-      v-if="markSelection"
+      v-if="layoutEdit && markSelection"
       class="mark-nudge"
       role="toolbar"
       aria-label="Nudge mark"
@@ -1526,22 +1581,31 @@ defineExpose({
   cursor: pointer;
 }
 .sheet-mark {
-  cursor: grab;
   touch-action: none;
+  cursor: default;
 }
-.sheet-mark:active {
+.sheet-wrap:not(.layout-edit) .sheet-mark {
+  pointer-events: none;
+}
+.sheet-wrap.layout-edit .sheet-mark {
+  pointer-events: auto;
+  cursor: grab;
+  outline: 1px solid color-mix(in srgb, var(--accent, #2a6f97) 45%, transparent);
+  outline-offset: 2px;
+}
+.sheet-wrap.layout-edit .sheet-mark:active {
   cursor: grabbing;
 }
-.sheet-mark.selected,
-.chord-mark-label.selected,
-.expr-mark.selected {
+.sheet-wrap.layout-edit .sheet-mark.selected,
+.sheet-wrap.layout-edit .chord-mark-label.selected,
+.sheet-wrap.layout-edit .expr-mark.selected {
   outline: 2px solid var(--accent, #2a6f97);
   outline-offset: 1px;
   z-index: 5;
 }
-.sheet-mark.overlap,
-.chord-mark-label.overlap,
-.expr-mark.overlap {
+.sheet-wrap.layout-edit .sheet-mark.overlap,
+.sheet-wrap.layout-edit .chord-mark-label.overlap,
+.sheet-wrap.layout-edit .expr-mark.overlap {
   box-shadow: 0 0 0 2px color-mix(in srgb, #c45c26 70%, transparent);
 }
 .chord-mark-label.span {

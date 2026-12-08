@@ -68,12 +68,78 @@ export const SHEET_SCORE_SCALE_MAX = 1.85
 export const SHEET_TOP_MARGIN_MIN = 0.45
 export const SHEET_TOP_MARGIN_MAX = 1.75
 
-export const SHEET_LYRIC_SIZE_MIN = 9
-export const SHEET_LYRIC_SIZE_MAX = 17
+/**
+ * Lyric size in typographic points.
+ * Slider uses the comfortable band; Custom… may go to the absolute bounds.
+ */
+export const SHEET_LYRIC_SIZE_SLIDER_MIN = 10
+export const SHEET_LYRIC_SIZE_SLIDER_MAX = 28
+/** Absolute validated floor/ceiling (Custom… and normalize). */
+export const SHEET_LYRIC_SIZE_MIN = 4
+export const SHEET_LYRIC_SIZE_MAX = 72
+/** Default lyric size (pt) — readable under TTBB staves. */
+export const SHEET_LYRIC_SIZE_DEFAULT = 16
+
+export function isSheetLyricSizeOutsideSlider(pt: number): boolean {
+  const n = Number(pt)
+  if (!Number.isFinite(n)) return false
+  return n < SHEET_LYRIC_SIZE_SLIDER_MIN || n > SHEET_LYRIC_SIZE_SLIDER_MAX
+}
+/** CSS px per inch at screen/print 96dpi; points are 72/inch. */
+export const SHEET_CSS_PX_PER_INCH = 96
+export const SHEET_PT_PER_INCH = 72
+
+/** Convert lyric size points → paint/geometry pixels (96dpi). */
+export function sheetLyricSizePtToPx(pt: number): number {
+  const n = Number(pt)
+  const safe = Number.isFinite(n) ? n : SHEET_LYRIC_SIZE_DEFAULT
+  return Math.round(safe * (SHEET_CSS_PX_PER_INCH / SHEET_PT_PER_INCH) * 10) / 10
+}
 
 /** Per-part lyric line nudge (VexFlow textLine units). */
 export const SHEET_LYRIC_LINE_OFFSET_MIN = -3
 export const SHEET_LYRIC_LINE_OFFSET_MAX = 8
+
+/**
+ * Straight-lane collision dodge: vertical step as a multiple of lyric em
+ * (font px). 1 = ~one line of type between stacked syllables.
+ */
+export const SHEET_LYRIC_DODGE_GAP_MIN = 0.4
+export const SHEET_LYRIC_DODGE_GAP_MAX = 2.2
+export const SHEET_LYRIC_DODGE_GAP_DEFAULT = 1
+
+/**
+ * Max left slide (em) applied to an earlier syllable so both stay on the base
+ * lane before stacking. Mild barline overlap after a nudge is fine.
+ */
+export const SHEET_LYRIC_BACKSHIFT_MIN = 0
+export const SHEET_LYRIC_BACKSHIFT_MAX = 2.5
+export const SHEET_LYRIC_BACKSHIFT_DEFAULT = 1
+
+/** Part-name label size in typographic points (96dpi → CSS px). */
+export const SHEET_PART_NAME_SIZE_MIN = 8
+export const SHEET_PART_NAME_SIZE_MAX = 22
+export const SHEET_PART_NAME_SIZE_DEFAULT = 11
+
+/** Stack gap between two names on one staff (× part-name em). */
+export const SHEET_PART_NAME_GAP_MIN = 0.9
+export const SHEET_PART_NAME_GAP_MAX = 2.2
+export const SHEET_PART_NAME_GAP_DEFAULT = 1.25
+
+/** Vertical nudge for the whole part-name stack (px; up is negative). */
+export const SHEET_PART_NAME_OFFSET_Y_MIN = -24
+export const SHEET_PART_NAME_OFFSET_Y_MAX = 24
+export const SHEET_PART_NAME_OFFSET_Y_DEFAULT = 0
+
+/** Multiplier on the auto-measured left gutter for part names. */
+export const SHEET_PART_NAME_GUTTER_MIN = 0.6
+export const SHEET_PART_NAME_GUTTER_MAX = 2
+export const SHEET_PART_NAME_GUTTER_DEFAULT = 1
+
+/** Same 96dpi pt→px mapping as lyric size. */
+export function sheetPartNameSizePtToPx(pt: number): number {
+  return sheetLyricSizePtToPx(pt)
+}
 
 /** Horizontal page margins (left + right pad). */
 export const SHEET_PADDING_MIN = 0.35
@@ -135,6 +201,8 @@ export type SheetFormatSnapshot = Pick<
   | 'sheetTopMargin'
   | 'sheetLyricSize'
   | 'sheetLyricWeight'
+  | 'sheetLyricDodgeGap'
+  | 'sheetLyricBackshift'
   | 'sheetStraightLyrics'
   | 'sheetLyricOffsets'
   | 'sheetLyricPartVisible'
@@ -159,6 +227,10 @@ export type SheetFormatSnapshot = Pick<
   | 'sheetStaffLineWeight'
   | 'sheetStemLength'
   | 'sheetPartNames'
+  | 'sheetPartNameSize'
+  | 'sheetPartNameGap'
+  | 'sheetPartNameOffsetY'
+  | 'sheetPartNameGutter'
   | 'sheetMeasureSizing'
   | 'sheetFullJustify'
   | 'sheetPageWidthIn'
@@ -186,6 +258,8 @@ export function defaultSheetFormat(): SheetFormatSnapshot {
     sheetTopMargin: v.sheetTopMargin,
     sheetLyricSize: v.sheetLyricSize,
     sheetLyricWeight: v.sheetLyricWeight,
+    sheetLyricDodgeGap: v.sheetLyricDodgeGap,
+    sheetLyricBackshift: v.sheetLyricBackshift,
     sheetStraightLyrics: v.sheetStraightLyrics !== false,
     sheetLyricOffsets: { ...v.sheetLyricOffsets },
     sheetLyricPartVisible: { ...v.sheetLyricPartVisible },
@@ -210,6 +284,10 @@ export function defaultSheetFormat(): SheetFormatSnapshot {
     sheetStaffLineWeight: v.sheetStaffLineWeight,
     sheetStemLength: v.sheetStemLength,
     sheetPartNames: v.sheetPartNames,
+    sheetPartNameSize: v.sheetPartNameSize,
+    sheetPartNameGap: v.sheetPartNameGap,
+    sheetPartNameOffsetY: v.sheetPartNameOffsetY,
+    sheetPartNameGutter: v.sheetPartNameGutter,
     sheetMeasureSizing: v.sheetMeasureSizing,
     sheetFullJustify: v.sheetFullJustify !== false,
     sheetPageWidthIn: v.sheetPageWidthIn,

@@ -24,6 +24,14 @@ import {
   SHEET_STAFF_LINE_MIN,
   SHEET_STEM_LENGTH_MAX,
   SHEET_STEM_LENGTH_MIN,
+  SHEET_PART_NAME_GAP_MAX,
+  SHEET_PART_NAME_GAP_MIN,
+  SHEET_PART_NAME_GUTTER_MAX,
+  SHEET_PART_NAME_GUTTER_MIN,
+  SHEET_PART_NAME_OFFSET_Y_MAX,
+  SHEET_PART_NAME_OFFSET_Y_MIN,
+  SHEET_PART_NAME_SIZE_MAX,
+  SHEET_PART_NAME_SIZE_MIN,
   SHEET_STAVE_GAP_FINE_MAX,
   SHEET_STAVE_GAP_FINE_MIN,
   SHEET_SYSTEM_GAP_MAX,
@@ -176,7 +184,7 @@ const activeFeatureMeta = computed(
   () => FORMAT_FEATURES.find((f) => f.id === activeFeature.value) ?? null,
 )
 
-function openFeature(id: FormatFeature): void {
+function openFeature(id: FormatFeature | null): void {
   activeFeature.value = id
 }
 
@@ -314,6 +322,18 @@ function numInput(name: keyof ReturnType<typeof defaultSheetFormat>, e: Event): 
       break
     case 'sheetStemLength':
       store.setSheetStemLength(v)
+      break
+    case 'sheetPartNameSize':
+      store.setSheetPartNameSize(v)
+      break
+    case 'sheetPartNameGap':
+      store.setSheetPartNameGap(v)
+      break
+    case 'sheetPartNameOffsetY':
+      store.setSheetPartNameOffsetY(v)
+      break
+    case 'sheetPartNameGutter':
+      store.setSheetPartNameGutter(v)
       break
     case 'sheetPageWidthIn':
       store.setSheetPageWidthIn(v)
@@ -528,7 +548,12 @@ function handleLayoutHotkeyAction(action: SheetLayoutHotkeyAction): boolean {
   }
 }
 
-defineExpose({ showAutoFixStatus, handleLayoutHotkeyAction })
+defineExpose({
+  showAutoFixStatus,
+  handleLayoutHotkeyAction,
+  openFeature,
+  peekActiveFeature: () => activeFeature.value,
+})
 </script>
 
 <template>
@@ -1358,6 +1383,80 @@ defineExpose({ showAutoFixStatus, handleLayoutHotkeyAction })
               @change="toggleChecked(store.setSheetPartNames, $event)"
             />
           </label>
+          <template v-if="project.view.sheetPartNames === true">
+            <label
+              class="slider-row"
+              :title="tagRollTip('Part-name font size (points)')"
+            >
+              <span class="slider-label">Name size</span>
+              <span class="slider-val"
+                >{{ Math.round(project.view.sheetPartNameSize ?? 11) }} pt</span
+              >
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_PART_NAME_SIZE_MIN"
+                :max="SHEET_PART_NAME_SIZE_MAX"
+                step="1"
+                :value="project.view.sheetPartNameSize ?? 11"
+                @input="numInput('sheetPartNameSize', $event)"
+              />
+            </label>
+            <label
+              class="slider-row"
+              :title="tagRollTip('Vertical gap between stacked names on one staff')"
+            >
+              <span class="slider-label">Name gap</span>
+              <span class="slider-val"
+                >{{ (project.view.sheetPartNameGap ?? 1.25).toFixed(2) }}×</span
+              >
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_PART_NAME_GAP_MIN"
+                :max="SHEET_PART_NAME_GAP_MAX"
+                step="0.05"
+                :value="project.view.sheetPartNameGap ?? 1.25"
+                @input="numInput('sheetPartNameGap', $event)"
+              />
+            </label>
+            <label
+              class="slider-row"
+              :title="tagRollTip('Nudge the part-name stack up or down')"
+            >
+              <span class="slider-label">Name offset</span>
+              <span class="slider-val"
+                >{{ Math.round(project.view.sheetPartNameOffsetY ?? 0) }}</span
+              >
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_PART_NAME_OFFSET_Y_MIN"
+                :max="SHEET_PART_NAME_OFFSET_Y_MAX"
+                step="1"
+                :value="project.view.sheetPartNameOffsetY ?? 0"
+                @input="numInput('sheetPartNameOffsetY', $event)"
+              />
+            </label>
+            <label
+              class="slider-row"
+              :title="tagRollTip('Widen or tighten the left gutter reserved for part names')"
+            >
+              <span class="slider-label">Name gutter</span>
+              <span class="slider-val"
+                >{{ (project.view.sheetPartNameGutter ?? 1).toFixed(2) }}×</span
+              >
+              <input
+                type="range"
+                class="slider"
+                :min="SHEET_PART_NAME_GUTTER_MIN"
+                :max="SHEET_PART_NAME_GUTTER_MAX"
+                step="0.05"
+                :value="project.view.sheetPartNameGutter ?? 1"
+                @input="numInput('sheetPartNameGutter', $event)"
+              />
+            </label>
+          </template>
           <label class="toggle-row" :class="{ on: project.view.sheetNoteColors === true }">
             <span class="toggle-title">Note role colors</span>
             <input

@@ -281,12 +281,13 @@ export function engraveSheetScore(opts: {
       const b = list[i + 1]!
       if (!a.event.tieStart || !b.event.tieStop) continue
       if (a.event.concertMidi !== b.event.concertMidi) continue
+      // Higher voice (stem up) bows up; lower voice bows down.
       const up = a.event.stemUp
       ties.push({
         x0: a.x + a.staff.lineGap * 0.4,
         x1: b.x - b.staff.lineGap * 0.4,
         y: a.headY,
-        up: !up,
+        up,
         color: a.event.color,
       })
     }

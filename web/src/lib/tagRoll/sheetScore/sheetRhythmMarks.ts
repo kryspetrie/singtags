@@ -1,7 +1,7 @@
 /**
  * Rhythm marks VexFlow does not infer from StaveNoteStruct alone (dots, ties).
  */
-import { Dot, type Factory, type StaveNote } from 'vexflow'
+import { Dot, Stem, type Factory, type StaveNote } from 'vexflow'
 
 export function attachNoteDots(note: StaveNote, dots: number): void {
   const n = Math.max(0, Math.floor(dots))
@@ -13,6 +13,15 @@ export type SheetTieAnchor = {
   midi: number
   /** Page/system row — ties that cross systems must be split. */
   systemIndex: number
+}
+
+/**
+ * VexFlow StaveTie uses stem direction in a Y-down canvas: Stem.UP(+1) bows the
+ * curve *down*. Invert so the higher staff voice (stem up) bows visually up and
+ * the lower voice bows down — matching TTBB / 2-voice engraving.
+ */
+export function sheetTieDirection(stemUp: boolean): number {
+  return stemUp ? Stem.DOWN : Stem.UP
 }
 
 /**
@@ -32,16 +41,20 @@ export function connectSheetTie(
   tieStart: boolean,
   tieStop: boolean,
   systemIndex = 0,
+  /** True for voice 1 (higher); false for voice 2 (lower). */
+  stemUp = true,
 ): void {
   if (midi == null || note.isRest()) return
+  const direction = sheetTieDirection(stemUp)
+  const tieOpts = { options: { direction } }
   if (tieStop) {
     const open = openTies.get(key)
     if (open && open.midi === midi) {
       if (open.systemIndex !== systemIndex) {
-        factory.StaveTie({ from: open.note, to: null })
-        factory.StaveTie({ from: null, to: note })
+        factory.StaveTie({ from: open.note, to: null, ...tieOpts })
+        factory.StaveTie({ from: null, to: note, ...tieOpts })
       } else {
-        factory.StaveTie({ from: open.note, to: note })
+        factory.StaveTie({ from: open.note, to: note, ...tieOpts })
       }
     }
     openTies.delete(key)

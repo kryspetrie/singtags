@@ -1,7 +1,7 @@
 {
   "schema": "singtags.tagRoll.project.v1",
   "id": "seed-polecat-mixed-90007",
-  "title": "Polecat mixed · Sweet, Sweet Roses Of Morn",
+  "title": "Polecat mixed \u00b7 Sweet, Sweet Roses Of Morn",
   "subtitle": "",
   "composer": "Words & Music By\r\nOscar F. Jones & Martin S. Peake\r\nArranged by Flord Connett",
   "arranger": "",
@@ -9,7 +9,7 @@
   "bpm": 104,
   "ppq": 480,
   "snapTicks": 120,
-  "lengthTicks": 72480,
+  "lengthTicks": 84960,
   "timeSignature": {
     "numerator": 3,
     "denominator": 4
@@ -743,7 +743,7 @@
       "midi": 58,
       "startTick": 2880,
       "durationTicks": 720,
-      "lyric": "ro"
+      "lyric": "ro-"
     },
     {
       "id": "trn_72582f91-38c7-4ba7-863b-abbab8c3b3f4",
@@ -791,14 +791,15 @@
       "midi": 60,
       "startTick": 5760,
       "durationTicks": 480,
-      "lyric": "i"
+      "lyric": "i-"
     },
     {
       "id": "trn_8ebf2958-2449-4633-a763-c907b0a7a839",
       "partId": "trp_e4904e93-123a-421b-b05a-01edff10e022",
       "midi": 62,
       "startTick": 6240,
-      "durationTicks": 480
+      "durationTicks": 480,
+      "lyric": "-"
     },
     {
       "id": "trn_357131df-abe7-4474-a4d4-b0f4d27fd669",
@@ -918,7 +919,7 @@
       "midi": 60,
       "startTick": 18240,
       "durationTicks": 480,
-      "lyric": "for"
+      "lyric": "for-"
     },
     {
       "id": "trn_4b74ffc8-1561-440e-a76f-05d45af36aeb",
@@ -926,7 +927,7 @@
       "midi": 60,
       "startTick": 18720,
       "durationTicks": 480,
-      "lyric": "ev"
+      "lyric": "ev-"
     },
     {
       "id": "trn_9f83f97b-832f-45e5-98b8-948b628558d8",
@@ -974,7 +975,7 @@
       "midi": 63,
       "startTick": 23040,
       "durationTicks": 960,
-      "lyric": "fash"
+      "lyric": "fash-"
     },
     {
       "id": "trn_1b559ac1-fc1b-4022-a550-f8bfea6ca35e",
@@ -1006,7 +1007,7 @@
       "midi": 67,
       "startTick": 25440,
       "durationTicks": 480,
-      "lyric": "Broad"
+      "lyric": "Broad-"
     },
     {
       "id": "trn_2c8cf284-03da-453f-ade7-add99969c52a",
@@ -1109,7 +1110,7 @@
       "midi": 58,
       "startTick": 37440,
       "durationTicks": 720,
-      "lyric": "ro"
+      "lyric": "ro-"
     },
     {
       "id": "trn_cc5e113d-e5e3-4406-9e97-a75fcc603964",
@@ -1157,14 +1158,15 @@
       "midi": 60,
       "startTick": 40320,
       "durationTicks": 480,
-      "lyric": "i"
+      "lyric": "i-"
     },
     {
       "id": "trn_8fbc0eda-af9c-4111-80e5-4004679202ed",
       "partId": "trp_e4904e93-123a-421b-b05a-01edff10e022",
       "midi": 62,
       "startTick": 40800,
-      "durationTicks": 480
+      "durationTicks": 480,
+      "lyric": "-"
     },
     {
       "id": "trn_be76b777-db73-4e64-8d52-0005d7dffa37",
@@ -1220,7 +1222,7 @@
       "midi": 63,
       "startTick": 46080,
       "durationTicks": 960,
-      "lyric": "fash"
+      "lyric": "fash-"
     },
     {
       "id": "trn_e1a4213e-db50-474a-8f90-f358dab50f65",
@@ -1252,7 +1254,7 @@
       "midi": 67,
       "startTick": 48480,
       "durationTicks": 480,
-      "lyric": "Broad"
+      "lyric": "Broad-"
     },
     {
       "id": "trn_bfb29a52-8da5-4d23-990c-35281a3abb42",
@@ -1355,7 +1357,7 @@
       "midi": 70,
       "startTick": 60480,
       "durationTicks": 480,
-      "lyric": "ro"
+      "lyric": "ro-"
     },
     {
       "id": "trn_b6611e16-8585-4a80-bb72-ce0069da89d8",
@@ -1379,7 +1381,7 @@
       "midi": 67,
       "startTick": 61920,
       "durationTicks": 480,
-      "lyric": "ro"
+      "lyric": "ro-"
     },
     {
       "id": "trn_53fbcb06-a747-413c-8b5c-2fc4f2169f64",
@@ -1427,14 +1429,15 @@
       "midi": 60,
       "startTick": 66240,
       "durationTicks": 480,
-      "lyric": "i"
+      "lyric": "i-"
     },
     {
       "id": "trn_33b78145-39ed-423d-9f5f-5f3362b39ee1",
       "partId": "trp_e4904e93-123a-421b-b05a-01edff10e022",
       "midi": 62,
       "startTick": 66720,
-      "durationTicks": 480
+      "durationTicks": 480,
+      "lyric": "-"
     },
     {
       "id": "trn_fbeb835d-0a7c-474d-900a-827b62a136ec",
@@ -2646,7 +2649,7 @@
     "cellW": 28,
     "cellH": 14,
     "scrollX": 0,
-    "scrollY": 322,
+    "scrollY": 0,
     "lockPiano": false,
     "mode": "compose",
     "activePartId": "trp_e4904e93-123a-421b-b05a-01edff10e022",
@@ -2657,11 +2660,11 @@
     "roleDisplay": "off",
     "showNoteNames": true,
     "showNoteLyrics": true,
-    "scoreSurface": "roll",
+    "scoreSurface": "sheet",
     "sheetZoom": 40,
     "sheetShowLyrics": true,
     "sheetStraightLyrics": true,
-    "sheetLayout": "continuous",
+    "sheetLayout": "page",
     "sheetMeasureSizing": "dynamic",
     "sheetFullJustify": true,
     "sheetNoteColors": false,
@@ -2675,6 +2678,8 @@
     "sheetTopMargin": 0.85,
     "sheetLyricSize": 11,
     "sheetLyricWeight": "normal",
+    "sheetLyricDodgeGap": 1,
+    "sheetLyricBackshift": 1,
     "sheetLyricOffsets": {},
     "sheetLyricPartVisible": {},
     "sheetPlaybackHighlight": true,
@@ -2689,7 +2694,7 @@
     "sheetChordMarkLayout": {},
     "sheetMeasureLayout": {
       "0": {
-        "exprOffsetY": -22
+        "exprOffsetY": -40
       }
     },
     "sheetAutoFixOverlaps": false,
@@ -2704,8 +2709,8 @@
     "sheetMarginRightIn": 0.3,
     "sheetMarginTopIn": 0.3,
     "sheetMarginBottomIn": 0.3,
-    "sheetScoreScale": 0.95,
-    "sheetEngravingScale": 0.95,
+    "sheetScoreScale": 1,
+    "sheetEngravingScale": 1,
     "sheetPageWidthIn": 8.5,
     "sheetPageHeightIn": 11,
     "sheetPageDpi": 144,
@@ -2715,10 +2720,63 @@
     "sheetStaffLineWeight": 1,
     "sheetStemLength": 0.8,
     "sheetPartNames": false,
-    "sheetFormatByLayout": {},
+    "sheetPartNameSize": 11,
+    "sheetPartNameGap": 1.25,
+    "sheetPartNameOffsetY": 0,
+    "sheetPartNameGutter": 1,
+    "sheetFormatByLayout": {
+      "continuous": {
+        "sheetNoteColors": false,
+        "sheetShowCrossoverMarks": true,
+        "sheetStaveGap": "tight",
+        "sheetMeasureScale": 1,
+        "sheetNoteSpacing": 1,
+        "sheetBeatStretch": 1,
+        "sheetStaveGapFine": 0.85,
+        "sheetSystemGap": 0.65,
+        "sheetTopMargin": 0.85,
+        "sheetLyricSize": 11,
+        "sheetLyricWeight": "normal",
+        "sheetStraightLyrics": true,
+        "sheetLyricOffsets": {},
+        "sheetLyricPartVisible": {},
+        "sheetPlaybackHighlight": true,
+        "sheetShowSketchChords": false,
+        "sheetShowDetectedChords": false,
+        "sheetChordMarkStyle": "boxed",
+        "sheetChordLabelMode": "both",
+        "sheetChordGap": 1,
+        "sheetChordOffsetY": 0,
+        "sheetExprOffsetY": 0,
+        "sheetRampBandScale": 1,
+        "sheetShowEngravedHeader": true,
+        "sheetShowEngravedFooter": true,
+        "sheetPadding": 1,
+        "sheetMinBarWidth": 1,
+        "sheetClefGutter": 0.9,
+        "sheetTimeFactor": 1,
+        "sheetBottomMargin": 0.75,
+        "sheetMusicFont": "bravura",
+        "sheetTextFont": "academico",
+        "sheetStaffLineWeight": 1,
+        "sheetStemLength": 0.8,
+        "sheetPartNames": false,
+        "sheetMeasureSizing": "dynamic",
+        "sheetFullJustify": true,
+        "sheetPageWidthIn": 8.5,
+        "sheetPageHeightIn": 11,
+        "sheetPageDpi": 144,
+        "sheetMarginLeftIn": 0.3,
+        "sheetMarginRightIn": 0.3,
+        "sheetMarginTopIn": 0.3,
+        "sheetMarginBottomIn": 0.3,
+        "sheetScoreScale": 0.95,
+        "sheetEngravingScale": 0.95
+      }
+    },
     "sheetScrollX": 0,
     "sheetScrollY": 0
   },
   "createdAt": 1793998687469,
-  "updatedAt": 1796416581243
+  "updatedAt": 1796764618648
 }
