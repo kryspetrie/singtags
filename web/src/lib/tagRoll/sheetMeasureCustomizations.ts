@@ -296,7 +296,7 @@ export type ClearedSheetCustomizations = {
  * Returns next view maps + musical objects (tempo/expr layouts cleared in range).
  */
 export function clearSheetCustomizationsInMeasures(
-  input: SheetCustomizationScanInput & {
+  input: Omit<SheetCustomizationScanInput, 'tempoMarkers' | 'expressions'> & {
     tempoMarkers: readonly TagRollTempoMarker[]
     expressions: readonly TagRollExpression[]
   },
@@ -346,13 +346,14 @@ export function clearSheetCustomizationsInMeasures(
     if (set.has(measureIndexAtTick(parsed.startTick, mLen))) delete nextRests[key]
   }
 
-  const tempoMarkers = input.tempoMarkers.map((t) => {
+  const tempoMarkers = input.tempoMarkers.map((t): TagRollTempoMarker => {
     if (!t.layout) return t
     if (!set.has(measureIndexAtTick(t.tick, mLen))) return t
-    const { layout: _l, ...rest } = t
-    return rest
+    const next = { ...t }
+    delete next.layout
+    return next
   })
-  const expressions = input.expressions.map((e) => {
+  const expressions = input.expressions.map((e): TagRollExpression => {
     if (!e.layout) return e
     const tick =
       'tick' in e && typeof (e as { tick?: number }).tick === 'number'
@@ -361,8 +362,9 @@ export function clearSheetCustomizationsInMeasures(
           ? (e as { startTick: number }).startTick
           : 0
     if (!set.has(measureIndexAtTick(tick, mLen))) return e
-    const { layout: _l, ...rest } = e
-    return rest as TagRollExpression
+    const next = { ...e }
+    delete next.layout
+    return next
   })
 
   return {

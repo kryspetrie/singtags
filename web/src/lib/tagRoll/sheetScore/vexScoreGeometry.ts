@@ -242,6 +242,8 @@ export function finishVexScoreGeometry(input: {
     measures,
     pages,
     chordClearanceBySystem: chordClearance.map((c) => sx(c)),
+    lyricLaidOut: [],
+    restLaidOut: [],
     tickToX,
     tickToPoint,
     pointToTick,

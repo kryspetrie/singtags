@@ -578,6 +578,8 @@ export function estimateSheetChordSystemClearances(
     measures: stubMeasures,
     pages: [],
     chordClearanceBySystem: [],
+    lyricLaidOut: [],
+    restLaidOut: [],
     tickToX,
     tickToPoint: (t: number) => ({ x: tickToX(t), y: 0 }),
     pointToTick: () => 0,
