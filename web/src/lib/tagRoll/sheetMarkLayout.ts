@@ -1,8 +1,10 @@
 /**
  * Sheet overlay mark positioning — globals, per-mark offsets, measure patches.
  *
- * Storage homes (both undoable via document history + engraving slice):
+ * Storage homes (undoable via document history + engraving slice):
  * - Chord labels: `view.sheetChordMarkLayout` (+ globals / `sheetMeasureLayout` Y)
+ * - Lyric syllables: `view.sheetLyricMarkLayout` (per onset note id)
+ * - Rests: `view.sheetRestLayout` (staff degree by part+tick+duration)
  * - Tempo / rit / fermata: `layout` on the musical object itself
  */
 import { clampSheetFormat } from './sheetFormat'
@@ -19,11 +21,26 @@ export type SheetMeasureLayoutPatch = {
   topHeadroom?: number
   noteSpacing?: number
   barDensity?: number
+  /**
+   * Measure 0 only: engrave as a pickup (anacrusis) starting at the first
+   * sounding note — drop leading empty beats / rests.
+   */
+  pickup?: boolean
 }
 
-/** Per-mark dx/dy clamp (layout px before display zoom). */
-export const SHEET_MARK_LAYOUT_OFFSET_MIN = -80
-export const SHEET_MARK_LAYOUT_OFFSET_MAX = 80
+/**
+ * Per-mark dx/dy clamps (layout/paint px — same space as Edit-layout drag).
+ * Horizontal needs more travel so boxed chords near a page’s right edge can
+ * be pulled back onto the paper; vertical stays tighter for stacking polish.
+ */
+export const SHEET_MARK_LAYOUT_DX_MIN = -320
+export const SHEET_MARK_LAYOUT_DX_MAX = 320
+export const SHEET_MARK_LAYOUT_DY_MIN = -120
+export const SHEET_MARK_LAYOUT_DY_MAX = 120
+/** @deprecated Prefer {@link SHEET_MARK_LAYOUT_DX_MIN} / {@link SHEET_MARK_LAYOUT_DY_MIN}. */
+export const SHEET_MARK_LAYOUT_OFFSET_MIN = SHEET_MARK_LAYOUT_DX_MIN
+/** @deprecated Prefer {@link SHEET_MARK_LAYOUT_DX_MAX} / {@link SHEET_MARK_LAYOUT_DY_MAX}. */
+export const SHEET_MARK_LAYOUT_OFFSET_MAX = SHEET_MARK_LAYOUT_DX_MAX
 
 export const SHEET_CHORD_GAP_MIN = 0.5
 export const SHEET_CHORD_GAP_MAX = 2.5
@@ -35,10 +52,11 @@ export const SHEET_RAMP_BAND_SCALE_MIN = 0.5
 export const SHEET_RAMP_BAND_SCALE_MAX = 2.5
 
 export function clampSheetMarkLayoutOffset(n: unknown, fallback = 0): number {
+  // Legacy symmetric helper — dx range (wider of the two axes).
   return clampSheetFormat(
     n,
-    SHEET_MARK_LAYOUT_OFFSET_MIN,
-    SHEET_MARK_LAYOUT_OFFSET_MAX,
+    SHEET_MARK_LAYOUT_DX_MIN,
+    SHEET_MARK_LAYOUT_DX_MAX,
     fallback,
   )
 }
@@ -48,8 +66,14 @@ export function normalizeSheetMarkLayoutOffset(
 ): SheetMarkLayoutOffset | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const o = raw as Record<string, unknown>
-  const dx = o.dx !== undefined ? clampSheetMarkLayoutOffset(o.dx) : undefined
-  const dy = o.dy !== undefined ? clampSheetMarkLayoutOffset(o.dy) : undefined
+  const dx =
+    o.dx !== undefined
+      ? clampSheetFormat(o.dx, SHEET_MARK_LAYOUT_DX_MIN, SHEET_MARK_LAYOUT_DX_MAX, 0)
+      : undefined
+  const dy =
+    o.dy !== undefined
+      ? clampSheetFormat(o.dy, SHEET_MARK_LAYOUT_DY_MIN, SHEET_MARK_LAYOUT_DY_MAX, 0)
+      : undefined
   if ((dx === undefined || dx === 0) && (dy === undefined || dy === 0)) {
     return undefined
   }
@@ -64,6 +88,10 @@ export function chordMarkFallbackKey(
   startTick: number,
 ): string {
   return `${variant}:${Math.round(startTick)}`
+}
+
+export function lyricMarkFallbackKey(partId: string, noteId: string): string {
+  return `lyric:${partId}:${noteId}`
 }
 
 /** Resolve per-chord layout: prefer mark id, else stable fallback key. */
@@ -100,6 +128,10 @@ export function patchChordMarkLayoutMap(
   return next
 }
 
+/** Same resolution / patch rules as chord marks (id, then fallback). */
+export const resolveLyricMarkLayout = resolveChordMarkLayout
+export const patchLyricMarkLayoutMap = patchChordMarkLayoutMap
+
 export function normalizeSheetChordMarkLayout(
   raw: unknown,
 ): Record<string, SheetMarkLayoutOffset> {
@@ -112,6 +144,8 @@ export function normalizeSheetChordMarkLayout(
   }
   return out
 }
+
+export const normalizeSheetLyricMarkLayout = normalizeSheetChordMarkLayout
 
 export function normalizeSheetMeasureLayout(
   raw: unknown,
@@ -147,6 +181,10 @@ export function normalizeSheetMeasureLayout(
     }
     if (o.barDensity !== undefined) {
       patch.barDensity = clampSheetFormat(o.barDensity, 16, 160, 40)
+    }
+    // Pickup is only valid on the first measure.
+    if (mi === 0 && o.pickup === true) {
+      patch.pickup = true
     }
     if (Object.keys(patch).length) out[mi] = patch
   }
@@ -219,6 +257,54 @@ export function sheetMeasureLayoutOverrideIndices(
     .map((k) => Number(k))
     .filter((n) => Number.isInteger(n) && n >= 0 && sheetMeasureLayoutHasTweaks(map[n]))
     .sort((a, b) => a - b)
+}
+
+function markLayoutNonZero(layout: { dx?: number; dy?: number } | undefined | null): boolean {
+  if (!layout) return false
+  return (layout.dx ?? 0) !== 0 || (layout.dy ?? 0) !== 0
+}
+
+/**
+ * True when the project has any mark / measure-section layout overrides
+ * (global band lifts, per-mark dx/dy, or sheetMeasureLayout tweaks).
+ * Does not include lyric lanes or Format engraving defaults.
+ */
+export function sheetHasLayoutOverrides(project: {
+  view: {
+    sheetChordOffsetY?: number
+    sheetExprOffsetY?: number
+    sheetChordGap?: number
+    sheetRampBandScale?: number
+    sheetChordMarkLayout?: Readonly<Record<string, { dx?: number; dy?: number }>>
+    sheetLyricMarkLayout?: Readonly<Record<string, { dx?: number; dy?: number }>>
+    sheetRestLayout?: Readonly<Record<string, { degree?: number }>>
+    sheetMeasureLayout?: Readonly<Record<number, SheetMeasureLayoutPatch>>
+  }
+  tempoMarkers?: readonly { layout?: { dx?: number; dy?: number } | null }[]
+  expressions?: readonly { layout?: { dx?: number; dy?: number } | null }[]
+}): boolean {
+  const v = project.view
+  if ((v.sheetChordOffsetY ?? 0) !== 0) return true
+  if ((v.sheetExprOffsetY ?? 0) !== 0) return true
+  if ((v.sheetChordGap ?? 1) !== 1) return true
+  if ((v.sheetRampBandScale ?? 1) !== 1) return true
+  const chordMarks = v.sheetChordMarkLayout ?? {}
+  for (const key of Object.keys(chordMarks)) {
+    if (markLayoutNonZero(chordMarks[key])) return true
+  }
+  const lyricMarks = v.sheetLyricMarkLayout ?? {}
+  for (const key of Object.keys(lyricMarks)) {
+    if (markLayoutNonZero(lyricMarks[key])) return true
+  }
+  if (Object.keys(v.sheetRestLayout ?? {}).length) return true
+  if (sheetMeasureLayoutOverrideIndices(v.sheetMeasureLayout).length) return true
+  for (const m of project.tempoMarkers ?? []) {
+    if (markLayoutNonZero(m.layout)) return true
+  }
+  for (const e of project.expressions ?? []) {
+    if (markLayoutNonZero(e.layout)) return true
+  }
+  return false
 }
 
 /** True when two patches are the same override (key + value). */

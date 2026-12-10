@@ -942,6 +942,58 @@ describe('renderVexSheetScore', () => {
     host.remove()
   }, 20000)
 
+  it('keeps both same-staff whole rests visible (TTBB, not piano collapse)', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    // Empty score → each TTBB voice gets a whole-measure rest; VexFlow would
+    // normally hide the lower rest on each staff when durations match.
+    p.notes = []
+    p.lengthTicks = TAG_ROLL_PPQ * 4
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const layout = await renderVexSheetScore({ host, project: p, pxPerBeat: 40 })
+    const restKeys = layout.restLaidOut.map((r) => r.restKey).filter(Boolean)
+    // Four parts → four whole rests in measure 0.
+    expect(restKeys.length).toBeGreaterThanOrEqual(4)
+    const drawn = [...host.querySelectorAll('.vf-stavenote, [class*="stavenote"]')]
+    // Without the multi-voice rest keep-alive, two of four would be missing.
+    expect(drawn.length).toBeGreaterThanOrEqual(4)
+    host.remove()
+  }, 20000)
+
+  it('stamps beams with data-part-id for mute greying', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    const lead = p.parts.find((x) => x.name === 'Lead')!
+    p.notes = [
+      {
+        id: 'a',
+        partId: lead.id,
+        midi: 60,
+        startTick: 0,
+        durationTicks: TAG_ROLL_PPQ / 2,
+      },
+      {
+        id: 'b',
+        partId: lead.id,
+        midi: 62,
+        startTick: TAG_ROLL_PPQ / 2,
+        durationTicks: TAG_ROLL_PPQ / 2,
+      },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    await renderVexSheetScore({ host, project: p, pxPerBeat: 40 })
+    const beams = host.querySelectorAll(
+      '.vf-beam[data-part-id], [class*="beam"][data-part-id]',
+    )
+    expect(beams.length).toBeGreaterThan(0)
+    expect([...beams].every((b) => b.getAttribute('data-part-id') === lead.id)).toBe(
+      true,
+    )
+    host.remove()
+  }, 20000)
+
   it('draws accidental glyphs for notes outside the key signature', async () => {
     await ensureVexFonts()
     const p = createEmptyTagRollProject()
@@ -1020,5 +1072,54 @@ describe('renderVexSheetScore', () => {
       expect(host.querySelector('svg')).toBeTruthy()
       host.remove()
     }
+  }, 20000)
+
+  it('shortens measure 0 when pickup override starts at the first note', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    p.lengthTicks = TAG_ROLL_PPQ * 8
+    const lead = p.parts.find((x) => x.name === 'Lead')!
+    p.notes = [
+      {
+        id: 'pick',
+        partId: lead.id,
+        midi: 60,
+        startTick: TAG_ROLL_PPQ * 3,
+        durationTicks: TAG_ROLL_PPQ,
+      },
+      {
+        id: 'full',
+        partId: lead.id,
+        midi: 62,
+        startTick: TAG_ROLL_PPQ * 4,
+        durationTicks: TAG_ROLL_PPQ * 4,
+      },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const full = await renderVexSheetScore({
+      host,
+      project: p,
+      pxPerBeat: 40,
+      measureSizing: 'equal',
+    })
+    expect(full.measures[0]!.startTick).toBe(0)
+
+    p.view.sheetMeasureLayout = { 0: { pickup: true } }
+    host.replaceChildren()
+    const pick = await renderVexSheetScore({
+      host,
+      project: p,
+      pxPerBeat: 40,
+      measureSizing: 'equal',
+    })
+    const pickM0 = pick.measures[0]!
+    expect(pickM0.startTick).toBe(TAG_ROLL_PPQ * 3)
+    expect(pickM0.endTick).toBe(TAG_ROLL_PPQ * 4)
+    // Clef gutter sits on m0 — compare note-area spans.
+    const fullSpan = full.measures[0]!.noteEndX - full.measures[0]!.noteStartX
+    const pickSpan = pickM0.noteEndX - pickM0.noteStartX
+    expect(pickSpan).toBeLessThan(fullSpan * 0.55)
+    host.remove()
   }, 20000)
 })

@@ -9,6 +9,11 @@ import {
   sheetLyricSizePtToPx,
 } from '../sheetFormat'
 import type { TagRollViewPrefs } from '../types'
+import {
+  lyricMarkFallbackKey,
+  resolveLyricMarkLayout,
+  type SheetMarkLayoutOffset,
+} from '../sheetMarkLayout'
 import { noteheadPoint, type OverlayPlaced } from './sheetScoreOverlays'
 import {
   lyricHyphenCenterX,
@@ -615,37 +620,62 @@ type LaneAgg = {
   stemExtreme: number
 }
 
+/** One laid-out syllable after dodge + optional per-onset mark offset (unit space). */
+export type StraightLyricLaidOut = {
+  sourceNoteId?: string
+  partId: string
+  fallbackKey: string
+  tick: number
+  side: 'above' | 'below'
+  text: string
+  /** Unit-space center X (pre–SVG size scale). */
+  x: number
+  /** Unit-space baseline Y. */
+  y: number
+  parsed: ParsedLyricSyllable
+}
+
+export type StraightLyricLaneDrawOpts = {
+  fontPx: number
+  linePx?: number
+  stemLength?: number
+  /** Match sheet text font (e.g. Academico) — same as VexFlow annotations. */
+  fontFamily?: string
+  /** CSS numeric weight (400 / 700). */
+  fontWeight?: string
+  /** Extra stroke width for Bold (Academico has no separate Black face). */
+  weightStrokePx?: number
+  /** Per-part nudge in lyric-line units; positive moves further from the staff. */
+  offsets?: Readonly<Record<string, number>>
+  /** Return false to skip a part’s lyrics. */
+  partVisible?: (partId: string) => boolean
+  /** Vertical dodge step as a multiple of lyric em (default 1). */
+  dodgeGapEm?: number
+  /** Max left nudge (em) for earlier syllable before stacking (default 1). */
+  maxBackshiftEm?: number
+  /**
+   * Per-onset lyric dx/dy in layout/paint px (same as chord marks).
+   * Converted to unit space via {@link sizeScale}.
+   */
+  markLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
+  /** Engraving sizeScale — layout px → unit space = layout / sizeScale. */
+  sizeScale?: number
+}
+
 /**
  * Draw one straight lyric line per voice: above (v1) / below (v2) its staff.
  * Call after VexFlow draw(), before SVG size scale.
  *
  * Simple text only — no backdrop pills. Notes are re-parented above lyrics.
+ * Returns laid-out syllables (unit space) for Edit-layout hit targets.
  */
 export function drawStraightLyricLanes(
   host: HTMLElement,
   placed: readonly LyricLanePlaced[],
-  opts: {
-    fontPx: number
-    linePx?: number
-    stemLength?: number
-    /** Match sheet text font (e.g. Academico) — same as VexFlow annotations. */
-    fontFamily?: string
-    /** CSS numeric weight (400 / 700). */
-    fontWeight?: string
-    /** Extra stroke width for Bold (Academico has no separate Black face). */
-    weightStrokePx?: number
-    /** Per-part nudge in lyric-line units; positive moves further from the staff. */
-    offsets?: Readonly<Record<string, number>>
-    /** Return false to skip a part’s lyrics. */
-    partVisible?: (partId: string) => boolean
-    /** Vertical dodge step as a multiple of lyric em (default 1). */
-    dodgeGapEm?: number
-    /** Max left nudge (em) for earlier syllable before stacking (default 1). */
-    maxBackshiftEm?: number
-  },
-): void {
+  opts: StraightLyricLaneDrawOpts,
+): StraightLyricLaidOut[] {
   const svg = host.querySelector('svg')
-  if (!svg) return
+  if (!svg) return []
   const fontPx = Math.max(9, Math.round(opts.fontPx))
   const linePx = opts.linePx ?? DEFAULT_LINE_PX
   const stemLength = opts.stemLength ?? 1
@@ -654,7 +684,10 @@ export function drawStraightLyricLanes(
   const fontWeight = opts.fontWeight?.trim() || '400'
   const weightStroke = Math.max(0, opts.weightStrokePx ?? 0)
   const visible = opts.partVisible ?? (() => true)
+  const markLayouts = opts.markLayouts
+  const sizeScale = Math.max(1e-6, opts.sizeScale ?? 1)
   const ns = 'http://www.w3.org/2000/svg'
+  const laidOut: StraightLyricLaidOut[] = []
 
   const lanes = new Map<string, LaneAgg>()
   for (const p of placed) {
@@ -774,6 +807,29 @@ export function drawStraightLyricLanes(
       row.hit.y = row.y
     }
 
+    // Per-onset user offsets (layout px → unit space). After dodge so moves stick.
+    for (const hit of hits) {
+      const noteId = hit.placed.sourceNoteId
+      if (!noteId || !hit.parsed?.text) continue
+      const partId = hit.placed.partId ?? ''
+      const fb = lyricMarkFallbackKey(partId, noteId)
+      const local = resolveLyricMarkLayout(markLayouts, noteId, fb)
+      const dx = (local.dx ?? 0) / sizeScale
+      const dy = (local.dy ?? 0) / sizeScale
+      if (!dx && !dy) continue
+      hit.x += dx
+      hit.y += dy
+      const barX = leftBarlineXForNote(hit.placed.note)
+      if (barX != null) {
+        hit.x = clampStraightLyricCenterPastLeftBarline(
+          hit.x,
+          hit.parsed.text,
+          fontPx,
+          barX,
+        )
+      }
+    }
+
     const styleLyricText = (el: SVGTextElement): void => {
       el.setAttribute('text-anchor', 'middle')
       el.setAttribute('fill', SHEET_LYRIC_FILL)
@@ -827,6 +883,12 @@ export function drawStraightLyricLanes(
         textEl.setAttribute('class', 'sheet-lyric-lane')
         textEl.setAttribute('data-sheet-lyric-lane', hit.side)
         textEl.setAttribute('data-sheet-lyric-syllabic', parsed.syllabic)
+        if (hit.placed.sourceNoteId) {
+          textEl.setAttribute('data-source-note-id', hit.placed.sourceNoteId)
+        }
+        if (hit.placed.partId) {
+          textEl.setAttribute('data-part-id', hit.placed.partId)
+        }
         textEl.setAttribute('x', String(hit.x))
         textEl.setAttribute('y', String(hit.y))
         textEl.setAttribute(
@@ -836,6 +898,20 @@ export function drawStraightLyricLanes(
         styleLyricText(textEl)
         textEl.textContent = displayText
         layer.appendChild(textEl)
+      }
+      if (parsed.text && hit.placed.sourceNoteId) {
+        const partId = hit.placed.partId ?? ''
+        laidOut.push({
+          sourceNoteId: hit.placed.sourceNoteId,
+          partId,
+          fallbackKey: lyricMarkFallbackKey(partId, hit.placed.sourceNoteId),
+          tick: hit.placed.tick,
+          side: hit.side,
+          text: parsed.text,
+          x: hit.x,
+          y: hit.y,
+          parsed,
+        })
       }
 
       if (parsed.hyphenAfter && nextLyric) {
@@ -910,4 +986,5 @@ export function drawStraightLyricLanes(
       raiseSheetNoteLayers(svg)
     }
   }
+  return laidOut
 }

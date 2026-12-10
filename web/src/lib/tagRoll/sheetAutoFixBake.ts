@@ -255,6 +255,8 @@ async function renderForBake(
     lyricBackshift: v.sheetLyricBackshift ?? 1,
     lyricOffsets: v.sheetLyricOffsets ?? {},
     lyricPartVisible: v.sheetLyricPartVisible ?? {},
+    lyricMarkLayouts: v.sheetLyricMarkLayout ?? {},
+    restLayouts: v.sheetRestLayout ?? {},
     paddingScale: v.sheetPadding ?? 1,
     minBarWidth: v.sheetMinBarWidth ?? 1,
     clefGutter: v.sheetClefGutter ?? 1,

@@ -83,15 +83,31 @@ import {
   sheetLyricSystemPads,
   staveGapSpaces,
   straightLyricStaveGapExtra,
+  type StraightLyricLaidOut,
 } from './sheetLyricLanes'
+import type { SheetMarkLayoutOffset } from '../sheetMarkLayout'
+import {
+  collectRestLaidOut,
+  type RestLaidOut,
+  type SheetRestLayout,
+} from '../sheetRestMarks'
 import { beamNotes, clefSpec, eventsInMeasure } from './vexScoreEngrave'
+import {
+  resolveSheetPickupStartTick,
+  sheetMeasureTickRange,
+} from '../sheetPickup'
 import { finishVexScoreGeometry } from './vexScoreGeometry'
-import { type SheetTieAnchor } from './sheetRhythmMarks'
+import {
+  type SheetTieAnchor,
+  type SheetTieCreated,
+} from './sheetRhythmMarks'
+import { withMultiVoiceRestsKeptVisible } from './sheetMultiVoiceRests'
 import { clampSheetStemLength } from './sheetStemLength'
 import {
   applySvgSizeScale,
   drawCrossoverMarks,
   drawMelodyHandoffLines,
+  stampSheetPartIdsOnNotes,
 } from './sheetScoreOverlays'
 import { SHEET_RAMP_BAND } from './types'
 import {
@@ -166,6 +182,13 @@ export type VexScoreLayoutResult = {
   tickToX: (tick: number) => number
   /** Map musical tick → content point (page layout uses y). */
   tickToPoint: (tick: number) => { x: number; y: number }
+  /**
+   * Straight-lane syllables in unit space (pre–size scale), for Edit-layout
+   * hit targets. Empty when lyrics off or annotation mode.
+   */
+  lyricLaidOut: StraightLyricLaidOut[]
+  /** Rests in unit space (pre–SVG size scale) for Edit-layout hit targets. */
+  restLaidOut: RestLaidOut[]
   /** Inverse hit-test for playhead scrub. */
   pointToTick: (x: number, y: number) => number
 }
@@ -178,15 +201,16 @@ export function ensureVexFonts(music = 'Bravura', text = 'Academico'): Promise<v
   if (fontsReady && fontsKey === key) return fontsReady
   fontsKey = key
   fontsReady = (async () => {
-    const { configureSheetFontHost, ensureAcademicoCssFontFaces } = await import(
+    const { configureSheetFontHost, ensureSheetTextCssFontFaces } = await import(
       '../sheetFontAssets'
     )
+    const { sheetTextFontIdFromVexName } = await import('../sheetFonts')
     configureSheetFontHost()
     // happy-dom / some test envs lack FontFace — still set module fonts.
     if (typeof FontFace !== 'undefined') {
       await VexFlow.loadFonts(music, text)
-      // Straight lyric SVG text needs Academico bold as a CSS face (weight UI).
-      await ensureAcademicoCssFontFaces()
+      // HTML overlays + lyric weight need Format text faces as CSS FontFaces.
+      await ensureSheetTextCssFontFaces(sheetTextFontIdFromVexName(text))
     }
     VexFlow.setFonts(music, text)
   })()
@@ -267,6 +291,10 @@ export async function renderVexSheetScore(opts: {
   /** Per-part lyric nudges (textLine units). Missing part visibility = shown. */
   lyricOffsets?: Readonly<Record<string, number>>
   lyricPartVisible?: Readonly<Record<string, boolean>>
+  /** Per-onset lyric dx/dy (layout px). */
+  lyricMarkLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
+  /** Per-rest absolute staff degree overrides. */
+  restLayouts?: Readonly<Record<string, SheetRestLayout>>
   /** @deprecated Prefer marginLeftIn / marginRightIn. */
   paddingScale?: number
   /** Minimum measure width floor multiplier. */
@@ -483,26 +511,41 @@ export async function renderVexSheetScore(opts: {
     measureScale,
     minBarPx,
   )
+  const pickupStartTick = resolveSheetPickupStartTick(project, mLen)
 
   /** Base body widths (no clef gutter) — clef extra applied at system starts. */
   const measureBodies: number[] = []
   for (let mi = 0; mi < measureCount; mi++) {
-    const startTick = mi * mLen
-    const endTick = Math.min(lengthTicks, (mi + 1) * mLen)
+    const { startTick, endTick } = sheetMeasureTickRange(
+      mi,
+      mLen,
+      lengthTicks,
+      pickupStartTick,
+    )
     const inMeas = eventsInMeasure(events, startTick, endTick)
+    const beatsHere =
+      Math.max(1e-6, endTick - startTick) / ppq || beatsPerMeasure
+    // Scale equal-body bars by pickup length so anacrusis isn't full-width.
+    // Floor must scale too — a full-bar minBarPx would cancel the pickup shrink.
+    const beatFrac = beatsHere / Math.max(1e-6, beatsPerMeasure)
     let body = equalBody
+    let minBody = minBarPx
+    if (mi === 0 && pickupStartTick > 0) {
+      minBody = Math.max(12, Math.round(minBarPx * beatFrac))
+      body = Math.max(minBody, Math.round(equalBody * beatFrac))
+    }
     if (measureSizing === 'dynamic') {
       const onsetCount = new Set(
         inMeas.filter((e) => e.concertMidi != null).map((e) => e.startTick),
       ).size
       body = contentSizedMeasureBodyPx({
         onsetCount,
-        beatsInMeasure: (endTick - startTick) / ppq || beatsPerMeasure,
+        beatsInMeasure: beatsHere,
         pxPerBeat,
         equalReferencePx: equalBody,
         measureScale,
         noteSpacing,
-        minMeasureWidth: minBarPx,
+        minMeasureWidth: minBody,
       })
     }
     measureBodies.push(body)
@@ -643,13 +686,19 @@ export async function renderVexSheetScore(opts: {
   const placedByMeasure: PlacedTickable[][] = []
   /** Open tie starts awaiting a stop (across measures). */
   const openTies = new Map<string, SheetTieAnchor>()
+  /** Drawn ties — stamped with part id after SVG paint for mute greying. */
+  const createdTies: SheetTieCreated[] = []
   /** Last key signature drawn on each system (accidentals follow the printed key). */
   const printedKeyBySystem = new Map<number, string>()
 
   for (const pl of places) {
     const mi = pl.mi
-    const startTick = mi * mLen
-    const endTick = Math.min(lengthTicks, (mi + 1) * mLen)
+    const { startTick, endTick } = sheetMeasureTickRange(
+      mi,
+      mLen,
+      lengthTicks,
+      pickupStartTick,
+    )
     const inMeas = eventsInMeasure(events, startTick, endTick)
     const thisWidth = pl.width
     const musicalKey = sheetKeySpecAtTick(project, startTick)
@@ -719,6 +768,8 @@ export async function renderVexSheetScore(opts: {
           spellAt,
           pl.systemIndex,
           lyricWeightAnn,
+          opts.restLayouts,
+          createdTies,
         )
         notes = fillMeasureIfEmpty(
           factory,
@@ -731,6 +782,7 @@ export async function renderVexSheetScore(opts: {
           [...noteOcc, ...placedRests],
           placedRests,
           placedHere,
+          { partId: slot.partId, restLayouts: opts.restLayouts },
         )
         voiceBuilt.push({ slotEvents, notes, voiceNum: slot.voice })
       }
@@ -765,6 +817,7 @@ export async function renderVexSheetScore(opts: {
       if (!voices.length) {
         const notes = fillMeasureIfEmpty(
           factory, [], endTick - startTick, startTick, ppq, noteClef, true, [], placedRests, placedHere,
+          { restLayouts: opts.restLayouts },
         )
         voices.push(
           factory
@@ -854,11 +907,15 @@ export async function renderVexSheetScore(opts: {
     })
   }
 
-  factory.draw()
+  // Keep both same-staff rests visible (VexFlow otherwise hides the lower one).
+  withMultiVoiceRestsKeptVisible(() => {
+    factory.draw()
+  })
   const placedFlat = placedByMeasure.flat()
   // Straight lyric lanes under notes; HTML chord/expr overlays stay on top.
+  let lyricLaidOut: StraightLyricLaidOut[] = []
   if (straightLyrics) {
-    drawStraightLyricLanes(host, placedFlat, {
+    lyricLaidOut = drawStraightLyricLanes(host, placedFlat, {
       fontPx: lyricFontPx,
       linePx,
       stemLength,
@@ -869,6 +926,8 @@ export async function renderVexSheetScore(opts: {
       partVisible: lyricPartOn,
       dodgeGapEm: opts.lyricDodgeGap ?? 1,
       maxBackshiftEm: opts.lyricBackshift ?? 1,
+      markLayouts: opts.lyricMarkLayouts,
+      sizeScale,
     })
   } else if (showLyrics) {
     applyAnnotationLyricWeightStyle(host, {
@@ -877,16 +936,22 @@ export async function renderVexSheetScore(opts: {
       weightStrokePx: lyricWeightStroke,
     })
   }
+  const restLaidOut = collectRestLaidOut(placedFlat)
   drawMelodyHandoffLines(host, placedFlat, resolveMelodyPasses(project))
   if (showCrossoverMarks) {
     drawCrossoverMarks(host, placedFlat, staffCrossoverNoteIds(project.notes, project.parts))
   }
+  stampSheetPartIdsOnNotes(placedFlat, createdTies)
   applySvgSizeScale(host, totalWidth, totalHeight, sizeScale)
 
-  return finishVexScoreGeometry({
-    measures, pages, topStaves, placedByMeasure, sizeScale, totalWidth, totalHeight,
-    pageMode, headerBandPx, scoreTopPad, leftPad, rightPad, topPad, bottomPad,
-    systemBodyHeight, chordClearance, lengthTicks, systemCount,
-  })
+  return {
+    ...finishVexScoreGeometry({
+      measures, pages, topStaves, placedByMeasure, sizeScale, totalWidth, totalHeight,
+      pageMode, headerBandPx, scoreTopPad, leftPad, rightPad, topPad, bottomPad,
+      systemBodyHeight, chordClearance, lengthTicks, systemCount,
+    }),
+    lyricLaidOut,
+    restLaidOut,
+  }
 
 }

@@ -26,6 +26,7 @@ import {
   keyChoiceById,
   keyChoiceId,
 } from '../../lib/tagRoll/keySignature'
+import { isPartAudible, sheetPartVisibilityMixPatch } from '../../lib/tagRoll/mix'
 import { displayHotkeyForPart } from '../../lib/tagRoll/partHotkeys'
 import {
   TAG_ROLL_ATTACK_SEC_MAX,
@@ -94,11 +95,16 @@ const pendingKeyScope = ref<{
   preferFlats: boolean
   mode: 'major' | 'minor'
 } | null>(null)
-const showPitchZoom = computed(() => {
+/** Sheet music surface (View → Sheet) — hide roll-only chrome. */
+const isSheetSurface = computed(() => {
   const p = project.value
-  if (!p) return false
-  return !(p.view.mode === 'view' && p.view.scoreSurface === 'sheet')
+  return !!p && p.view.mode === 'view' && p.view.scoreSurface === 'sheet'
 })
+const showPitchZoom = computed(() => !isSheetSurface.value)
+/** Piano-roll bottom lanes do nothing on the sheet surface. */
+const showLaneToggles = computed(() => !isSheetSurface.value)
+/** Focus-active-part ghosts are roll-only. */
+const showFocusPart = computed(() => !isView.value && !isSheetSurface.value)
 
 /** Max part chips visible before carousel arrows appear. */
 const PART_PAGE_SIZE = 6
@@ -193,9 +199,32 @@ const soundOpen = ref(false)
 const soundWrap = ref<HTMLElement | null>(null)
 const pitchSoundChoices = ref(listPitchPipeSoundChoices())
 
-function partTitle(part: { name: string; hotkey?: string }): string {
+function partTitle(part: { id: string; name: string; hotkey?: string }): string {
   const hk = displayHotkeyForPart(part as never)
+  if (isSheetSurface.value) {
+    const on = partAudible(part.id)
+    return tagRollTip(
+      on ? `Hide ${part.name} on sheet (mute)` : `Show ${part.name} on sheet (unmute)`,
+      hk,
+    )
+  }
   return tagRollTip(`Select ${part.name}`, hk)
+}
+
+function partAudible(partId: string): boolean {
+  const mix = project.value?.mix
+  if (!mix) return true
+  return isPartAudible(partId, mix)
+}
+
+/** Sheet: toggle mute (and join solo bus if needed). Roll: select active part. */
+function onPartChip(partId: string): void {
+  if (!isSheetSurface.value) {
+    store.setActivePart(partId)
+    return
+  }
+  const mix = project.value?.mix ?? []
+  store.patchPartMix(partId, sheetPartVisibilityMixPatch(partId, mix))
 }
 
 function refreshPitchChoices(): void {
@@ -874,7 +903,12 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="lane-toggles" role="group" aria-label="Bottom lanes">
+      <div
+        v-if="showLaneToggles"
+        class="lane-toggles"
+        role="group"
+        aria-label="Bottom lanes"
+      >
         <div class="lane-grid">
           <div class="lane-col">
             <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollLyricsLaneCollapsed }"
@@ -1004,7 +1038,11 @@ onUnmounted(() => {
     </div>
 
     <div class="side right">
-      <div class="parts" role="group" aria-label="Active part">
+      <div
+        class="parts"
+        role="group"
+        :aria-label="isSheetSurface ? 'Part visibility' : 'Active part'"
+      >
         <button
           v-if="showPartCarousel"
           type="button"
@@ -1026,10 +1064,15 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="chip"
-                :class="{ on: project.view.activePartId === part.id }"
+                :class="
+                  isSheetSurface
+                    ? { on: partAudible(part.id), muted: !partAudible(part.id) }
+                    : { on: project.view.activePartId === part.id }
+                "
                 :style="{ '--part': part.color }"
                 :title="partTitle(part)"
-                @click="store.setActivePart(part.id)"
+                :aria-pressed="isSheetSurface ? partAudible(part.id) : project.view.activePartId === part.id"
+                @click="onPartChip(part.id)"
               >
                 <span class="chip-name">{{ part.name }}</span>
                 <kbd v-if="displayHotkeyForPart(part)" class="chip-key">{{
@@ -1051,7 +1094,7 @@ onUnmounted(() => {
           <font-awesome-icon :icon="['fas', 'chevron-right']" class="nav-ico" aria-hidden="true" />
         </button>
         <button
-          v-if="!isView"
+          v-if="showFocusPart"
           type="button"
           class="focus-btn"
           :class="{ on: project.view.focusActivePart }"
@@ -1293,6 +1336,13 @@ onUnmounted(() => {
 .chip.on {
   background: color-mix(in srgb, var(--part, var(--accent)) 28%, var(--surface));
   box-shadow: inset 0 -2px 0 var(--part, var(--accent));
+}
+.chip.muted {
+  opacity: 0.42;
+  filter: grayscale(0.35);
+  box-shadow: none;
+  background: color-mix(in srgb, var(--part, var(--accent)) 6%, var(--surface));
+  color: var(--muted);
 }
 .chip-name {
   max-width: 3.6rem;

@@ -73,4 +73,21 @@ describe('sheetLayoutHotkeys', () => {
       }).type,
     ).toBe('pasteMeasureTweaks')
   })
+
+  it('Delete clears measure customizations even if a mark is selected', () => {
+    expect(
+      resolveSheetLayoutHotkey(key({ key: 'Delete' }), {
+        markSelected: true,
+        measuresSelected: true,
+        inTextField: false,
+      }).type,
+    ).toBe('clearMeasureTweaks')
+    expect(
+      resolveSheetLayoutHotkey(key({ key: 'Backspace' }), {
+        markSelected: false,
+        measuresSelected: true,
+        inTextField: false,
+      }).type,
+    ).toBe('clearMeasureTweaks')
+  })
 })

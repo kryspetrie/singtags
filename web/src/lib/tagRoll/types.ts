@@ -214,6 +214,11 @@ export type TagRollSheetMarkLayout = {
   dy?: number
 }
 
+/** Per-rest vertical override — absolute diatonic staff degree. */
+export type TagRollSheetRestLayout = {
+  degree: number
+}
+
 export type TagRollTempoMarker = {
   id: string
   tick: number
@@ -417,6 +422,16 @@ export type TagRollViewPrefs = {
    */
   sheetChordMarkLayout: Record<string, TagRollSheetMarkLayout>
   /**
+   * Per-onset lyric position overrides keyed by note id and/or
+   * `lyric:${partId}:${noteId}` fallback. Layout px (same space as chord marks).
+   */
+  sheetLyricMarkLayout: Record<string, TagRollSheetMarkLayout>
+  /**
+   * Per-rest vertical overrides keyed by
+   * `rest:${partId}:${startTick}:${durationTicks}` → absolute staff degree.
+   */
+  sheetRestLayout: Record<string, TagRollSheetRestLayout>
+  /**
    * Per-measure layout patches (NLE-style break from document defaults).
    * Keyed by measure index.
    */
@@ -426,6 +441,8 @@ export type TagRollViewPrefs = {
     topHeadroom?: number
     noteSpacing?: number
     barDensity?: number
+    /** Measure 0 only — pickup / anacrusis (start at first sounding note). */
+    pickup?: boolean
   }>
   /**
    * When true, after sheet render settles, auto-apply measure layout lifts for
@@ -656,6 +673,8 @@ export const TAG_ROLL_DEFAULT_VIEW: TagRollViewPrefs = {
   sheetExprOffsetY: 0,
   sheetRampBandScale: 1,
   sheetChordMarkLayout: {},
+  sheetLyricMarkLayout: {},
+  sheetRestLayout: {},
   sheetMeasureLayout: {},
   sheetAutoFixOverlaps: false,
   sheetShowEngravedHeader: true,

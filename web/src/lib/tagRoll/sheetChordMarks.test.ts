@@ -43,6 +43,8 @@ function fakeLayout(measures: VexScoreMeasureGeom[]): VexScoreLayoutResult {
       }
     },
     pointToTick: () => 0,
+    lyricLaidOut: [],
+    restLaidOut: [],
   }
 }
 
@@ -471,7 +473,42 @@ describe('appendSheetChordMarksToSvg', () => {
     expect(Number(rect.getAttribute('y'))).toBeCloseTo(73.6, 5)
     expect(Number(rect.getAttribute('height'))).toBeCloseTo(25 / 1.25, 5)
     expect(svg.querySelector('text')!.getAttribute('font-family')).toMatch(/Academico/)
-    expect(svg.querySelector('text')!.getAttribute('font-weight')).toBe('500')
+    expect(svg.querySelector('text')!.getAttribute('font-weight')).toBe('700')
+  })
+
+  it('uses Format text font for exported chord labels', () => {
+    const p = createEmptyTagRollProject()
+    p.view.sheetTextFont = 'roboto-slab'
+    p.view.sheetShowSketchChords = true
+    p.harmonySketch = [
+      {
+        id: 's1',
+        startTick: 0,
+        endTick: 480,
+        rootPc: 0,
+        quality: 'major',
+        source: 'user',
+        locked: true,
+      },
+    ]
+    const lay = fakeLayout([
+      {
+        measureIndex: 0,
+        startTick: 0,
+        endTick: 480,
+        x: 50,
+        y: 125,
+        width: 250,
+        systemIndex: 0,
+        noteStartX: 50,
+        noteEndX: 250,
+      },
+    ])
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    paintSheetChordMarks(svg, lay, p, undefined, { forceInclude: true })
+    expect(svg.querySelector('text')!.getAttribute('font-family')).toMatch(
+      /Roboto Slab/,
+    )
   })
 })
 

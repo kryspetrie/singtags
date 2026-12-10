@@ -63,6 +63,7 @@ import {
   isPartAudible,
   isSketchAudible,
   mixForPart,
+  sheetPartVisibilityMixPatch,
   syncProjectMix,
   TAG_ROLL_SKETCH_MIX_ID,
 } from '../lib/tagRoll/mix'
@@ -2166,6 +2167,19 @@ watch(sheetViewActive, (on) => {
   }
 })
 
+/** Layout lane / Format measure selection → keep those bars on-screen. */
+watch(
+  sheetSelectedMeasures,
+  (indices) => {
+    if (!sheetViewActive.value || !indices.length) return
+    // Prefer measure Delete/nudge over a leftover mark selection.
+    sheetViewportRef.value?.clearMarkSelection?.()
+    void nextTick(() => {
+      sheetViewportRef.value?.ensureMeasuresIntoView?.(indices)
+    })
+  },
+)
+
 function toggleRoles(): void {
   if (store.assignNoteRolesActive) {
     store.assignNoteRolesActive = false
@@ -2687,7 +2701,17 @@ function onKeyDown(e: KeyboardEvent): void {
     const part = findPartByHotkey(project.value.parts, lower)
     if (part) {
       e.preventDefault()
-      store.setActivePart(part.id)
+      const sheet =
+        project.value.view.mode === 'view' &&
+        project.value.view.scoreSurface === 'sheet'
+      if (sheet) {
+        store.patchPartMix(
+          part.id,
+          sheetPartVisibilityMixPatch(part.id, project.value.mix),
+        )
+      } else {
+        store.setActivePart(part.id)
+      }
       return
     }
   }
@@ -2986,6 +3010,7 @@ function onKeyDown(e: KeyboardEvent): void {
                 :project="project"
                 :selected-indices="sheetSelectedMeasures"
                 :trouble-indices="sheetTroubleMeasures"
+                :detect-segments="chordDetectSegments"
                 @update:selected-indices="(v) => (sheetSelectedMeasures = v)"
                 @auto-fix="(idxs) => sheetViewportRef?.runAutoFixOverlaps?.(idxs)"
               />
@@ -3152,6 +3177,9 @@ function onKeyDown(e: KeyboardEvent): void {
             :project="project"
             :selected-measure-indices="sheetSelectedMeasures"
             :trouble-measure-indices="sheetTroubleMeasures"
+            :detect-segments="chordDetectSegments"
+            :get-mark-selection="() => sheetViewportRef?.getMarkSelection?.() ?? null"
+            :clear-mark-selection="() => sheetViewportRef?.clearMarkSelection?.()"
             @close="onSheetFormatClose"
             @update:selected-measure-indices="(v) => (sheetSelectedMeasures = v)"
             @auto-fix="(idxs) => sheetViewportRef?.runAutoFixOverlaps?.(idxs)"

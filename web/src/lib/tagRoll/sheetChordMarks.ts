@@ -10,6 +10,10 @@ import {
   resolveChordMarkLayout,
   type SheetMarkLayoutOffset,
 } from './sheetMarkLayout'
+import {
+  sheetChordLabelFontWeight,
+  sheetTextFontCssStack,
+} from './sheetFonts'
 import type { TagRollProject, TagRollSheetChordMarkStyle } from './types'
 
 export type SheetChordMarkVariant = 'sketch' | 'detected'
@@ -204,7 +208,7 @@ export function normalizeSheetChordMarkStyle(v: unknown): SheetChordMarkStyle {
 }
 
 /**
- * Approximate label advance for boxed / text-only marks (bold Georgia).
+ * Approximate label advance for boxed / text-only marks (Format text font, bold).
  * Includes horizontal padding + border so glyphs don't collide with the box.
  */
 export function estimateChordLabelWidthPx(label: string, fontSize: number): number {
@@ -676,13 +680,21 @@ function chordMarkFillStroke(variant: SheetChordMarkVariant): {
 export function appendSheetChordMarksToSvg(
   svg: SVGSVGElement,
   boxes: readonly SheetChordMarkBox[],
-  opts?: { boxHeight?: number; fontSize?: number },
+  opts?: {
+    boxHeight?: number
+    fontSize?: number
+    /** Format → Text font CSS stack (see {@link sheetTextFontCssStack}). */
+    fontFamily?: string
+  },
 ): void {
   svg.querySelector('[data-sheet-chord-marks]')?.remove()
   if (!boxes.length) return
 
   const boxH = opts?.boxHeight ?? 18
   const fontSize = opts?.fontSize ?? Math.max(9, Math.round(boxH * 0.62))
+  const fontFamily =
+    opts?.fontFamily?.trim() ||
+    'Academico, Georgia, "Times New Roman", Times, serif'
   const root = document.createElementNS(SVG_NS, 'g')
   root.setAttribute('data-sheet-chord-marks', '1')
   root.setAttribute('class', 'sheet-chord-marks')
@@ -741,9 +753,12 @@ export function appendSheetChordMarksToSvg(
       text.setAttribute('text-anchor', 'start')
     }
     text.setAttribute('y', String(rectTop + rectH * 0.72))
-    text.setAttribute('font-family', 'Academico, Georgia, "Times New Roman", serif')
+    text.setAttribute('font-family', fontFamily)
     text.setAttribute('font-size', String(fontSize))
-    text.setAttribute('font-weight', style === 'boxed' ? '700' : '500')
+    text.setAttribute(
+      'font-weight',
+      sheetChordLabelFontWeight(box.variant, style),
+    )
     text.setAttribute('fill', style === 'boxed' ? '#000000' : colors.text)
     text.textContent = box.label
     textLayer.appendChild(text)
@@ -779,6 +794,7 @@ export function paintSheetChordMarks(
   appendSheetChordMarksToSvg(svg, unitBoxes, {
     boxHeight: layOpts.boxHeight / s,
     fontSize: layOpts.fontSize / s,
+    fontFamily: sheetTextFontCssStack(project.view.sheetTextFont),
   })
   return boxes
 }

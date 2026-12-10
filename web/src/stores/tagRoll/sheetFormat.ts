@@ -76,6 +76,7 @@ import {
 import {
   normalizeSheetMarkLayoutOffset,
   patchChordMarkLayoutMap,
+  patchLyricMarkLayoutMap,
   SHEET_CHORD_GAP_MAX,
   SHEET_CHORD_GAP_MIN,
   SHEET_CHORD_OFFSET_Y_MAX,
@@ -92,6 +93,14 @@ import {
 } from '../../lib/tagRoll/sheetMarkLayout'
 
 import type { SheetMarkSel } from '../../lib/tagRoll/sheetMarkLayoutApi'
+import {
+  nudgeRestLayoutDegree,
+  patchRestLayoutDegree,
+} from '../../lib/tagRoll/sheetRestMarks'
+import { clearSheetCustomizationsInMeasures as clearCustomizationsInMeasures } from '../../lib/tagRoll/sheetMeasureCustomizations'
+import { collectSheetChordMarkSpans } from '../../lib/tagRoll/sheetChordMarks'
+import type { SheetChordDetectSegment } from '../../lib/tagRoll/sheetChordMarks'
+import { measureTicks } from '../../lib/tagRoll/tempoMap'
 
 import {
   autoSpaceSheetMarks as runAutoSpaceSheetMarks,
@@ -494,6 +503,57 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     })
   }
 
+  function nudgeSheetLyricMarkLayout(
+    noteId: string,
+    fallbackKey: string,
+    delta: SheetMarkLayoutOffset,
+  ): void {
+    const p = current.value
+    if (!p) return
+    patchEngraving({
+      sheetLyricMarkLayout: patchLyricMarkLayoutMap(
+        p.view.sheetLyricMarkLayout,
+        noteId,
+        fallbackKey,
+        delta,
+      ),
+    })
+  }
+
+  function clearSheetLyricMarkLayout(noteId: string, fallbackKey: string): void {
+    const p = current.value
+    if (!p) return
+    const next = { ...(p.view.sheetLyricMarkLayout ?? {}) }
+    delete next[noteId]
+    if (fallbackKey !== noteId) delete next[fallbackKey]
+    patchEngraving({ sheetLyricMarkLayout: next })
+  }
+
+  function nudgeSheetRestLayout(
+    restKey: string,
+    baseDegree: number,
+    degreeDelta: number,
+  ): void {
+    const p = current.value
+    if (!p || !degreeDelta) return
+    patchEngraving({
+      sheetRestLayout: nudgeRestLayoutDegree(
+        p.view.sheetRestLayout,
+        restKey,
+        baseDegree,
+        degreeDelta,
+      ),
+    })
+  }
+
+  function clearSheetRestLayout(restKey: string): void {
+    const p = current.value
+    if (!p) return
+    patchEngraving({
+      sheetRestLayout: patchRestLayoutDegree(p.view.sheetRestLayout, restKey, null),
+    })
+  }
+
   function nudgeSheetExprMarkLayout(
     kind: 'expr' | 'tempo',
     id: string,
@@ -525,6 +585,21 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     })
   }
 
+  function clearTempoAndExprLayouts(): void {
+    const p = current.value
+    if (!p || !deps.patchProject) return
+    deps.patchProject({
+      tempoMarkers: p.tempoMarkers.map((m: { layout?: unknown }) => {
+        const { layout: _l, ...rest } = m as { layout?: unknown }
+        return rest
+      }),
+      expressions: p.expressions.map((e: { layout?: unknown }) => {
+        const { layout: _l, ...rest } = e as { layout?: unknown }
+        return rest
+      }),
+    })
+  }
+
   function resetSheetMarkOffsets(): void {
     const p = current.value
     if (!p) return
@@ -536,20 +611,34 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
         sheetChordGap: 1,
         sheetRampBandScale: 1,
         sheetChordMarkLayout: {},
+        sheetLyricMarkLayout: {},
+        sheetRestLayout: {},
       })
-      // Clear per-object layout on tempo/expressions
-      if (deps.patchProject) {
-        deps.patchProject({
-          tempoMarkers: p.tempoMarkers.map((m: { layout?: unknown }) => {
-            const { layout: _l, ...rest } = m as { layout?: unknown }
-            return rest
-          }),
-          expressions: p.expressions.map((e: { layout?: unknown }) => {
-            const { layout: _l, ...rest } = e as { layout?: unknown }
-            return rest
-          }),
-        })
-      }
+      clearTempoAndExprLayouts()
+    })
+  }
+
+  /**
+   * Clear all mark + measure-section layout overrides (global band lifts,
+   * per-mark dx/dy, lyric syllable nudges, rest degrees, and sheetMeasureLayout).
+   * Does not touch per-part lyric lane offsets or Format engraving defaults.
+   */
+  function resetSheetLayoutOverrides(): void {
+    const p = current.value
+    if (!p) return
+    pushFormatHistory()
+    withoutHistory(() => {
+      patchViewRaw({
+        sheetChordOffsetY: 0,
+        sheetExprOffsetY: 0,
+        sheetChordGap: 1,
+        sheetRampBandScale: 1,
+        sheetChordMarkLayout: {},
+        sheetLyricMarkLayout: {},
+        sheetRestLayout: {},
+        sheetMeasureLayout: {},
+      })
+      clearTempoAndExprLayouts()
     })
   }
 
@@ -594,6 +683,21 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetMeasureLayout(measureIndex, null)
   }
 
+  /** Measure 0 only — pickup / anacrusis (start engraving at first sounding note). */
+  function setSheetFirstMeasurePickup(on: boolean): void {
+    const p = current.value
+    if (!p) return
+    const next = { ...(p.view.sheetMeasureLayout ?? {}) }
+    const prev = { ...(next[0] ?? {}) }
+    if (on) prev.pickup = true
+    else delete prev.pickup
+    const cleaned = normalizeSheetMeasureLayout({ 0: prev })
+    if (cleaned[0]) next[0] = cleaned[0]!
+    else delete next[0]
+    forgetAutoFixBadge([0])
+    patchEngraving({ sheetMeasureLayout: next })
+  }
+
   function setSheetMeasureLayoutMany(
     indices: readonly number[],
     patch: SheetMeasureLayoutPatch,
@@ -626,6 +730,79 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     }
     forgetAutoFixBadge(indices)
     patchEngraving({ sheetMeasureLayout: next })
+  }
+
+  /**
+   * Clear measure-layout patches and mark/lyric/rest/expr overrides whose
+   * home measure is in `indices` (Layout lane delete / Clear section).
+   */
+  function clearSheetCustomizationsInMeasures(
+    indices: readonly number[],
+    opts?: { detectSegments?: readonly SheetChordDetectSegment[] },
+  ): void {
+    const p = current.value
+    if (!p || !indices.length) return
+    const mLen = measureTicks(p.timeSignature, p.ppq)
+    const chordSpans = collectSheetChordMarkSpans(p, opts?.detectSegments, {
+      forceInclude: true,
+    }).map((s) => ({ id: s.id, startTick: s.startTick, variant: s.variant }))
+    const cleared = clearCustomizationsInMeasures(
+      {
+        measureLen: mLen,
+        view: p.view,
+        chordSpans,
+        notes: p.notes,
+        tempoMarkers: p.tempoMarkers,
+        expressions: p.expressions,
+      },
+      indices,
+    )
+    forgetAutoFixBadge(indices)
+    pushFormatHistory()
+    withoutHistory(() => {
+      patchViewRaw({
+        sheetMeasureLayout: cleared.sheetMeasureLayout,
+        sheetChordMarkLayout: cleared.sheetChordMarkLayout,
+        sheetLyricMarkLayout: cleared.sheetLyricMarkLayout,
+        sheetRestLayout: cleared.sheetRestLayout,
+      })
+      deps.patchProject?.({
+        tempoMarkers: cleared.tempoMarkers,
+        expressions: cleared.expressions,
+      })
+    })
+  }
+
+  function resetSheetChordMarkOffsets(): void {
+    const p = current.value
+    if (!p) return
+    patchEngraving({ sheetChordMarkLayout: {} })
+  }
+
+  function resetSheetLyricMarkOffsets(): void {
+    const p = current.value
+    if (!p) return
+    patchEngraving({ sheetLyricMarkLayout: {} })
+  }
+
+  function resetSheetRestLayouts(): void {
+    const p = current.value
+    if (!p) return
+    patchEngraving({ sheetRestLayout: {} })
+  }
+
+  function resetSheetExprMarkLayouts(): void {
+    const p = current.value
+    if (!p) return
+    pushFormatHistory()
+    withoutHistory(() => clearTempoAndExprLayouts())
+  }
+
+  function resetSheetMeasureLayoutAll(): void {
+    const p = current.value
+    if (!p) return
+    lastAutoFixMeasureIndices.value = []
+    patchEngraving({ sheetMeasureLayout: {} })
   }
 
   /** Replace the full per-measure layout map (stretch / move / block paste). */
@@ -840,10 +1017,29 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     })
   }
 
-  /** Facade: nudge any selected sheet mark (chord or expr/tempo). */
-  function nudgeSheetMark(sel: SheetMarkSel, delta: SheetMarkLayoutOffset): void {
+  /** Facade: nudge any selected sheet mark (chord, lyric, rest, or expr/tempo). */
+  function nudgeSheetMark(
+    sel: SheetMarkSel,
+    delta: SheetMarkLayoutOffset & { degreeDelta?: number },
+  ): void {
     if (sel.kind === 'chord') {
       nudgeSheetChordMarkLayout(sel.spanId, sel.fallbackKey, delta)
+      return
+    }
+    if (sel.kind === 'lyric') {
+      nudgeSheetLyricMarkLayout(sel.noteId, sel.fallbackKey, delta)
+      return
+    }
+    if (sel.kind === 'rest') {
+      const steps =
+        delta.degreeDelta ??
+        (delta.dy !== undefined && delta.dy !== 0
+          ? delta.dy < 0
+            ? 1
+            : -1
+          : 0)
+      if (!steps) return
+      nudgeSheetRestLayout(sel.restKey, sel.degree, steps)
       return
     }
     nudgeSheetExprMarkLayout(sel.kind, sel.id, delta)
@@ -853,6 +1049,14 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
   function clearSheetMark(sel: SheetMarkSel): void {
     if (sel.kind === 'chord') {
       clearSheetChordMarkLayout(sel.spanId, sel.fallbackKey)
+      return
+    }
+    if (sel.kind === 'lyric') {
+      clearSheetLyricMarkLayout(sel.noteId, sel.fallbackKey)
+      return
+    }
+    if (sel.kind === 'rest') {
+      clearSheetRestLayout(sel.restKey)
       return
     }
     clearSheetExprMarkLayout(sel.kind, sel.id)
@@ -1170,13 +1374,25 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetExprOffsetY,
     setSheetRampBandScale,
     nudgeSheetChordMarkLayout,
+    nudgeSheetLyricMarkLayout,
+    clearSheetLyricMarkLayout,
+    nudgeSheetRestLayout,
+    clearSheetRestLayout,
     nudgeSheetExprMarkLayout,
     resetSheetMarkOffsets,
+    resetSheetLayoutOverrides,
     autoSpaceSheetMarks,
     setSheetMeasureLayout,
     clearSheetMeasureLayout,
+    setSheetFirstMeasurePickup,
     setSheetMeasureLayoutMany,
     clearSheetMeasureLayoutMany,
+    clearSheetCustomizationsInMeasures,
+    resetSheetChordMarkOffsets,
+    resetSheetLyricMarkOffsets,
+    resetSheetRestLayouts,
+    resetSheetExprMarkLayouts,
+    resetSheetMeasureLayoutAll,
     replaceSheetMeasureLayout,
     alignSheetMeasureLayoutY,
     matchSheetMeasureLayoutSelection,

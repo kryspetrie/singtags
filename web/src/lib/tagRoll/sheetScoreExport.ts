@@ -16,6 +16,7 @@ import {
   type SheetChordDetectSegment,
 } from './sheetChordMarks'
 import { injectSheetExportFonts, sheetExportFontNames } from './sheetExportFonts'
+import { sheetTextFontCssStack } from './sheetFonts'
 import { convertSvgTextToPaths } from './sheetSvgTextToPaths'
 
 export type SheetImageFormat = 'png' | 'webp'
@@ -123,6 +124,8 @@ async function renderOffscreen(
     lyricWeight: project.view.sheetLyricWeight ?? 'normal',
     lyricOffsets: project.view.sheetLyricOffsets ?? {},
     lyricPartVisible: project.view.sheetLyricPartVisible ?? {},
+    lyricMarkLayouts: project.view.sheetLyricMarkLayout ?? {},
+    restLayouts: project.view.sheetRestLayout ?? {},
     paddingScale: project.view.sheetPadding ?? 1,
     minBarWidth: project.view.sheetMinBarWidth ?? 1,
     clefGutter: project.view.sheetClefGutter ?? 1,
@@ -214,23 +217,26 @@ function drawTitleOntoCanvas(
   marginTop = 0,
 ): void {
   if (bandH <= 0) return
+  const s = Math.max(0.55, project.view.sheetScoreScale ?? 1)
+  const family = sheetTextFontCssStack(project.view.sheetTextFont)
   ctx.fillStyle = '#1a1a1a'
   ctx.textAlign = 'center'
-  let y = Math.max(18, marginTop + 18)
+  let y = Math.max(18 * s, marginTop + 18 * s)
   const cx = marginLeft + (pageW - marginLeft - marginRight) / 2
   if (project.title?.trim()) {
-    ctx.font = '700 22px Georgia, "Times New Roman", serif'
+    // Match on-screen `.meta-title` (~1.35rem × Size).
+    ctx.font = `700 ${Math.round(21.6 * s)}px ${family}`
     ctx.fillText(project.title.trim(), cx, y)
-    y += 26
+    y += 26 * s
   }
   if (project.subtitle?.trim()) {
-    ctx.font = 'italic 15px Georgia, "Times New Roman", serif'
+    ctx.font = `italic ${Math.round(15.2 * s)}px ${family}`
     ctx.fillStyle = '#3d3a34'
     ctx.fillText(project.subtitle.trim(), cx, y)
-    y += 22
+    y += 22 * s
   }
   if (project.composer?.trim() || project.arranger?.trim()) {
-    ctx.font = '13px system-ui, sans-serif'
+    ctx.font = `${Math.round(13.1 * s)}px ${family}`
     ctx.fillStyle = '#3d3a34'
     ctx.textAlign = 'left'
     if (project.composer?.trim()) {
@@ -253,8 +259,10 @@ function drawFooterOntoCanvas(
   if (project.view.sheetShowEngravedFooter === false) return
   const note = project.sheetNote?.trim()
   if (!note) return
+  const s = Math.max(0.55, project.view.sheetScoreScale ?? 1)
+  const family = sheetTextFontCssStack(project.view.sheetTextFont)
   ctx.fillStyle = '#5a564e'
-  ctx.font = 'italic 12px system-ui, sans-serif'
+  ctx.font = `italic ${Math.round(12.5 * s)}px ${family}`
   ctx.textAlign = 'center'
   const y = pageH - Math.max(12, Math.min(marginBottom * 0.45, 28))
   ctx.fillText(note, pageW / 2, y)
@@ -461,6 +469,9 @@ async function pageCanvases(
       if (!ctx) throw new Error('Canvas unavailable')
       ctx.fillStyle = '#ffffff'
       ctx.fillRect(0, 0, w, h)
+      const srcH = Math.round(regionH * scale)
+      // Page bitmap is opaque white — draw it first, then title/footer on top.
+      ctx.drawImage(pageImg, 0, 0, w, srcH, 0, 0, w, srcH)
       if (pg.index === 0 && band > 0) {
         ctx.save()
         ctx.scale(scale, scale)
@@ -475,8 +486,6 @@ async function pageCanvases(
         )
         ctx.restore()
       }
-      const srcH = Math.round(regionH * scale)
-      ctx.drawImage(pageImg, 0, 0, w, srcH, 0, 0, w, srcH)
       if (pg.index === pages.length - 1) {
         ctx.save()
         ctx.scale(scale, scale)
@@ -592,6 +601,52 @@ function cloneSvgPageRegion(
     `${screenX / s} ${screenY / s} ${screenW / s} ${screenH / s}`,
   )
   return clone
+}
+
+export type SheetPrintPageImage = {
+  /** PNG data URL — glyphs already rasterized with embedded sheet fonts. */
+  dataUrl: string
+  widthIn: number
+  heightIn: number
+}
+
+/** Print preview always uses page layout; honor that even if the editor is continuous. */
+function projectForPagePrint(project: TagRollProject): TagRollProject {
+  if (project.view.sheetLayout === 'page') return project
+  return {
+    ...project,
+    view: { ...project.view, sheetLayout: 'page' },
+  }
+}
+
+/**
+ * Build print-ready page bitmaps using the same SVG→font-embed→canvas path as
+ * raster PDF. Browser print of live SVG <text> SMuFL glyphs is unreliable.
+ */
+export async function buildSheetPrintPageImages(
+  project: TagRollProject,
+  opts?: SheetExportOptions,
+): Promise<SheetPrintPageImage[]> {
+  const printProject = projectForPagePrint(project)
+  const widthIn = printProject.view.sheetPageWidthIn ?? 8.5
+  const heightIn = printProject.view.sheetPageHeightIn ?? 11
+  const { host, layout, svg } = await renderOffscreen(printProject, opts)
+  try {
+    await injectSheetExportFonts(svg, printProject)
+    const pixelScale = exportRasterPixelScale(printProject, layout)
+    const pages = await pageCanvases(printProject, layout, svg, {
+      pixelScale,
+      mime: 'image/png',
+    })
+    if (!pages.length) throw new Error('No sheet pages to print')
+    return pages.map((pg) => ({
+      dataUrl: pg.canvas.toDataURL('image/png'),
+      widthIn,
+      heightIn,
+    }))
+  } finally {
+    host.remove()
+  }
 }
 
 /** Raster PDF — always 300 DPI JPEG pages. */

@@ -133,6 +133,22 @@ export function isPartAudible(
   return true
 }
 
+/**
+ * Patch for sheet part chips / hotkeys: turn audible parts off via mute;
+ * turn silent parts back on (join the solo bus when another strip is soloed).
+ */
+export function sheetPartVisibilityMixPatch(
+  partId: string,
+  mix: readonly TagRollPartMix[],
+): Partial<Omit<TagRollPartMix, 'partId'>> {
+  if (isPartAudible(partId, mix)) return { mute: true }
+  const anySolo = mix.some(
+    (m) => m.solo && !m.mute && m.partId !== TAG_ROLL_METRONOME_MIX_ID,
+  )
+  if (anySolo) return { mute: false, solo: true }
+  return { mute: false }
+}
+
 export function isSketchAudible(mix: readonly TagRollPartMix[]): boolean {
   return isPartAudible(TAG_ROLL_SKETCH_MIX_ID, mix)
 }

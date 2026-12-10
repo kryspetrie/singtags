@@ -8,11 +8,33 @@ import {
   matchSheetMeasureLayoutToFirst,
   measureIndexRange,
   moveSheetMeasureLayoutBlock,
+  normalizeSheetMarkLayoutOffset,
   pasteSheetMeasureLayoutBlock,
+  SHEET_MARK_LAYOUT_DX_MAX,
+  SHEET_MARK_LAYOUT_DY_MAX,
+  sheetHasLayoutOverrides,
   sheetMeasureLayoutHasTweaks,
   sheetMeasureLayoutOverrideIndices,
   stretchSheetMeasureLayoutMap,
 } from './sheetMarkLayout'
+
+describe('sheet mark layout offsets', () => {
+  it('allows wide horizontal travel for page-edge chord nudges', () => {
+    expect(normalizeSheetMarkLayoutOffset({ dx: -200 })).toEqual({ dx: -200 })
+    expect(normalizeSheetMarkLayoutOffset({ dx: 200 })).toEqual({ dx: 200 })
+    expect(normalizeSheetMarkLayoutOffset({ dx: SHEET_MARK_LAYOUT_DX_MAX + 40 })).toEqual({
+      dx: SHEET_MARK_LAYOUT_DX_MAX,
+    })
+    expect(normalizeSheetMarkLayoutOffset({ dy: SHEET_MARK_LAYOUT_DY_MAX + 40 })).toEqual({
+      dy: SHEET_MARK_LAYOUT_DY_MAX,
+    })
+    // Old ±80 clamp used to stop here — still legal after the widen.
+    expect(normalizeSheetMarkLayoutOffset({ dx: -120, dy: 90 })).toEqual({
+      dx: -120,
+      dy: 90,
+    })
+  })
+})
 
 describe('sheet measure layout helpers', () => {
   it('detects patches including explicit zeros', () => {
@@ -28,6 +50,51 @@ describe('sheet measure layout helpers', () => {
         0: { exprOffsetY: 2 },
       }),
     ).toEqual([0, 2])
+  })
+
+  it('detects project layout overrides', () => {
+    expect(
+      sheetHasLayoutOverrides({
+        view: {},
+        tempoMarkers: [],
+        expressions: [],
+      }),
+    ).toBe(false)
+    expect(
+      sheetHasLayoutOverrides({
+        view: { sheetChordOffsetY: -4 },
+        tempoMarkers: [],
+        expressions: [],
+      }),
+    ).toBe(true)
+    expect(
+      sheetHasLayoutOverrides({
+        view: { sheetMeasureLayout: { 1: { chordOffsetY: -2 } } },
+        tempoMarkers: [],
+        expressions: [],
+      }),
+    ).toBe(true)
+    expect(
+      sheetHasLayoutOverrides({
+        view: {},
+        tempoMarkers: [{ layout: { dx: 0, dy: -3 } }],
+        expressions: [],
+      }),
+    ).toBe(true)
+    expect(
+      sheetHasLayoutOverrides({
+        view: { sheetLyricMarkLayout: { n1: { dx: 2 } } },
+        tempoMarkers: [],
+        expressions: [],
+      }),
+    ).toBe(true)
+    expect(
+      sheetHasLayoutOverrides({
+        view: { sheetRestLayout: { 'rest:lead:0:480': { degree: 36 } } },
+        tempoMarkers: [],
+        expressions: [],
+      }),
+    ).toBe(true)
   })
 
   it('groups contiguous same-patch measures into sections', () => {

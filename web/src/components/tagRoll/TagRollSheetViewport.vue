@@ -9,21 +9,27 @@ import {
   collectSheetChordMarkSpans,
   sheetChordMarkLayoutOpts,
 } from '../../lib/tagRoll/sheetChordMarks'
+import { buildSheetLyricMarkBoxes } from '../../lib/tagRoll/sheetLyricMarks'
+import { buildSheetRestMarkBoxes } from '../../lib/tagRoll/sheetRestMarks'
+import {
+  estimateSheetTitleBandPx,
+  SHEET_LYRIC_SIZE_DEFAULT,
+  sheetLyricSizePtToPx,
+  sheetPageEdgeMarginsPx,
+} from '../../lib/tagRoll/sheetFormat'
+import { sheetTextFontCssStack } from '../../lib/tagRoll/sheetFonts'
 import {
   TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MAX,
   TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MIN,
   TAG_ROLL_SHEET_ZOOM_MIN,
   type TagRollProject,
 } from '../../lib/tagRoll/types'
-import {
-  estimateSheetTitleBandPx,
-  sheetPageEdgeMarginsPx,
-} from '../../lib/tagRoll/sheetFormat'
 import { SHEET_SCREEN_RENDER_RATIO } from '../../lib/tagRoll/sheetPage'
 import {
   renderVexSheetScore,
   type VexScoreLayoutResult,
 } from '../../lib/tagRoll/sheetScore/renderVexScore'
+import { applySheetPartMuteStyles } from '../../lib/tagRoll/sheetScore/sheetScoreOverlays'
 import { SHEET_RAMP_BAND } from '../../lib/tagRoll/sheetScore/types'
 import { isRampStickyMarker } from '../../lib/tagRoll/tempoMap'
 import { clampSheetZoom, minPxPerBeatToFillSheet } from '../../lib/tagRoll/zoomFill'
@@ -55,6 +61,11 @@ const props = defineProps<{
   selectedMeasureIndices?: readonly number[]
   /** Edit layout mode — mark outlines, drag, Alt-click measure select. */
   layoutEdit?: boolean
+  /**
+   * Print / overlay preview: same engrave + meta/chords as page view, no
+   * transport chrome, content-sized (parent scrolls), scroll pinned at origin.
+   */
+  preview?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -78,7 +89,8 @@ const latestOverlapBoxes = ref<SheetOverlapBox[]>([])
 const selectedMeasureSet = computed(
   () => new Set(props.selectedMeasureIndices ?? []),
 )
-const layoutEdit = computed(() => !!props.layoutEdit)
+const layoutEdit = computed(() => !!props.layoutEdit && !props.preview)
+const previewMode = computed(() => !!props.preview)
 
 const wrapRef = ref<HTMLElement | null>(null)
 const scoreHostRef = ref<HTMLElement | null>(null)
@@ -89,11 +101,17 @@ const renderError = ref<string | null>(null)
 let renderGen = 0
 
 const sheetZoom = computed(() => props.project.view.sheetZoom)
-const sheetLayout = computed(() => props.project.view.sheetLayout ?? 'continuous')
+const sheetLayout = computed(() =>
+  previewMode.value ? 'page' : (props.project.view.sheetLayout ?? 'continuous'),
+)
 const measureSizing = computed(() => props.project.view.sheetMeasureSizing ?? 'dynamic')
 const showLyrics = computed(() => props.project.view.sheetShowLyrics !== false)
-const scrollX = computed(() => props.project.view.sheetScrollX)
-const scrollY = computed(() => props.project.view.sheetScrollY)
+const scrollX = computed(() =>
+  previewMode.value ? 0 : props.project.view.sheetScrollX,
+)
+const scrollY = computed(() =>
+  previewMode.value ? 0 : props.project.view.sheetScrollY,
+)
 
 const showEngravedHeader = computed(
   () => props.project.view.sheetShowEngravedHeader !== false,
@@ -145,9 +163,15 @@ const scrollerZoom = computed(
   () => displayZoom.value / SHEET_SCREEN_RENDER_RATIO,
 )
 
+const markSizeScale = computed(
+  () =>
+    layout.value?.sizeScale ??
+    sheetSizeScale.value * SHEET_SCREEN_RENDER_RATIO,
+)
 const markUi = useSheetMarkInteraction({
   store,
   scrollerZoom,
+  sizeScale: markSizeScale,
   onCancelPan: () => {
     gesture = null
   },
@@ -157,8 +181,12 @@ const clearMarkSelection = markUi.clearMarkSelection
 const nudgeSelected = markUi.nudgeSelected
 const onChordMarkPointerDown = markUi.onChordPointerDown
 const onExprMarkPointerDown = markUi.onExprPointerDown
+const onLyricMarkPointerDown = markUi.onLyricPointerDown
+const onRestMarkPointerDown = markUi.onRestPointerDown
 const onChordMarkDblClick = markUi.onChordDblClick
 const onExprMarkDblClick = markUi.onExprDblClick
+const onLyricMarkDblClick = markUi.onLyricDblClick
+const onRestMarkDblClick = markUi.onRestDblClick
 
 const autoFixUi = useSheetAutoFixEpisode({
   store,
@@ -323,10 +351,37 @@ const centerPadX = computed(() => {
 
 /** Vertical offset so a short score sits centered in the viewport. */
 const centerPadY = computed(() => {
+  if (previewMode.value) return 0
   const h = scoreContentH.value
   const avail = Math.max(0, cssH.value - RULER_H)
   if (h <= 0 || h >= avail) return 0
   return Math.floor((avail - h) / 2)
+})
+
+/** Ruler strip height — hidden in print preview. */
+const rulerH = computed(() => (previewMode.value ? 0 : RULER_H))
+
+/** Content-sized wrap for overlay preview (parent scrolls the full score). */
+const previewWrapStyle = computed(() => {
+  if (!previewMode.value) return undefined
+  const h = Math.max(1, Math.ceil(scoreContentH.value))
+  // At least as wide as the parent so centerPadX can center the Letter page.
+  const w = Math.max(1, Math.ceil(scoreContentW.value), cssW.value)
+  return {
+    height: `${h}px`,
+    width: `${w}px`,
+    maxWidth: '100%',
+  } as Record<string, string>
+})
+
+/** Format → Text font for HTML title / chords / expr (matches SVG + print). */
+const wrapStyle = computed(() => {
+  const font = {
+    '--sheet-text-font': sheetTextFontCssStack(props.project.view.sheetTextFont),
+  } as Record<string, string>
+  return previewWrapStyle.value
+    ? { ...previewWrapStyle.value, ...font }
+    : font
 })
 
 /**
@@ -340,7 +395,9 @@ const scrollerStyle = computed(() => {
   return {
     transform: `translate(${tx}px, ${ty}px)`,
     transformOrigin: '0 0',
-    zoom: String(scrollerZoom.value),
+    zoom: String(z),
+    // Preview hides the ruler; don't leave a 28px gap that clips the title band.
+    ...(previewMode.value ? { top: '0px' } : {}),
   } as Record<string, string>
 })
 
@@ -378,7 +435,7 @@ function contentPointFromLocal(local: { x: number; y: number }): { x: number; y:
   return {
     x: (local.x - centerPadX.value + scrollX.value) / z,
     y:
-      (local.y - RULER_H - centerPadY.value + scrollY.value - metaHeaderH.value * z) /
+      (local.y - rulerH.value - centerPadY.value + scrollY.value - metaHeaderH.value * z) /
       z,
   }
 }
@@ -513,6 +570,8 @@ async function rerender(): Promise<void> {
       lyricBackshift: props.project.view.sheetLyricBackshift ?? 1,
       lyricOffsets: props.project.view.sheetLyricOffsets ?? {},
       lyricPartVisible: props.project.view.sheetLyricPartVisible ?? {},
+      lyricMarkLayouts: props.project.view.sheetLyricMarkLayout ?? {},
+      restLayouts: props.project.view.sheetRestLayout ?? {},
       paddingScale: props.project.view.sheetPadding ?? 1,
       minBarWidth: props.project.view.sheetMinBarWidth ?? 1,
       clefGutter: props.project.view.sheetClefGutter ?? 1,
@@ -537,6 +596,8 @@ async function rerender(): Promise<void> {
     })
     if (gen !== renderGen) return
     layout.value = next
+    // Print preview always shows full ink (ignore mixer mute focus).
+    if (!previewMode.value) applySheetPartMuteStyles(host, props.project.mix)
     // Drop stale vertical scroll when content now fits centered.
     if (centerPadY.value > 0 && scrollY.value !== 0) {
       emit('scroll', scrollX.value, 0)
@@ -552,14 +613,25 @@ async function rerender(): Promise<void> {
 function measure(): void {
   const wrap = wrapRef.value
   if (!wrap) return
-  cssW.value = Math.max(1, Math.floor(wrap.clientWidth))
-  cssH.value = Math.max(1, Math.floor(wrap.clientHeight))
+  if (previewMode.value) {
+    const parent = wrap.parentElement
+    cssW.value = Math.max(
+      1,
+      Math.floor(parent?.clientWidth ?? wrap.clientWidth),
+    )
+    cssH.value = Math.max(1, Math.ceil(scoreContentH.value) || 1)
+  } else {
+    cssW.value = Math.max(1, Math.floor(wrap.clientWidth))
+    cssH.value = Math.max(1, Math.floor(wrap.clientHeight))
+  }
   ensureFillWidth()
   ensureScrollInBounds()
 }
 
 function onPointerDown(e: PointerEvent): void {
   if (e.button !== 0) return
+  // Print preview is read-only — parent scrolls the full score.
+  if (previewMode.value) return
   // Marks own their pointer session — don't start a sheet pan.
   if (
     markUi.isMarkDragging() ||
@@ -584,7 +656,7 @@ function onPointerDown(e: PointerEvent): void {
     return
   }
 
-  if (local.y <= RULER_H || playheadHit(local)) {
+  if (local.y <= rulerH.value || playheadHit(local)) {
     const tickAt = tickFromLocal(local)
     gesture = {
       kind: 'playhead',
@@ -660,7 +732,11 @@ function onPointerUp(e: PointerEvent): void {
         toggle: e.metaKey || e.ctrlKey,
         extend: e.shiftKey,
       })
-    } else if (!(e.target as HTMLElement | null)?.closest?.('.sheet-mark')) {
+    } else if (
+      !(e.target as HTMLElement | null)?.closest?.(
+        '.sheet-mark',
+      )
+    ) {
       clearMarkSelection()
     }
   }
@@ -698,7 +774,41 @@ function onChordMarkDblClickGuarded(
   onChordMarkDblClick(box, e)
 }
 
+function onLyricMarkPointerDownGuarded(
+  box: { id: string; noteId: string; fallbackKey: string },
+  e: PointerEvent,
+): void {
+  if (!layoutEdit.value) return
+  onLyricMarkPointerDown(box, e)
+}
+
+function onLyricMarkDblClickGuarded(
+  box: { id: string; noteId: string; fallbackKey: string },
+  e: MouseEvent,
+): void {
+  if (!layoutEdit.value) return
+  onLyricMarkDblClick(box, e)
+}
+
+function onRestMarkPointerDownGuarded(
+  box: { id: string; restKey: string; degree: number },
+  e: PointerEvent,
+): void {
+  if (!layoutEdit.value) return
+  onRestMarkPointerDown(box, e)
+}
+
+function onRestMarkDblClickGuarded(
+  box: { id: string; restKey: string; degree: number },
+  e: MouseEvent,
+): void {
+  if (!layoutEdit.value) return
+  onRestMarkDblClick(box, e)
+}
+
 function onWheel(e: WheelEvent): void {
+  // Preview overlay scrolls its own canvas — don't steal the wheel.
+  if (previewMode.value) return
   e.preventDefault()
   // Ctrl/Meta+wheel: measure density (px/beat). Plain wheel: display %.
   if (e.ctrlKey || e.metaKey) {
@@ -840,6 +950,29 @@ const chordMarkBoxes = computed(() => {
     // Same paint/layout px as mark drag + autofix lifts.
     return { ...box, top: box.top + patch.chordOffsetY }
   })
+})
+
+/** Straight-lane lyric hit targets (Edit layout only). */
+const lyricMarkBoxes = computed(() => {
+  if (!layoutEdit.value) return []
+  const lay = layout.value
+  if (!lay?.lyricLaidOut?.length) return []
+  if (props.project.view.sheetShowLyrics === false) return []
+  if (props.project.view.sheetStraightLyrics === false) return []
+  return buildSheetLyricMarkBoxes(lay.lyricLaidOut, {
+    sizeScale: lay.sizeScale,
+    fontPx: sheetLyricSizePtToPx(
+      props.project.view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT,
+    ),
+  })
+})
+
+/** Rest hit targets (Edit layout only) — Y-only staff-degree drag. */
+const restMarkBoxes = computed(() => {
+  if (!layoutEdit.value) return []
+  const lay = layout.value
+  if (!lay?.restLaidOut?.length) return []
+  return buildSheetRestMarkBoxes(lay.restLaidOut, { sizeScale: lay.sizeScale })
 })
 
 function collectOverlapBoxes(): SheetOverlapBox[] {
@@ -993,6 +1126,20 @@ function selectMeasureAt(
 
 const overlapCount = computed(() => overlapMarkIds.value.length)
 
+/** Edit layout empty state — no chord/expr/lyric marks to drag yet. */
+const layoutEditEmptyHint = computed(() => {
+  if (!layoutEdit.value) return null
+  if (
+    chordMarkBoxes.value.length ||
+    exprMarks.value.length ||
+    lyricMarkBoxes.value.length ||
+    restMarkBoxes.value.length
+  ) {
+    return null
+  }
+  return 'No movable marks yet — turn on Sketch/Detected chords in Format → Marks, show straight lyrics, or add tempo / fermata.'
+})
+
 let ro: ResizeObserver | null = null
 
 onMounted(() => {
@@ -1078,6 +1225,8 @@ watch(
     props.project.view.sheetExprOffsetY,
     props.project.view.sheetRampBandScale,
     props.project.view.sheetChordMarkLayout,
+    props.project.view.sheetLyricMarkLayout,
+    props.project.view.sheetRestLayout,
     props.project.view.sheetMeasureLayout,
     props.project.harmonySketch,
     props.detectSegments,
@@ -1107,6 +1256,72 @@ watch(
   },
 )
 
+/** Mute/solo changes grey ink without a full re-engrave. */
+watch(
+  () => props.project.mix,
+  () => {
+    if (previewMode.value) return
+    const host = scoreHostRef.value
+    if (!host || !layout.value) return
+    applySheetPartMuteStyles(host, props.project.mix)
+  },
+  { deep: true },
+)
+
+/**
+ * Jump-scroll so the given measure indices are on-screen (Layout lane / Format).
+ * Uses the first measure for focus; expands Y for page systems when needed.
+ */
+function ensureMeasuresIntoView(
+  indices: readonly number[],
+  opts?: { focusRatio?: number },
+): void {
+  const lay = layout.value
+  if (!lay?.measures.length || !indices.length) return
+  const sorted = [...new Set(indices.filter((i) => Number.isInteger(i) && i >= 0))].sort(
+    (a, b) => a - b,
+  )
+  if (!sorted.length) return
+  const focusMi = sorted[0]!
+  const focus = lay.measures.find((m) => m.measureIndex === focusMi)
+  if (!focus) return
+  const z = scrollerZoom.value
+  const contentX = (focus.x + focus.width * 0.15) * z
+  const nextX = followPlayheadContentScrollX({
+    playheadContentX: contentX,
+    scrollX: scrollX.value,
+    viewportW: cssW.value,
+    contentW: lay.width * z,
+    focusRatio: opts?.focusRatio ?? 0.28,
+  })
+  let nextY = scrollY.value
+  if (centerPadY.value <= 0) {
+    const margin = 24
+    const viewTop = scrollY.value
+    const viewBot = scrollY.value + Math.max(1, cssH.value - RULER_H)
+    let y0 = Infinity
+    let y1 = -Infinity
+    for (const mi of sorted) {
+      const m = lay.measures.find((x) => x.measureIndex === mi)
+      if (!m) continue
+      const top = (m.y + metaHeaderH.value) * z
+      const bot = top + lay.systemBodyHeight * z
+      y0 = Math.min(y0, top)
+      y1 = Math.max(y1, bot)
+    }
+    if (Number.isFinite(y0) && Number.isFinite(y1)) {
+      if (y0 < viewTop + margin) nextY = Math.max(0, y0 - margin)
+      else if (y1 > viewBot - margin) {
+        nextY = y1 - (cssH.value - RULER_H) + margin
+      }
+    }
+  }
+  const clamped = clampScroll(nextX ?? scrollX.value, nextY)
+  if (clamped.x !== scrollX.value || clamped.y !== scrollY.value) {
+    emit('scroll', clamped.x, clamped.y)
+  }
+}
+
 defineExpose({
   cssH,
   cssW,
@@ -1115,6 +1330,9 @@ defineExpose({
   getMarkSelection: () => markSelection.value,
   clearMarkSelection,
   nudgeSelected,
+  ensureMeasuresIntoView,
+  getLayout: () => layout.value,
+  getPageCount: () => Math.max(1, layout.value?.pages.length ?? 1),
   /** Keep the playhead on-screen (same jump-scroll policy as the piano roll). */
   followPlayheadIntoView(tick: number, opts?: { focusRatio?: number }): void {
     const lay = layout.value
@@ -1153,7 +1371,12 @@ defineExpose({
   <div
     ref="wrapRef"
     class="sheet-wrap"
-    :class="{ 'page-layout': isPageLayout, 'layout-edit': layoutEdit }"
+    :class="{
+      'page-layout': isPageLayout,
+      'layout-edit': layoutEdit,
+      preview: previewMode,
+    }"
+    :style="wrapStyle"
     aria-label="Sheet music view"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -1161,7 +1384,7 @@ defineExpose({
     @pointercancel="onPointerUp"
     @wheel="onWheel"
   >
-    <div class="ruler" aria-hidden="true">
+    <div v-if="!previewMode" class="ruler" aria-hidden="true">
       <div
         v-if="layout"
         class="ph-tri"
@@ -1219,7 +1442,7 @@ defineExpose({
           <div
             v-for="m in exprMarks"
             :key="`ex-${m.id}`"
-            class="expr-mark sheet-mark"
+            class="expr-mark sheet-mark layout-editable"
             :class="[
               m.kind,
               {
@@ -1267,7 +1490,7 @@ defineExpose({
           <div
             v-for="box in chordMarkBoxes"
             :key="`tx-${box.id}`"
-            class="chord-mark-label sheet-mark"
+            class="chord-mark-label sheet-mark layout-editable"
             :class="[
               box.variant,
               box.markStyle,
@@ -1284,7 +1507,9 @@ defineExpose({
             }"
             :title="
               layoutEdit
-                ? tagRollTip(`${box.label} · drag to move · double-click to reset`)
+                ? tagRollTip(
+                    `${box.label} · drag freely (or Shift+drag for one axis) · arrows nudge · double-click to reset`,
+                  )
                 : box.label
             "
             @pointerdown.stop="onChordMarkPointerDownGuarded(box, $event)"
@@ -1292,9 +1517,55 @@ defineExpose({
           >
             {{ box.label }}
           </div>
+          <!-- Transparent hit targets over SVG straight lyrics (Edit layout). -->
+          <div
+            v-for="box in lyricMarkBoxes"
+            :key="box.id"
+            class="lyric-mark sheet-mark layout-editable"
+            :class="{
+              selected:
+                markSelection?.kind === 'lyric' && markSelection.noteId === box.noteId,
+            }"
+            :style="{
+              left: `${box.left}px`,
+              top: `${box.top}px`,
+              width: `${box.width}px`,
+              height: `${box.height}px`,
+            }"
+            :title="
+              layoutEdit
+                ? tagRollTip(`${box.label} · drag to move · double-click to reset`)
+                : undefined
+            "
+            @pointerdown.stop="onLyricMarkPointerDownGuarded(box, $event)"
+            @dblclick.stop="onLyricMarkDblClickGuarded(box, $event)"
+          />
+          <div
+            v-for="box in restMarkBoxes"
+            :key="box.id"
+            class="rest-mark sheet-mark layout-editable"
+            :class="{
+              selected:
+                markSelection?.kind === 'rest' && markSelection.restKey === box.restKey,
+            }"
+            :style="{
+              left: `${box.left}px`,
+              top: `${box.top}px`,
+              width: `${box.width}px`,
+              height: `${box.height}px`,
+            }"
+            :title="
+              layoutEdit
+                ? tagRollTip('Rest · drag up/down · double-click to reset')
+                : undefined
+            "
+            @pointerdown.stop="onRestMarkPointerDownGuarded(box, $event)"
+            @dblclick.stop="onRestMarkDblClickGuarded(box, $event)"
+          />
         </div>
         <div
           v-for="h in selectedMeasureHighlights"
+          v-show="!previewMode"
           :key="h.id"
           class="measure-select"
           :style="{
@@ -1305,6 +1576,7 @@ defineExpose({
         />
         <div
           v-for="h in playbackHighlights"
+          v-show="!previewMode"
           :key="h.id"
           class="playback-measure"
           :style="{
@@ -1314,7 +1586,7 @@ defineExpose({
           }"
         />
         <div
-          v-if="layout"
+          v-if="layout && !previewMode"
           class="playhead"
           :style="{
             height: `${layout.systemBodyHeight}px`,
@@ -1339,22 +1611,15 @@ defineExpose({
       </footer>
     </div>
     <p v-if="renderError" class="err" role="alert">{{ renderError }}</p>
-    <div v-if="layoutEdit && overlapCount > 0" class="overlap-banner" role="status">
-      {{ overlapCount }} overlap{{ overlapCount === 1 ? '' : 's' }} — click a mark to nudge
+    <div v-if="!previewMode && layoutEditEmptyHint" class="layout-empty-hint" role="status">
+      {{ layoutEditEmptyHint }}
     </div>
     <div
-      v-if="layoutEdit && markSelection"
-      class="mark-nudge"
-      role="toolbar"
-      aria-label="Nudge mark"
+      v-else-if="!previewMode && layoutEdit && overlapCount > 0"
+      class="overlap-banner"
+      role="status"
     >
-      <button type="button" class="nudge-btn" title="Up" @click="nudgeSelected(0, -2)">↑</button>
-      <div class="nudge-mid">
-        <button type="button" class="nudge-btn" title="Left" @click="nudgeSelected(-2, 0)">←</button>
-        <button type="button" class="nudge-btn" title="Down" @click="nudgeSelected(0, 2)">↓</button>
-        <button type="button" class="nudge-btn" title="Right" @click="nudgeSelected(2, 0)">→</button>
-      </div>
-      <button type="button" class="nudge-done" @click="clearMarkSelection">Done</button>
+      {{ overlapCount }} overlap{{ overlapCount === 1 ? '' : 's' }} — click a mark to nudge
     </div>
   </div>
 </template>
@@ -1379,6 +1644,19 @@ defineExpose({
 }
 .sheet-wrap:active {
   cursor: grabbing;
+}
+.sheet-wrap.preview {
+  flex: none;
+  overflow: visible;
+  border: none;
+  border-radius: 0;
+  cursor: default;
+  touch-action: auto;
+  /* Desk matches page view so Letter frames read the same. */
+  background: #e4e1da;
+}
+.sheet-wrap.preview:active {
+  cursor: default;
 }
 .ruler {
   position: absolute;
@@ -1433,7 +1711,7 @@ defineExpose({
 }
 .meta-title {
   margin: 0;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(1.35rem * var(--sheet-size, 1));
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -1441,7 +1719,7 @@ defineExpose({
 }
 .meta-subtitle {
   margin: calc(4px * var(--sheet-size, 1)) 0 0;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(0.95rem * var(--sheet-size, 1));
   font-style: italic;
   color: #3d3a34;
@@ -1451,6 +1729,7 @@ defineExpose({
   justify-content: space-between;
   gap: 1rem;
   margin-top: calc(10px * var(--sheet-size, 1));
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(0.82rem * var(--sheet-size, 1));
   color: #3d3a34;
 }
@@ -1477,6 +1756,7 @@ defineExpose({
 }
 .meta-note {
   margin: 0;
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(0.78rem * var(--sheet-size, 1));
   color: #5a564e;
   font-style: italic;
@@ -1529,6 +1809,10 @@ defineExpose({
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+/* Part chips / mixer mute — keep geometry, fade ink for focus. */
+.score-host :deep(.sheet-part-muted) {
+  opacity: 0.22;
+}
 .expr-layer {
   position: absolute;
   inset: 0;
@@ -1571,7 +1855,7 @@ defineExpose({
   height: calc(18px * var(--sheet-size, 1));
   padding: 0.1em 0.35em;
   color: #1a1a1a;
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(0.72rem * var(--sheet-size, 1));
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -1587,26 +1871,45 @@ defineExpose({
 .sheet-wrap:not(.layout-edit) .sheet-mark {
   pointer-events: none;
 }
-.sheet-wrap.layout-edit .sheet-mark {
+/* Phase 1: light always-on outlines in Edit layout; stronger on hover / selection. */
+.sheet-wrap.layout-edit .sheet-mark.layout-editable {
   pointer-events: auto;
   cursor: grab;
-  outline: 1px solid color-mix(in srgb, var(--accent, #2a6f97) 45%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent, #2a6f97) 28%, transparent);
   outline-offset: 2px;
+  transition: outline-color 0.12s ease, outline-width 0.12s ease, box-shadow 0.12s ease;
 }
-.sheet-wrap.layout-edit .sheet-mark:active {
+.sheet-wrap.layout-edit .sheet-mark.layout-editable:hover {
+  outline: 1.5px solid color-mix(in srgb, var(--accent, #2a6f97) 72%, transparent);
+  outline-offset: 2px;
+  z-index: 4;
+}
+.sheet-wrap.layout-edit .sheet-mark.layout-editable:active {
   cursor: grabbing;
 }
-.sheet-wrap.layout-edit .sheet-mark.selected,
-.sheet-wrap.layout-edit .chord-mark-label.selected,
-.sheet-wrap.layout-edit .expr-mark.selected {
+.sheet-wrap.layout-edit .sheet-mark.layout-editable.selected,
+.sheet-wrap.layout-edit .chord-mark-label.layout-editable.selected,
+.sheet-wrap.layout-edit .expr-mark.layout-editable.selected,
+.sheet-wrap.layout-edit .lyric-mark.layout-editable.selected,
+.sheet-wrap.layout-edit .rest-mark.layout-editable.selected {
   outline: 2px solid var(--accent, #2a6f97);
   outline-offset: 1px;
   z-index: 5;
 }
-.sheet-wrap.layout-edit .sheet-mark.overlap,
-.sheet-wrap.layout-edit .chord-mark-label.overlap,
-.sheet-wrap.layout-edit .expr-mark.overlap {
+.sheet-wrap.layout-edit .sheet-mark.layout-editable.overlap,
+.sheet-wrap.layout-edit .chord-mark-label.layout-editable.overlap,
+.sheet-wrap.layout-edit .expr-mark.layout-editable.overlap {
+  outline-style: dashed;
   box-shadow: 0 0 0 2px color-mix(in srgb, #c45c26 70%, transparent);
+}
+.lyric-mark,
+.rest-mark {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 2;
+  pointer-events: auto;
+  cursor: pointer;
+  background: transparent;
 }
 .chord-mark-label.span {
   justify-content: center;
@@ -1651,6 +1954,7 @@ defineExpose({
 }
 .tempo-mark {
   display: inline-block;
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(14px * var(--sheet-size, 1));
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -1679,6 +1983,7 @@ defineExpose({
   position: absolute;
   top: calc(-2px * var(--sheet-size, 1));
   left: 0;
+  font-family: var(--sheet-text-font, serif);
   font-size: calc(14px * var(--sheet-size, 1));
   font-weight: 700;
   font-style: italic;
@@ -1746,70 +2051,28 @@ defineExpose({
   font-size: 0.85rem;
   z-index: 4;
 }
+.layout-empty-hint,
 .overlap-banner {
   position: absolute;
   left: 12px;
   bottom: 12px;
   z-index: 6;
+  max-width: min(28rem, calc(100% - 24px));
   padding: 0.35rem 0.55rem;
   border-radius: 6px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.layout-empty-hint {
+  background: color-mix(in srgb, var(--accent, #2a6f97) 12%, #fff);
+  border: 1px solid color-mix(in srgb, var(--accent, #2a6f97) 35%, transparent);
+  color: color-mix(in srgb, var(--accent, #2a6f97) 70%, #1a1a1a);
+}
+.overlap-banner {
   background: color-mix(in srgb, #c45c26 18%, #fff);
   border: 1px solid color-mix(in srgb, #c45c26 45%, transparent);
   color: #5a2e12;
-  font-size: 0.75rem;
-  pointer-events: none;
 }
-.mark-nudge {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 7;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.45rem;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--panel, #fff) 94%, #000);
-  border: 1px solid var(--border, #ccc);
-  box-shadow: 0 4px 16px color-mix(in srgb, #000 12%, transparent);
-}
-.nudge-mid {
-  display: flex;
-  gap: 0.25rem;
-  justify-content: center;
-}
-.nudge-btn,
-.nudge-done {
-  border: 1px solid var(--border, #ccc);
-  background: #fff;
-  border-radius: 4px;
-  font: inherit;
-  font-size: 0.78rem;
-  padding: 0.2rem 0.45rem;
-  cursor: pointer;
-}
-.nudge-done.ghost {
-  background: transparent;
-}
-.nudge-title {
-  margin: 0;
-  font-size: 0.8rem;
-  font-weight: 650;
-}
-.nudge-hint {
-  margin: 0;
-  font-size: 0.7rem;
-  color: var(--muted, #666);
-  max-width: 11rem;
-}
-.nudge-row {
-  display: grid;
-  grid-template-columns: 4rem 1fr;
-  gap: 0.35rem;
-  align-items: center;
-  font-size: 0.72rem;
-}
-.measure-inspector {
-  min-width: 11rem;
-}
+
 </style>

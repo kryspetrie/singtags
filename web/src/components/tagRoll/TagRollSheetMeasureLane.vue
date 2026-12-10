@@ -18,13 +18,19 @@ import { sheetEngraveLengthTicks } from '../../lib/tagRoll/sheetScore/engraveLen
 import { drawLaneTimeGrid } from '../../lib/tagRoll/laneTimeGrid'
 import {
   cloneSheetMeasureLayoutPatch,
-  groupSheetMeasureLayoutSections,
   measureIndexRange,
   moveSheetMeasureLayoutBlock,
   stretchSheetMeasureLayoutMap,
   type SheetMeasureLayoutPatch,
   type SheetMeasureLayoutSection,
 } from '../../lib/tagRoll/sheetMarkLayout'
+import {
+  collectSheetCustomizationKindsByMeasure,
+  groupSheetCustomizationSections,
+  type SheetCustomizationSection,
+} from '../../lib/tagRoll/sheetMeasureCustomizations'
+import { collectSheetChordMarkSpans } from '../../lib/tagRoll/sheetChordMarks'
+import type { SheetChordDetectSegment } from '../../lib/tagRoll/sheetChordMarks'
 import {
   copySheetMeasureLayoutClipboard,
   markSheetMeasureLayoutClipboardCut,
@@ -48,6 +54,7 @@ const props = defineProps<{
   project: TagRollProject
   selectedIndices: number[]
   troubleIndices: number[]
+  detectSegments?: readonly SheetChordDetectSegment[]
 }>()
 
 const emit = defineEmits<{
@@ -85,8 +92,26 @@ const measureW = computed(() => {
 
 const contentW = computed(() => measureCount.value * measureW.value + 24)
 
-const sections = computed(() =>
-  groupSheetMeasureLayoutSections(props.project.view.sheetMeasureLayout),
+const customizationKinds = computed(() => {
+  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
+  const chordSpans = collectSheetChordMarkSpans(
+    props.project,
+    props.detectSegments,
+    { forceInclude: true },
+  ).map((s) => ({ id: s.id, startTick: s.startTick, variant: s.variant }))
+  return collectSheetCustomizationKindsByMeasure({
+    measureLen: mLen,
+    view: props.project.view,
+    chordSpans,
+    notes: props.project.notes,
+    tempoMarkers: props.project.tempoMarkers,
+    expressions: props.project.expressions,
+  })
+})
+
+/** Measure-layout patches + mark/lyric/rest/expr overrides in those measures. */
+const sections = computed((): SheetCustomizationSection[] =>
+  groupSheetCustomizationSections(props.project.view, customizationKinds.value),
 )
 
 const troubleSet = computed(() => new Set(props.troubleIndices))
@@ -522,7 +547,9 @@ function nudgeSelectionY(delta: number, field: 'chordOffsetY' | 'exprOffsetY'): 
 
 function clearSelectionTweaks(): void {
   if (!selectedSorted.value.length) return
-  store.clearSheetMeasureLayoutMany(selectedSorted.value)
+  store.clearSheetCustomizationsInMeasures(selectedSorted.value, {
+    detectSegments: props.detectSegments,
+  })
   setSelected([])
 }
 
@@ -537,7 +564,9 @@ function copyTweaks(): void {
 function cutTweaks(): void {
   copyTweaks()
   markSheetMeasureLayoutClipboardCut()
-  store.clearSheetMeasureLayoutMany(selectedSorted.value)
+  store.clearSheetCustomizationsInMeasures(selectedSorted.value, {
+    detectSegments: props.detectSegments,
+  })
   setSelected([])
 }
 
@@ -643,7 +672,7 @@ defineExpose({ focusLane, handleLayoutHotkeyAction })
             role="listbox"
             aria-label="Layout override sections"
             aria-multiselectable="false"
-            :title="tagRollTip('Drag empty to place a section; edges stretch; body moves. Edit Y in Format.')"
+            :title="tagRollTip('Drag empty to place a section; edges stretch; body moves. Boxes also appear for dragged marks/lyrics/rests — Delete clears that measure’s customizations.')"
             @scroll="onTrackScroll"
             @pointerdown="onTrackPointerDown"
             @pointermove="onTrackPointerMove"

@@ -16,7 +16,8 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   {
     id: 'sheet-layout-edit',
     keys: 'Format / Esc',
-    label: 'Sheet: Format opens layout editing (marks + measure lane); Esc finishes',
+    label:
+      'Sheet layout edit: Format opens marks + measure lane; drag chord / tempo / lyric / rest marks; click empty clears mark; Alt-click measure; arrows nudge; Esc finishes',
     group: 'modes',
   },
   {

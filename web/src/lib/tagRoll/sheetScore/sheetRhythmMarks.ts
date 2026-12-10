@@ -1,7 +1,7 @@
 /**
  * Rhythm marks VexFlow does not infer from StaveNoteStruct alone (dots, ties).
  */
-import { Dot, Stem, type Factory, type StaveNote } from 'vexflow'
+import { Dot, Stem, type Factory, type StaveNote, type StaveTie } from 'vexflow'
 
 export function attachNoteDots(note: StaveNote, dots: number): void {
   const n = Math.max(0, Math.floor(dots))
@@ -13,6 +13,12 @@ export type SheetTieAnchor = {
   midi: number
   /** Page/system row — ties that cross systems must be split. */
   systemIndex: number
+}
+
+/** Created StaveTie + owning part — for mute/grey styling after draw. */
+export type SheetTieCreated = {
+  tie: StaveTie
+  partId: string
 }
 
 /**
@@ -43,18 +49,24 @@ export function connectSheetTie(
   systemIndex = 0,
   /** True for voice 1 (higher); false for voice 2 (lower). */
   stemUp = true,
+  /** Collect drawn ties so sheet mute styles can grey them with the part. */
+  createdOut?: SheetTieCreated[],
 ): void {
   if (midi == null || note.isRest()) return
   const direction = sheetTieDirection(stemUp)
   const tieOpts = { options: { direction } }
+  const partId = key.includes(':') ? key.slice(0, key.indexOf(':')) : key
+  const track = (tie: StaveTie | undefined | null) => {
+    if (tie && createdOut && partId) createdOut.push({ tie, partId })
+  }
   if (tieStop) {
     const open = openTies.get(key)
     if (open && open.midi === midi) {
       if (open.systemIndex !== systemIndex) {
-        factory.StaveTie({ from: open.note, to: null, ...tieOpts })
-        factory.StaveTie({ from: null, to: note, ...tieOpts })
+        track(factory.StaveTie({ from: open.note, to: null, ...tieOpts }))
+        track(factory.StaveTie({ from: null, to: note, ...tieOpts }))
       } else {
-        factory.StaveTie({ from: open.note, to: note, ...tieOpts })
+        track(factory.StaveTie({ from: open.note, to: note, ...tieOpts }))
       }
     }
     openTies.delete(key)

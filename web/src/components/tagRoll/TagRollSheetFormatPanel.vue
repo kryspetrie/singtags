@@ -64,11 +64,19 @@ import {
   SHEET_RAMP_BAND_SCALE_MAX,
   SHEET_RAMP_BAND_SCALE_MIN,
   cloneSheetMeasureLayoutPatch,
-  groupSheetMeasureLayoutSections,
   measureIndexRange,
+  sheetHasLayoutOverrides,
   type SheetMeasureLayoutPatch,
   type SheetMeasureLayoutSection,
 } from '../../lib/tagRoll/sheetMarkLayout'
+import type { SheetMarkSel } from '../../lib/tagRoll/sheetMarkLayoutApi'
+import {
+  collectSheetCustomizationKindsByMeasure,
+  countSheetCustomizationClasses,
+  groupSheetCustomizationSections,
+} from '../../lib/tagRoll/sheetMeasureCustomizations'
+import { collectSheetChordMarkSpans } from '../../lib/tagRoll/sheetChordMarks'
+import type { SheetChordDetectSegment } from '../../lib/tagRoll/sheetChordMarks'
 import {
   copySheetMeasureLayoutClipboard,
   markSheetMeasureLayoutClipboardCut,
@@ -93,6 +101,7 @@ type FormatFeature =
   | 'layout'
   | 'lyrics'
   | 'marks'
+  | 'customizations'
   | 'engraving'
 
 const FORMAT_FEATURES: Array<{
@@ -104,8 +113,13 @@ const FORMAT_FEATURES: Array<{
   { id: 'staff', title: 'Staff spacing', blurb: 'Clefs, system gap, gutters' },
   { id: 'measures', title: 'Measure width', blurb: 'Equal/dynamic bars, density' },
   { id: 'layout', title: 'Measure layout', blurb: 'Per-section Chord / Expr lifts' },
-  { id: 'lyrics', title: 'Lyrics', blurb: 'Size, weight, per-part lanes' },
+  { id: 'lyrics', title: 'Lyrics', blurb: 'Size, weight, lanes; drag syllables in Edit layout' },
   { id: 'marks', title: 'Marks', blurb: 'Chords, tempo/expr lifts, spacing' },
+  {
+    id: 'customizations',
+    title: 'Customizations',
+    blurb: 'Reset dragged marks, lyrics, rests, sections',
+  },
   { id: 'engraving', title: 'Engraving', blurb: 'Fonts, stems, playback chrome' },
 ]
 
@@ -113,6 +127,10 @@ const props = defineProps<{
   project: TagRollProject
   selectedMeasureIndices?: number[]
   troubleMeasureIndices?: number[]
+  detectSegments?: readonly SheetChordDetectSegment[]
+  /** Current sheet mark selection (from viewport), for Reset → Selected mark. */
+  getMarkSelection?: () => SheetMarkSel | null
+  clearMarkSelection?: () => void
 }>()
 
 const emit = defineEmits<{
@@ -125,6 +143,7 @@ const store = useTagRollStore()
 const linkMargins = ref(true)
 /** Coalesce continuous range-slider edits into one undo step. */
 let formatSliderGesture = false
+const resetMenuOpen = ref(false)
 
 const autoFixStatus = ref<string | null>(null)
 let autoFixStatusTimer: ReturnType<typeof setTimeout> | null = null
@@ -150,10 +169,7 @@ function undoAutoFix(): void {
 function isGestureTarget(t: EventTarget | null): boolean {
   if (!t) return false
   const el = t as HTMLElement
-  return !!(
-    el.closest?.('input[type="range"]') ||
-    el.closest?.('.xy-pad')
-  )
+  return !!el.closest?.('input[type="range"]')
 }
 
 function onFormatPointerDown(e: PointerEvent): void {
@@ -173,9 +189,27 @@ function onFormatPointerUp(): void {
   window.removeEventListener('pointercancel', onFormatPointerUp, true)
 }
 
+function onDocPointerDownCloseReset(ev: Event): void {
+  if (!resetMenuOpen.value) return
+  const t = ev.target
+  if (!(t instanceof Node)) return
+  const el = t instanceof Element ? t : t.parentElement
+  if (el?.closest?.('.reset-menu')) return
+  closeResetMenu()
+}
+
+watch(resetMenuOpen, (open) => {
+  if (open) {
+    window.addEventListener('pointerdown', onDocPointerDownCloseReset, true)
+  } else {
+    window.removeEventListener('pointerdown', onDocPointerDownCloseReset, true)
+  }
+})
+
 onBeforeUnmount(() => {
   onFormatPointerUp()
   if (autoFixStatusTimer) clearTimeout(autoFixStatusTimer)
+  window.removeEventListener('pointerdown', onDocPointerDownCloseReset, true)
 })
 
 const activeFeature = ref<FormatFeature | null>(null)
@@ -404,8 +438,34 @@ const selectedSorted = computed(() =>
   [...(props.selectedMeasureIndices ?? [])].sort((a, b) => a - b),
 )
 
+const customizationScan = computed(() => {
+  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
+  const chordSpans = collectSheetChordMarkSpans(
+    props.project,
+    props.detectSegments,
+    { forceInclude: true },
+  ).map((s) => ({ id: s.id, startTick: s.startTick, variant: s.variant }))
+  return {
+    measureLen: mLen,
+    view: props.project.view,
+    chordSpans,
+    notes: props.project.notes,
+    tempoMarkers: props.project.tempoMarkers,
+    expressions: props.project.expressions,
+  }
+})
+
+const customizationKinds = computed(() =>
+  collectSheetCustomizationKindsByMeasure(customizationScan.value),
+)
+
+/** Lane-aligned sections: measure patches + mark/lyric/rest/expr homes. */
 const layoutSections = computed(() =>
-  groupSheetMeasureLayoutSections(props.project.view.sheetMeasureLayout),
+  groupSheetCustomizationSections(props.project.view, customizationKinds.value),
+)
+
+const customizationCounts = computed(() =>
+  countSheetCustomizationClasses(customizationScan.value),
 )
 
 const selectedSection = computed((): SheetMeasureLayoutSection | null => {
@@ -459,7 +519,10 @@ function nudgeSelectionY(delta: number, field: 'chordOffsetY' | 'exprOffsetY'): 
 
 function clearSelectionTweaks(): void {
   if (!selectedSorted.value.length) return
-  store.clearSheetMeasureLayoutMany(selectedSorted.value)
+  store.clearSheetCustomizationsInMeasures(selectedSorted.value, {
+    detectSegments: props.detectSegments,
+  })
+  props.clearMarkSelection?.()
   emit('update:selectedMeasureIndices', [])
 }
 
@@ -477,7 +540,10 @@ function cutTweaks(): void {
   if (!sheetMeasureLayoutClipboardHasEntries()) return
   markSheetMeasureLayoutClipboardCut()
   clipTick.value++
-  store.clearSheetMeasureLayoutMany(selectedSorted.value)
+  store.clearSheetCustomizationsInMeasures(selectedSorted.value, {
+    detectSegments: props.detectSegments,
+  })
+  props.clearMarkSelection?.()
   emit('update:selectedMeasureIndices', [])
 }
 
@@ -515,6 +581,46 @@ function selectAllSections(): void {
 
 function clearMeasureSelection(): void {
   emit('update:selectedMeasureIndices', [])
+}
+
+const hasLayoutOverrides = computed(() => sheetHasLayoutOverrides(props.project))
+/** Snapshot when the Reset menu opens (viewport selection is not a prop ref). */
+const markSelSnapshot = ref<SheetMarkSel | null>(null)
+
+function toggleResetMenu(): void {
+  resetMenuOpen.value = !resetMenuOpen.value
+  if (resetMenuOpen.value) {
+    markSelSnapshot.value = props.getMarkSelection?.() ?? null
+  }
+}
+
+function closeResetMenu(): void {
+  resetMenuOpen.value = false
+  markSelSnapshot.value = null
+}
+
+function resetSelectedMark(): void {
+  const sel = markSelSnapshot.value ?? props.getMarkSelection?.() ?? null
+  if (!sel) return
+  store.clearSheetMark(sel)
+  props.clearMarkSelection?.()
+  closeResetMenu()
+}
+
+function resetSelectedMarkFromDock(): void {
+  markSelSnapshot.value = props.getMarkSelection?.() ?? null
+  resetSelectedMark()
+}
+
+function resetSelectedSection(): void {
+  clearSelectionTweaks()
+  closeResetMenu()
+}
+
+function resetAllLayoutOverrides(): void {
+  store.resetSheetLayoutOverrides()
+  props.clearMarkSelection?.()
+  closeResetMenu()
 }
 
 function autoFixSelection(): void {
@@ -990,7 +1096,9 @@ defineExpose({
         <div class="group-body">
           <p class="page-hint">
             Place / stretch sections on the bottom Layout lane. With a section selected, set Chord
-            lift and Tempo / expr lift separately (negative = higher on the score).
+            lift and Tempo / expr lift separately (negative = higher on the score). Auto-fix
+            applies recommended per-measure lifts once for trouble (or selected) bars — it does
+            not keep widening forever.
           </p>
           <div class="foot-actions">
             <button
@@ -1023,10 +1131,14 @@ defineExpose({
               type="button"
               class="btn"
               :disabled="!(troubleMeasureIndices?.length) && !selectedSorted.length"
-              :title="tagRollTip('Lift Chord/Expr Y on trouble (or selected) measures')"
+              :title="
+                tagRollTip(
+                  'Apply recommended Chord/Expr lifts once on trouble (or selected) measures',
+                )
+              "
               @click="autoFixSelection"
             >
-              Auto-fix overlaps
+              Apply recommended lifts
             </button>
           </div>
 
@@ -1038,6 +1150,27 @@ defineExpose({
                   : `${selectedSorted.length} measures`
               }}
             </p>
+            <label
+              v-if="selectedSorted.length === 1 && selectedSorted[0] === 0"
+              class="toggle-row"
+              :class="{ on: inspectPatch.pickup === true }"
+              :title="
+                tagRollTip(
+                  'Pickup (anacrusis): engrave measure 1 starting at the first sounding note — drop leading empty beats',
+                )
+              "
+            >
+              <span class="toggle-title">Pickup (start at first note)</span>
+              <input
+                type="checkbox"
+                :checked="inspectPatch.pickup === true"
+                @change="
+                  store.setSheetFirstMeasurePickup(
+                    ($event.target as HTMLInputElement).checked,
+                  )
+                "
+              />
+            </label>
             <label
               class="slider-row"
               :title="tagRollTip('Vertical lift for chords in this section (negative = higher)')"
@@ -1084,6 +1217,49 @@ defineExpose({
               >
                 Paste
               </button>
+              <div class="reset-menu">
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  :aria-expanded="resetMenuOpen"
+                  aria-haspopup="menu"
+                  :title="tagRollTip('Reset mark or section layout overrides')"
+                  @click.stop="toggleResetMenu"
+                >
+                  Reset…
+                </button>
+                <div
+                  v-if="resetMenuOpen"
+                  class="reset-menu-panel"
+                  role="menu"
+                  aria-label="Reset layout overrides"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    :disabled="!markSelSnapshot"
+                    @click="resetSelectedMark"
+                  >
+                    Selected mark
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    :disabled="!selectedSorted.length"
+                    @click="resetSelectedSection"
+                  >
+                    Selected section
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    :disabled="!hasLayoutOverrides"
+                    @click="resetAllLayoutOverrides"
+                  >
+                    All mark &amp; section overrides
+                  </button>
+                </div>
+              </div>
             </div>
           </template>
           <p v-else class="page-hint">
@@ -1099,6 +1275,107 @@ defineExpose({
       <div v-show="activeFeature === 'lyrics'" class="feature-panel">
         <div class="group-body">
           <TagRollSheetLyricsControls :project="project" />
+        </div>
+      </div>
+
+      <div v-show="activeFeature === 'customizations'" class="feature-panel">
+        <div class="group-body">
+          <p class="page-hint">
+            Dragging marks, lyrics, or rests in Edit layout customizes their home measure
+            (shown on the Layout lane). Reset a class below, or delete a lane box to clear
+            that measure’s overrides.
+          </p>
+          <div class="custom-reset-list">
+            <button
+              type="button"
+              class="btn btn-ghost custom-reset-btn"
+              :disabled="!customizationCounts.chords"
+              :title="tagRollTip('Clear all per-chord mark dx/dy overrides')"
+              @click="store.resetSheetChordMarkOffsets()"
+            >
+              Reset chord marks
+              <span v-if="customizationCounts.chords" class="muted">
+                ({{ customizationCounts.chords }})
+              </span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost custom-reset-btn"
+              :disabled="!customizationCounts.lyrics"
+              :title="tagRollTip('Clear all per-syllable lyric dx/dy overrides')"
+              @click="store.resetSheetLyricMarkOffsets()"
+            >
+              Reset lyric syllables
+              <span v-if="customizationCounts.lyrics" class="muted">
+                ({{ customizationCounts.lyrics }})
+              </span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost custom-reset-btn"
+              :disabled="!customizationCounts.rests"
+              :title="tagRollTip('Clear all rest staff-degree overrides')"
+              @click="store.resetSheetRestLayouts()"
+            >
+              Reset rest positions
+              <span v-if="customizationCounts.rests" class="muted">
+                ({{ customizationCounts.rests }})
+              </span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost custom-reset-btn"
+              :disabled="!customizationCounts.expr"
+              :title="tagRollTip('Clear tempo / fermata / rit layout nudges')"
+              @click="store.resetSheetExprMarkLayouts()"
+            >
+              Reset tempo &amp; expression marks
+              <span v-if="customizationCounts.expr" class="muted">
+                ({{ customizationCounts.expr }})
+              </span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost custom-reset-btn"
+              :disabled="!customizationCounts.measureLayout"
+              :title="tagRollTip('Clear per-measure Chord/Expr Y and packing patches')"
+              @click="store.resetSheetMeasureLayoutAll()"
+            >
+              Reset measure sections
+              <span v-if="customizationCounts.measureLayout" class="muted">
+                ({{ customizationCounts.measureLayout }})
+              </span>
+            </button>
+            <button
+              type="button"
+              class="btn custom-reset-btn"
+              :disabled="!customizationCounts.total && !hasLayoutOverrides"
+              :title="tagRollTip('Clear every mark, lyric, rest, and measure-section override')"
+              @click="resetAllLayoutOverrides()"
+            >
+              Reset all layout overrides
+            </button>
+          </div>
+          <div class="foot-actions" style="margin-top: 0.75rem">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              :disabled="!(getMarkSelection?.() ?? null)"
+              :title="tagRollTip('Clear the currently selected mark only')"
+              @click="resetSelectedMarkFromDock"
+            >
+              Reset selected mark
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              :disabled="!selectedSorted.length"
+              :title="tagRollTip('Clear all customizations in the selected Layout measures')"
+              @click="resetSelectedSection"
+            >
+              Reset selected measures
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1286,9 +1563,13 @@ defineExpose({
           <label
             class="toggle-row"
             :class="{ on: project.view.sheetAutoFixOverlaps === true }"
-            :title="tagRollTip('Debounced per-measure lifts for overlapping marks. Turn off for final polish.')"
+            :title="
+              tagRollTip(
+                'While editing, debounced per-measure lifts for overlapping marks. Turn off for final polish.',
+              )
+            "
           >
-            <span class="toggle-title">Auto-fix overlaps while editing</span>
+            <span class="toggle-title">Keep fixing overlaps while editing</span>
             <input
               type="checkbox"
               class="setting-switch"
@@ -1297,23 +1578,66 @@ defineExpose({
               @change="store.setSheetAutoFixOverlaps(($event.target as HTMLInputElement).checked)"
             />
           </label>
+          <p class="page-hint">
+            Auto spacing is a one-shot recommend: it sets global chord/tempo spacing once, then
+            lifts leftover overlaps. It will not keep climbing each click.
+          </p>
           <div class="foot-actions">
             <button
               type="button"
               class="btn btn-ghost"
-              :title="tagRollTip('Apply recommended chord/tempo spacing once, then lift leftover overlaps')"
+              :title="
+                tagRollTip(
+                  'Apply recommended chord/tempo spacing once, then lift leftover overlaps',
+                )
+              "
               @click="applyAutoMarkSpacing"
             >
-              Auto spacing
+              Apply recommended spacing
             </button>
-            <button
-              type="button"
-              class="btn btn-ghost"
-              :title="tagRollTip('Clear global + per-mark Y offsets')"
-              @click="store.resetSheetMarkOffsets()"
-            >
-              Reset mark offsets
-            </button>
+            <div class="reset-menu">
+              <button
+                type="button"
+                class="btn btn-ghost"
+                :aria-expanded="resetMenuOpen"
+                aria-haspopup="menu"
+                :title="tagRollTip('Reset mark or section layout overrides')"
+                @click.stop="toggleResetMenu"
+              >
+                Reset…
+              </button>
+              <div
+                v-if="resetMenuOpen"
+                class="reset-menu-panel"
+                role="menu"
+                aria-label="Reset layout overrides"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  :disabled="!markSelSnapshot"
+                  @click="resetSelectedMark"
+                >
+                  Selected mark
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  :disabled="!selectedSorted.length"
+                  @click="resetSelectedSection"
+                >
+                  Selected section
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  :disabled="!hasLayoutOverrides"
+                  @click="resetAllLayoutOverrides"
+                >
+                  All mark &amp; section overrides
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1850,6 +2174,61 @@ defineExpose({
 .foot-hint { margin: 0; font-size: 0.68rem; line-height: 1.35; color: var(--muted); }
 .foot-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .foot-actions .btn { flex: 1 1 auto; }
+.custom-reset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.custom-reset-btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+.custom-reset-btn .muted {
+  margin-left: 0.35rem;
+  opacity: 0.7;
+  font-weight: 500;
+}
+.reset-menu {
+  position: relative;
+  flex: 1 1 auto;
+}
+.reset-menu > .btn {
+  width: 100%;
+}
+.reset-menu-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 8;
+  min-width: 12.5rem;
+  padding: 0.25rem;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border, #ccc) 80%, #999);
+  background: var(--panel, #fff);
+  box-shadow: 0 6px 18px color-mix(in srgb, #000 16%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.reset-menu-panel button {
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+.reset-menu-panel button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent, #2a6f97) 12%, transparent);
+}
+.reset-menu-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .inspect-label {
   margin: 0.15rem 0 0;
   font-size: 0.78rem;

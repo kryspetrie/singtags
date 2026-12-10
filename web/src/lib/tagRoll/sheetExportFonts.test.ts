@@ -38,5 +38,6 @@ describe('sheetExportFonts', () => {
     expect(style?.textContent).toContain("@font-face{font-family:'Bravura'")
     expect(style?.textContent).toContain('data:font/woff2')
     expect(style?.textContent).toContain("@font-face{font-family:'Academico'")
+    expect(style?.textContent).toContain('font-weight:700')
   })
 })

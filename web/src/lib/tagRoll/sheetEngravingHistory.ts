@@ -4,6 +4,8 @@
  *
  * Mark layout homes (both covered by undo):
  * - Chord labels → `view.sheetChordMarkLayout` (and globals / per-measure Y).
+ * - Lyric syllables → `view.sheetLyricMarkLayout`.
+ * - Rests → `view.sheetRestLayout` (staff degree).
  * - Tempo / rit / fermata → `layout` on the musical object (also in the music
  *   snapshot via tempoMarkers / expressions).
  *
@@ -13,6 +15,7 @@
 import type {
   TagRollSheetLayout,
   TagRollSheetMarkLayout,
+  TagRollSheetRestLayout,
   TagRollViewPrefs,
 } from './types'
 import type { SheetFormatSnapshot } from './sheetFormat'
@@ -22,11 +25,14 @@ import {
   normalizeSheetMeasureLayout,
   type SheetMeasureLayoutPatch,
 } from './sheetMarkLayout'
+import { normalizeSheetRestLayout } from './sheetRestMarks'
 
 export type SheetEngravingSnapshot = SheetFormatSnapshot & {
   sheetLayout: TagRollSheetLayout
   sheetShowLyrics: boolean
   sheetChordMarkLayout: Record<string, TagRollSheetMarkLayout>
+  sheetLyricMarkLayout: Record<string, TagRollSheetMarkLayout>
+  sheetRestLayout: Record<string, TagRollSheetRestLayout>
   sheetMeasureLayout: Record<number, SheetMeasureLayoutPatch>
   sheetAutoFixOverlaps: boolean
 }
@@ -49,6 +55,8 @@ export function captureSheetEngraving(view: TagRollViewPrefs): SheetEngravingSna
     sheetLayout: view.sheetLayout === 'page' ? 'page' : 'continuous',
     sheetShowLyrics: view.sheetShowLyrics !== false,
     sheetChordMarkLayout: cloneMarkLayoutMap(view.sheetChordMarkLayout),
+    sheetLyricMarkLayout: cloneMarkLayoutMap(view.sheetLyricMarkLayout),
+    sheetRestLayout: normalizeSheetRestLayout(view.sheetRestLayout),
     sheetMeasureLayout: normalizeSheetMeasureLayout(view.sheetMeasureLayout),
     sheetAutoFixOverlaps: view.sheetAutoFixOverlaps === true,
   }
@@ -64,6 +72,8 @@ export function applySheetEngravingToView(
     sheetLayout,
     sheetShowLyrics,
     sheetChordMarkLayout,
+    sheetLyricMarkLayout,
+    sheetRestLayout,
     sheetMeasureLayout,
     sheetAutoFixOverlaps,
     ...format
@@ -74,6 +84,8 @@ export function applySheetEngravingToView(
     sheetLayout: sheetLayout === 'page' ? 'page' : 'continuous',
     sheetShowLyrics: sheetShowLyrics !== false,
     sheetChordMarkLayout: cloneMarkLayoutMap(sheetChordMarkLayout),
+    sheetLyricMarkLayout: cloneMarkLayoutMap(sheetLyricMarkLayout ?? {}),
+    sheetRestLayout: normalizeSheetRestLayout(sheetRestLayout ?? {}),
     sheetMeasureLayout: normalizeSheetMeasureLayout(sheetMeasureLayout),
     sheetAutoFixOverlaps: sheetAutoFixOverlaps === true,
   }

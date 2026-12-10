@@ -3,6 +3,11 @@
  * (mirrors VexFlow Font.FILES paths so Font.HOST_URL can point here).
  */
 import { Font as VexFont } from 'vexflow'
+import {
+  normalizeSheetTextFont,
+  vexTextFontName,
+} from './sheetFonts'
+import type { TagRollSheetTextFont } from './types'
 
 const CDN_HOST = 'https://cdn.jsdelivr.net/npm/@vexflow-fonts/'
 
@@ -28,46 +33,70 @@ export function configureSheetFontHost(): void {
   VexFont.HOST_URL = local
 }
 
-let academicoFacesReady: Promise<void> | null = null
+const textFacesReady = new Map<string, Promise<void>>()
+
+async function loadCssFace(
+  family: string,
+  src: string,
+  weight: string,
+): Promise<void> {
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined') return
+  try {
+    const face = new FontFace(family, `url("${src}")`, {
+      style: 'normal',
+      weight,
+      display: 'block',
+    })
+    await face.load()
+    document.fonts.add(face)
+  } catch {
+    /* missing asset / happy-dom */
+  }
+}
+
+/**
+ * Register Format text-font faces as document FontFaces so HTML overlays
+ * (chords, title, expr) and SVG lyric weight resolve the same face as VexFlow.
+ * Academico also loads Bold (700) — the only text face we ship with a bold file.
+ */
+export function ensureSheetTextCssFontFaces(
+  textFont: TagRollSheetTextFont | unknown = 'academico',
+): Promise<void> {
+  const id = normalizeSheetTextFont(textFont)
+  let pending = textFacesReady.get(id)
+  if (!pending) {
+    pending = (async () => {
+      configureSheetFontHost()
+      const family = vexTextFontName(id)
+      const regularUrl = VexFont.getURLForFont(family)
+      if (regularUrl) await loadCssFace(family, regularUrl, '400')
+      // Always ensure Academico regular+bold for lyric fallbacks / default.
+      if (family !== 'Academico') {
+        const academicoUrl = VexFont.getURLForFont('Academico')
+        if (academicoUrl) await loadCssFace('Academico', academicoUrl, '400')
+      }
+      await loadCssFace(
+        'Academico',
+        sheetFontFileUrl('academico/academico-bold.woff2'),
+        '700',
+      )
+    })()
+    textFacesReady.set(id, pending)
+  }
+  return pending
+}
 
 /**
  * Register Academico regular + bold as document FontFaces so SVG lyric
  * `font-weight: 500/700` resolves (VexFlow only loads the regular face for engraving).
  */
 export function ensureAcademicoCssFontFaces(): Promise<void> {
-  if (academicoFacesReady) return academicoFacesReady
-  academicoFacesReady = (async () => {
-    if (typeof FontFace === 'undefined' || typeof document === 'undefined') return
-    configureSheetFontHost()
-    const regular = sheetFontFileUrl('academico/academico.woff2')
-    const bold = sheetFontFileUrl('academico/academico-bold.woff2')
-    // Only Regular + Bold files exist. Medium and Bold both use 700; Bold adds stroke.
-    const specs: Array<{ src: string; weight: string }> = [
-      { src: regular, weight: '400' },
-      { src: bold, weight: '700' },
-    ]
-    await Promise.all(
-      specs.map(async ({ src, weight }) => {
-        try {
-          const face = new FontFace('Academico', `url("${src}")`, {
-            style: 'normal',
-            weight,
-            display: 'block',
-          })
-          await face.load()
-          document.fonts.add(face)
-        } catch {
-          /* missing asset / happy-dom — lyric weight may fall back */
-        }
-      }),
-    )
-  })()
-  return academicoFacesReady
+  return ensureSheetTextCssFontFaces('academico')
 }
 
 /** @internal test helper */
 export function resetAcademicoCssFontFacesForTests(): void {
-  academicoFacesReady = null
+  textFacesReady.clear()
 }
 
 /** Resolve a VexFlow Font.FILES-relative path (e.g. bravura/bravura.woff2). */
@@ -90,6 +119,14 @@ export function sheetFontOtfRelPath(family: string): string | null {
 export function sheetFontOtfUrl(family: string): string | null {
   const rel = sheetFontOtfRelPath(family)
   return rel ? sheetFontFileUrl(rel) : null
+}
+
+/** Local woff2 for Academico Bold (not in VexFlow Font.FILES). */
+export function sheetTextFontBoldWoffUrl(family: string): string | null {
+  if (family === 'Academico') {
+    return sheetFontFileUrl('academico/academico-bold.woff2')
+  }
+  return null
 }
 
 /** @internal test helper — restore CDN host. */

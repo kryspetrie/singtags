@@ -8,6 +8,7 @@ import {
   isSketchAudible,
   mixForPart,
   projectHasDefinedChords,
+  sheetPartVisibilityMixPatch,
   syncProjectMix,
 } from './mix'
 
@@ -31,6 +32,29 @@ describe('tagRoll mix', () => {
     expect(isPartAudible('a', mix)).toBe(true)
     expect(isPartAudible('b', mix)).toBe(false)
     expect(isPartAudible('c', mix)).toBe(false)
+  })
+
+  it('sheet part visibility patch mutes or restores (incl. solo bus)', () => {
+    const open = [
+      { partId: 'a', volume: 1, pan: 0, mute: false, solo: false },
+      { partId: 'b', volume: 1, pan: 0, mute: false, solo: false },
+    ]
+    expect(sheetPartVisibilityMixPatch('a', open)).toEqual({ mute: true })
+
+    const muted = [
+      { partId: 'a', volume: 1, pan: 0, mute: true, solo: false },
+      { partId: 'b', volume: 1, pan: 0, mute: false, solo: false },
+    ]
+    expect(sheetPartVisibilityMixPatch('a', muted)).toEqual({ mute: false })
+
+    const soloed = [
+      { partId: 'a', volume: 1, pan: 0, mute: false, solo: false },
+      { partId: 'b', volume: 1, pan: 0, mute: false, solo: true },
+    ]
+    expect(sheetPartVisibilityMixPatch('a', soloed)).toEqual({
+      mute: false,
+      solo: true,
+    })
   })
 
   it('muted+soloed strip does not silence the whole mix', () => {

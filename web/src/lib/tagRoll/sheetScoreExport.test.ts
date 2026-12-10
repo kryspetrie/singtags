@@ -85,12 +85,18 @@ function stubLayout(
   }
 }
 
+let lastCtx: {
+  drawImage: ReturnType<typeof vi.fn>
+  fillText: ReturnType<typeof vi.fn>
+} | null = null
+
 beforeEach(() => {
   downloadBlob.mockReset()
   buildZip.mockClear()
   renderVexSheetScore.mockReset()
   svgMock.mockClear()
   addImageMock.mockClear()
+  lastCtx = null
   const ctxStub = {
     fillStyle: '',
     fillRect: vi.fn(),
@@ -102,6 +108,7 @@ beforeEach(() => {
     restore: vi.fn(),
     scale: vi.fn(),
   }
+  lastCtx = ctxStub
   HTMLCanvasElement.prototype.getContext = vi.fn(() => ctxStub as unknown as CanvasRenderingContext2D)
   HTMLCanvasElement.prototype.toBlob = function (
     cb: BlobCallback,
@@ -110,6 +117,7 @@ beforeEach(() => {
     const mime = type || 'image/png'
     cb(new Blob([new Uint8Array([1, 2, 3])], { type: mime }))
   }
+  HTMLCanvasElement.prototype.toDataURL = vi.fn(() => 'data:image/png;base64,AA==')
   Object.defineProperty(globalThis.Image.prototype, 'src', {
     configurable: true,
     set(this: HTMLImageElement) {
@@ -191,7 +199,7 @@ describe('sheetScoreExport', () => {
   it('paints chord marks before vector PDF export', async () => {
     const p = createEmptyTagRollProject()
     p.view.sheetLayout = 'continuous'
-    p.view.sheetShowSketchChords = false
+    p.view.sheetShowSketchChords = true
     p.title = 'Chords'
     p.harmonySketch = [
       {
@@ -233,6 +241,38 @@ describe('sheetScoreExport', () => {
     await exportSheetPdfVector(p)
     expect(exportedSvg?.querySelector('[data-sheet-chord-marks]')).toBeTruthy()
     expect(downloadBlob.mock.calls[0]![1]).toBe('Chords-vector.pdf')
+  })
+
+  it('draws title above the page bitmap for print images', async () => {
+    const p = createEmptyTagRollProject()
+    p.view.sheetLayout = 'page'
+    p.view.sheetPageWidthIn = 8.5
+    p.view.sheetPageHeightIn = 11
+    p.view.sheetPageDpi = 96
+    p.title = 'Print Title'
+    p.composer = 'Composer Name'
+    renderVexSheetScore.mockImplementation(async (opts: { host: HTMLElement }) =>
+      stubLayout(opts.host, {
+        width: 816,
+        height: 1056,
+        pages: [{ index: 0, y: 0, width: 816, height: 1056 }],
+      }),
+    )
+    const { buildSheetPrintPageImages } = await import('./sheetScoreExport')
+    const pages = await buildSheetPrintPageImages(p)
+    expect(pages).toHaveLength(1)
+    expect(lastCtx?.fillText).toHaveBeenCalled()
+    expect(lastCtx?.drawImage).toHaveBeenCalled()
+    const drawOrder = (lastCtx!.drawImage as ReturnType<typeof vi.fn>).mock
+      .invocationCallOrder[0]!
+    const titleOrder = (lastCtx!.fillText as ReturnType<typeof vi.fn>).mock
+      .invocationCallOrder[0]!
+    expect(titleOrder).toBeGreaterThan(drawOrder)
+    expect(
+      (lastCtx!.fillText as ReturnType<typeof vi.fn>).mock.calls.some(
+        (c) => c[0] === 'Print Title',
+      ),
+    ).toBe(true)
   })
 
   it('exports 300 DPI raster PDF for page layout', async () => {

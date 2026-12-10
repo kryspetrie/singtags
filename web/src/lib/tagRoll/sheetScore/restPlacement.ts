@@ -175,6 +175,11 @@ type RestPickOpts = {
    * Combined with escape-above/below the other voice.
    */
   preferDegree?: number
+  /**
+   * User Edit-layout override — wins over auto prefer/escape for the key.
+   * Horizontal xShift still follows collision against occupants.
+   */
+  forcedDegree?: number
 }
 
 /**
@@ -219,6 +224,7 @@ export function nearbySameVoiceDegree(
 /**
  * Pick rest staff position + optional L/R nudge.
  * Escapes above other-voice notes for stem-up (tenor), below for stem-down.
+ * {@link RestPickOpts.forcedDegree} (user override) wins for the staff key.
  */
 export function pickRestPlacement(opts: RestPickOpts): RestPlacement {
   const end = opts.startTick + Math.max(1, opts.durationTicks)
@@ -231,6 +237,21 @@ export function pickRestPlacement(opts: RestPickOpts): RestPlacement {
   const kind = opts.durationKind ?? 'other'
   const clearance = restClearance(kind)
   const fallbackDef = defaultRestDegree(opts.clef, opts.stemUp, kind)
+
+  if (opts.forcedDegree != null && Number.isFinite(opts.forcedDegree)) {
+    const deg = Math.round(opts.forcedDegree)
+    const key = degreeToVexKey(deg)
+    let minDist = Number.POSITIVE_INFINITY
+    for (const o of occupied) minDist = Math.min(minDist, Math.abs(o - deg))
+    const score = restCollisionScore(deg, occupied, clearance)
+    const needX = occupied.size > 0 && (score > 0 || minDist <= clearance + 1)
+    const xShift = needX
+      ? opts.stemUp
+        ? -REST_X_NUDGE_PX
+        : REST_X_NUDGE_PX
+      : 0
+    return { key, xShift }
+  }
 
   let prefer = opts.preferDegree ?? fallbackDef
   if (occupied.size) {

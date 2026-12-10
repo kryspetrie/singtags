@@ -117,6 +117,7 @@ import {
   SHEET_SCORE_SCALE_MIN,
   SHEET_SCORE_SCALE_MAX,
 } from './sheetFormat'
+import { normalizeSheetRestLayout } from './sheetRestMarks'
 import {
   normalizeSheetChordMarkLayout,
   normalizeSheetMeasureLayout,
@@ -454,6 +455,8 @@ export function normalizeTagRollView(raw: unknown, parts: TagRollPart[]): TagRol
       TAG_ROLL_DEFAULT_VIEW.sheetRampBandScale,
     ),
     sheetChordMarkLayout: normalizeSheetChordMarkLayout(o.sheetChordMarkLayout),
+    sheetLyricMarkLayout: normalizeSheetChordMarkLayout(o.sheetLyricMarkLayout),
+    sheetRestLayout: normalizeSheetRestLayout(o.sheetRestLayout),
     sheetMeasureLayout: normalizeSheetMeasureLayout(o.sheetMeasureLayout),
     sheetAutoFixOverlaps: o.sheetAutoFixOverlaps === true,
     sheetShowEngravedHeader:

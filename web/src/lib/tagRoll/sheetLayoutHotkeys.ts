@@ -63,6 +63,15 @@ export function resolveSheetLayoutHotkey(
   const mod = !!(ev.metaKey || ev.ctrlKey)
   const step = ev.shiftKey ? 4 : 1
 
+  // Delete clears selected measure customizations even if a mark is also selected
+  // (Layout lane click → Delete). Mark offsets still reset via double-click / Reset.
+  if (
+    ctx.measuresSelected &&
+    (ev.key === 'Backspace' || ev.key === 'Delete')
+  ) {
+    return { type: 'clearMeasureTweaks' }
+  }
+
   if (ctx.markSelected) {
     if (ev.key === 'ArrowUp') return { type: 'nudgeMark', dx: 0, dy: -step }
     if (ev.key === 'ArrowDown') return { type: 'nudgeMark', dx: 0, dy: step }
@@ -86,9 +95,6 @@ export function resolveSheetLayoutHotkey(
       field: ev.altKey ? 'exprOffsetY' : 'chordOffsetY',
       delta: step,
     }
-  }
-  if (ev.key === 'Backspace' || ev.key === 'Delete') {
-    return { type: 'clearMeasureTweaks' }
   }
   if (mod && ev.key.toLowerCase() === 'c') return { type: 'copyMeasureTweaks' }
   if (mod && ev.key.toLowerCase() === 'x') return { type: 'cutMeasureTweaks' }

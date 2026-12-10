@@ -321,7 +321,7 @@ function onCustomKeydown(e: KeyboardEvent): void {
     <p class="hint">
       {{
         straight
-          ? 'Show and nudge each part’s straight lyric lane (chords lift with above-staff shift).'
+          ? 'Show and nudge each part’s straight lyric lane (chords lift with above-staff shift). In Edit layout, drag individual syllables.'
           : 'Show and move each part’s lyric line below its staff.'
       }}
     </p>

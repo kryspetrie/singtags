@@ -7,6 +7,11 @@ import { midiToMusicXmlPitch } from '../midiPitch'
 import type { TagRollProject } from '../types'
 import { mapTicksToDuration, type NoteDurationType } from './durationMap'
 import {
+  resolveRestLayoutDegree,
+  restMarkKey,
+  type SheetRestLayout,
+} from '../sheetRestMarks'
+import {
   nearbySameVoiceDegree,
   pickRestPlacement,
   restDurationKind,
@@ -24,6 +29,7 @@ import {
   attachNoteDots,
   connectSheetTie,
   type SheetTieAnchor,
+  type SheetTieCreated,
 } from './sheetRhythmMarks'
 import { applySheetStemLength } from './sheetStemLength'
 import type { SheetClefKind, SheetStaffSpec } from './types'
@@ -40,6 +46,10 @@ export type PlacedTickable = {
   lyric?: string
   voice?: 1 | 2
   partId?: string
+  /** Set when this tickable is a rest (for Edit-layout hit boxes). */
+  restKey?: string
+  durationTicks?: number
+  restDegree?: number
 }
 
 export function vexDuration(type: NoteDurationType, isRest: boolean): string {
@@ -97,6 +107,8 @@ export function buildVoiceNotes(
   spellFor?: (writtenMidi: number, tick: number) => SpelledPitch,
   systemIndex = 0,
   lyricFontWeight = 'normal',
+  restLayouts?: Readonly<Record<string, SheetRestLayout>>,
+  createdTies?: SheetTieCreated[],
 ): StaveNote[] {
   const clef = vexNoteClef(staff.clef)
   const notes: StaveNote[] = []
@@ -105,7 +117,11 @@ export function buildVoiceNotes(
     const isRest = e.concertMidi == null
     let keys: string[]
     let restXShift = 0
+    let restKey: string | undefined
+    let restDegree: number | undefined
     if (isRest) {
+      restKey = restMarkKey(e.partId, e.startTick, e.durationTicks)
+      const forcedDegree = resolveRestLayoutDegree(restLayouts, restKey)
       const preferDegree = nearbySameVoiceDegree(
         events, e.startTick, e.durationTicks, clefFamily, staff.kind, flatsFor(e.startTick),
       )
@@ -114,11 +130,13 @@ export function buildVoiceNotes(
         startTick: e.startTick, durationTicks: e.durationTicks,
         occupants: restOccupants, durationKind: restDurationKind(e.duration.type),
         ...(preferDegree != null ? { preferDegree } : {}),
+        ...(forcedDegree != null ? { forcedDegree } : {}),
       })
       keys = [place.key]
       restXShift = place.xShift
+      restDegree = vexKeyToDegree(place.key)
       placedRestsOut.push({
-        startTick: e.startTick, durationTicks: e.durationTicks, degree: vexKeyToDegree(place.key),
+        startTick: e.startTick, durationTicks: e.durationTicks, degree: restDegree,
       })
     } else {
       const written = concertToWrittenMidi(e.concertMidi!, clefFamily, staff.kind)
@@ -149,6 +167,7 @@ export function buildVoiceNotes(
       e.tieStop,
       systemIndex,
       stemUp,
+      createdTies,
     )
     const showPartLyric = showLyrics && lyricPartOn(e.partId)
     const parsed: ParsedLyricSyllable | null =
@@ -187,6 +206,13 @@ export function buildVoiceNotes(
       voice,
       partId: e.partId,
       ...(e.sourceNoteId ? { sourceNoteId: e.sourceNoteId } : {}),
+      ...(isRest && restKey
+        ? {
+            restKey,
+            durationTicks: e.durationTicks,
+            restDegree,
+          }
+        : {}),
       // Straight lanes re-parse from raw lyric (keep hyphen / extender tokens).
       ...(showPartLyric && e.lyric && !e.tieStop && straightLyrics
         ? { lyric: e.lyric }
@@ -207,9 +233,20 @@ export function fillMeasureIfEmpty(
   restOccupants: readonly RestOccupant[],
   placedRestsOut: RestOccupant[],
   placedOut: PlacedTickable[],
+  opts?: {
+    partId?: string
+    restLayouts?: Readonly<Record<string, SheetRestLayout>>
+  },
 ): StaveNote[] {
   if (notes.length) return notes
   const mapped = mapTicksToDuration(measureTicksCount, ppq)
+  const partId = opts?.partId ?? ''
+  const restKey = partId
+    ? restMarkKey(partId, measureStartTick, measureTicksCount)
+    : undefined
+  const forcedDegree = restKey
+    ? resolveRestLayoutDegree(opts?.restLayouts, restKey)
+    : undefined
   const place = pickRestPlacement({
     clef: clef as 'treble' | 'bass',
     stemUp,
@@ -217,11 +254,13 @@ export function fillMeasureIfEmpty(
     durationTicks: measureTicksCount,
     occupants: restOccupants,
     durationKind: restDurationKind(mapped.type),
+    ...(forcedDegree != null ? { forcedDegree } : {}),
   })
+  const degree = vexKeyToDegree(place.key)
   placedRestsOut.push({
     startTick: measureStartTick,
     durationTicks: measureTicksCount,
-    degree: vexKeyToDegree(place.key),
+    degree,
   })
   const note = factory.StaveNote({
     keys: [place.key],
@@ -232,6 +271,14 @@ export function fillMeasureIfEmpty(
   })
   if (mapped.dots > 0) attachNoteDots(note, mapped.dots)
   if (place.xShift) note.setXShift(place.xShift)
-  placedOut.push({ tick: measureStartTick, note, preferAnchor: false })
+  placedOut.push({
+    tick: measureStartTick,
+    note,
+    preferAnchor: false,
+    ...(partId ? { partId } : {}),
+    ...(restKey
+      ? { restKey, durationTicks: measureTicksCount, restDegree: degree }
+      : {}),
+  })
   return [note]
 }

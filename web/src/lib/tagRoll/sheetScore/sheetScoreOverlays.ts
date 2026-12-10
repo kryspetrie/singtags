@@ -3,6 +3,8 @@
  */
 import type { StaveNote } from 'vexflow'
 import type { resolveMelodyPasses } from '../melodyPass'
+import { isPartAudible } from '../mix'
+import type { TagRollPartMix } from '../types'
 
 /** Display-scale the VexFlow SVG so glyphs track stave geometry (viewBox zoom). */
 export function applySvgSizeScale(
@@ -28,6 +30,63 @@ export type OverlayPlaced = {
   note: StaveNote
   preferAnchor: boolean
   sourceNoteId?: string
+  partId?: string
+}
+
+type TieStamp = { tie: { getSVGElement?: (suffix?: string) => Element | undefined }; partId: string }
+
+/**
+ * Stamp `data-part-id` on notes plus beams / tuplets / ties so mute styles
+ * grey ornamentation with the owning part (those live in sibling SVG groups).
+ */
+export function stampSheetPartIdsOnNotes(
+  placed: readonly OverlayPlaced[],
+  ties: readonly TieStamp[] = [],
+): void {
+  const seenBeams = new Set<object>()
+  const seenTuplets = new Set<object>()
+  for (const p of placed) {
+    if (!p.partId) continue
+    const el = p.note.getSVGElement?.() as Element | undefined | null
+    if (el) el.setAttribute('data-part-id', p.partId)
+
+    const note = p.note as StaveNote & {
+      getBeam?: () => { getSVGElement?: (suffix?: string) => Element | undefined } | undefined
+      getTuplet?: () => { getSVGElement?: (suffix?: string) => Element | undefined } | undefined
+    }
+    const beam = note.getBeam?.()
+    if (beam && !seenBeams.has(beam)) {
+      seenBeams.add(beam)
+      const bel = beam.getSVGElement?.() as Element | undefined | null
+      if (bel) bel.setAttribute('data-part-id', p.partId)
+    }
+    const tuplet = note.getTuplet?.()
+    if (tuplet && !seenTuplets.has(tuplet)) {
+      seenTuplets.add(tuplet)
+      const tel = tuplet.getSVGElement?.() as Element | undefined | null
+      if (tel) tel.setAttribute('data-part-id', p.partId)
+    }
+  }
+  for (const { tie, partId } of ties) {
+    if (!partId) continue
+    const el = tie.getSVGElement?.() as Element | undefined | null
+    if (el) el.setAttribute('data-part-id', partId)
+  }
+}
+
+/**
+ * Grey out notes / lyrics / marks for parts that are not audible in the mix
+ * (mute, or silenced by another part’s solo). Editor-only focus aid.
+ */
+export function applySheetPartMuteStyles(
+  host: HTMLElement,
+  mix: readonly TagRollPartMix[],
+): void {
+  for (const node of host.querySelectorAll('[data-part-id]')) {
+    const partId = node.getAttribute('data-part-id')
+    if (!partId) continue
+    node.classList.toggle('sheet-part-muted', !isPartAudible(partId, mix))
+  }
 }
 
 export function noteheadPoint(note: StaveNote): { x: number; y: number } | null {
@@ -93,11 +152,17 @@ function staffTopY(note: StaveNote): number | null {
 /** Multiplication sign (U+00D7), not alphabetic X. */
 const CROSSOVER_MARK = '\u00D7'
 
-function appendCrossoverMark(svg: SVGSVGElement, cx: number, cy: number): void {
+function appendCrossoverMark(
+  svg: SVGSVGElement,
+  cx: number,
+  cy: number,
+  partId?: string,
+): void {
   const ns = 'http://www.w3.org/2000/svg'
   const text = document.createElementNS(ns, 'text')
   text.setAttribute('class', 'sheet-crossover-x')
   text.setAttribute('data-sheet-crossover', '1')
+  if (partId) text.setAttribute('data-part-id', partId)
   text.setAttribute('x', String(cx))
   text.setAttribute('y', String(cy))
   text.setAttribute('text-anchor', 'middle')
@@ -129,6 +194,6 @@ export function drawCrossoverMarks(
     if (!head) continue
     const top = staffTopY(p.note)
     const above = top == null ? head.y : Math.min(head.y, top)
-    appendCrossoverMark(svg, head.x, above - 10)
+    appendCrossoverMark(svg, head.x, above - 10, p.partId)
   }
 }

@@ -1,6 +1,7 @@
 /**
  * Embed VexFlow SMuFL / text fonts into an SVG so offscreen rasterization and
- * PDF export keep noteheads, clefs, and lyrics (V5 draws glyphs as <text>).
+ * PDF export keep noteheads, clefs, lyrics, and chord labels (V5 draws glyphs
+ * as <text>).
  */
 import { Font } from 'vexflow'
 import {
@@ -9,7 +10,10 @@ import {
   vexMusicFontName,
   vexTextFontName,
 } from './sheetFonts'
-import { configureSheetFontHost } from './sheetFontAssets'
+import {
+  configureSheetFontHost,
+  sheetTextFontBoldWoffUrl,
+} from './sheetFontAssets'
 import type { TagRollProject } from './types'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -25,27 +29,31 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(binary)
 }
 
-async function fetchFontDataUrl(fontName: string): Promise<string | null> {
-  configureSheetFontHost()
-  const url = Font.getURLForFont(fontName)
-  if (!url) return null
+async function fetchUrlDataUrl(url: string): Promise<string | null> {
   const res = await fetch(url)
   if (!res.ok) {
-    throw new Error(`Failed to load sheet font “${fontName}” (${res.status})`)
+    throw new Error(`Failed to load sheet font (${res.status})`)
   }
   const buf = await res.arrayBuffer()
   const mime = url.toLowerCase().includes('.otf') ? 'font/otf' : 'font/woff2'
   return `data:${mime};charset=utf-8;base64,${arrayBufferToBase64(buf)}`
 }
 
-function fontDataUrl(fontName: string): Promise<string | null> {
-  let pending = dataUrlCache.get(fontName)
+async function fetchFontDataUrl(fontName: string): Promise<string | null> {
+  configureSheetFontHost()
+  const url = Font.getURLForFont(fontName)
+  if (!url) return null
+  return fetchUrlDataUrl(url)
+}
+
+function fontDataUrl(cacheKey: string, loader: () => Promise<string | null>): Promise<string | null> {
+  let pending = dataUrlCache.get(cacheKey)
   if (!pending) {
-    pending = fetchFontDataUrl(fontName).catch((err) => {
-      dataUrlCache.delete(fontName)
+    pending = loader().catch((err) => {
+      dataUrlCache.delete(cacheKey)
       throw err
     })
-    dataUrlCache.set(fontName, pending)
+    dataUrlCache.set(cacheKey, pending)
   }
   return pending
 }
@@ -58,9 +66,19 @@ export function sheetExportFontNames(project: TagRollProject): string[] {
   return [...new Set([music, text, 'Academico'])]
 }
 
+function fontFaceRule(
+  family: string,
+  src: string,
+  weight: string,
+): string {
+  const safe = family.replace(/'/g, "\\'")
+  const format = src.includes('font/otf') ? 'opentype' : 'woff2'
+  return `@font-face{font-family:'${safe}';src:url(${JSON.stringify(src)}) format('${format}');font-style:normal;font-weight:${weight};font-display:block;}`
+}
+
 /**
  * Inject `@font-face` rules (base64 woff2) into the SVG so a serialized
- * SVG→Image rasterization can resolve SMuFL glyphs.
+ * SVG→Image rasterization can resolve SMuFL glyphs and Format text (incl. bold).
  */
 export async function injectSheetExportFonts(
   svg: SVGSVGElement,
@@ -69,13 +87,18 @@ export async function injectSheetExportFonts(
   svg.querySelector('[data-sheet-export-fonts]')?.remove()
   const rules: string[] = []
   for (const name of sheetExportFontNames(project)) {
-    const src = await fontDataUrl(name)
+    const src = await fontDataUrl(`face:${name}:400`, () => fetchFontDataUrl(name))
     if (!src) continue
-    const family = name.replace(/'/g, "\\'")
-    const format = src.includes('font/otf') ? 'opentype' : 'woff2'
-    rules.push(
-      `@font-face{font-family:'${family}';src:url(${JSON.stringify(src)}) format('${format}');font-style:normal;font-weight:400;font-display:block;}`,
-    )
+    rules.push(fontFaceRule(name, src, '400'))
+    const boldUrl = sheetTextFontBoldWoffUrl(name)
+    if (boldUrl) {
+      try {
+        const boldSrc = await fontDataUrl(`url:${boldUrl}`, () => fetchUrlDataUrl(boldUrl))
+        if (boldSrc) rules.push(fontFaceRule(name, boldSrc, '700'))
+      } catch {
+        /* regular face still usable */
+      }
+    }
   }
   if (!rules.length) return
   const defs = document.createElementNS(SVG_NS, 'defs')

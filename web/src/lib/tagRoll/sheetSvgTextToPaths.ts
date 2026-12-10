@@ -81,7 +81,7 @@ export function resolveFontForContent(
     const font = loaded.get(family)
     if (font && fontCoversText(font, content)) return font
   }
-  // Last resort (chord-mark Georgia / unknown stacks): any loaded face.
+  // Last resort (unknown stacks): any loaded Format text face.
   return loaded.get('Academico') ?? loaded.get('Bravura') ?? loaded.values().next().value ?? null
 }
 
