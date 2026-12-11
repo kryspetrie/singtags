@@ -151,12 +151,15 @@ export function proposeSheetMeasureOverlapFixes(
       const kinds = new Set([a.kind, b.kind])
       for (const mi of measures) {
         if (kinds.has('chord') && kinds.has('expr')) {
-          // Prefer lifting expression band above chords.
-          bump(exprLift, mi, need)
+          // Keep expr between staff/lyrics and chords — lift chords instead.
+          bump(chordLift, mi, need)
         } else if (kinds.has('chord') && (kinds.has('staff') || kinds.has('lyric'))) {
           bump(chordLift, mi, need)
-        } else if (kinds.has('expr') && (kinds.has('staff') || kinds.has('lyric'))) {
+        } else if (kinds.has('expr') && kinds.has('staff')) {
           bump(exprLift, mi, need)
+        } else if (kinds.has('expr') && kinds.has('lyric')) {
+          // Fermatas sit near the staff; straight-lyric layout lifts syllables
+          // above them. Do not push expr into the chord band here.
         } else if (kinds.has('chord')) {
           bump(chordLift, mi, need)
         } else if (kinds.has('expr')) {

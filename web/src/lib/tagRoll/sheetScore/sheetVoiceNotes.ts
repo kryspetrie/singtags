@@ -31,6 +31,10 @@ import {
   type SheetTieAnchor,
   type SheetTieCreated,
 } from './sheetRhythmMarks'
+import {
+  rememberRestKeyLine,
+  rememberRestOrientation,
+} from './sheetMultiVoiceRests'
 import { applySheetStemLength } from './sheetStemLength'
 import type { SheetClefKind, SheetStaffSpec } from './types'
 import { concertToWrittenMidi } from './writtenPitch'
@@ -109,10 +113,16 @@ export function buildVoiceNotes(
   lyricFontWeight = 'normal',
   restLayouts?: Readonly<Record<string, SheetRestLayout>>,
   createdTies?: SheetTieCreated[],
+  /**
+   * Cross-measure melisma flags (partId:voice → still extending via ties).
+   * Shared like {@link openTies} so "_" continues across barlines.
+   */
+  lyricTieMelisma?: Map<string, boolean>,
 ): StaveNote[] {
   const clef = vexNoteClef(staff.clef)
   const notes: StaveNote[] = []
   let lyricOpen = false
+  const melismaKey = (partId: string) => `${partId}:${voice}`
   for (const e of events) {
     const isRest = e.concertMidi == null
     let keys: string[]
@@ -122,13 +132,23 @@ export function buildVoiceNotes(
     if (isRest) {
       restKey = restMarkKey(e.partId, e.startTick, e.durationTicks)
       const forcedDegree = resolveRestLayoutDegree(restLayouts, restKey)
-      const preferDegree = nearbySameVoiceDegree(
-        events, e.startTick, e.durationTicks, clefFamily, staff.kind, flatsFor(e.startTick),
-      )
+      const durationKind = restDurationKind(e.duration.type)
+      // Half/whole use fixed voice lanes inside pickRestPlacement — skip note chase.
+      const preferDegree =
+        durationKind === 'other'
+          ? nearbySameVoiceDegree(
+              events,
+              e.startTick,
+              e.durationTicks,
+              clefFamily,
+              staff.kind,
+              flatsFor(e.startTick),
+            )
+          : undefined
       const place = pickRestPlacement({
         clef: clef as 'treble' | 'bass', stemUp,
         startTick: e.startTick, durationTicks: e.durationTicks,
-        occupants: restOccupants, durationKind: restDurationKind(e.duration.type),
+        occupants: restOccupants, durationKind,
         ...(preferDegree != null ? { preferDegree } : {}),
         ...(forcedDegree != null ? { forcedDegree } : {}),
       })
@@ -138,6 +158,7 @@ export function buildVoiceNotes(
       placedRestsOut.push({
         startTick: e.startTick, durationTicks: e.durationTicks, degree: restDegree,
       })
+      lyricTieMelisma?.delete(melismaKey(e.partId))
     } else {
       const written = concertToWrittenMidi(e.concertMidi!, clefFamily, staff.kind)
       const spelled = spellFor?.(written, e.startTick) ?? null
@@ -148,11 +169,17 @@ export function buildVoiceNotes(
       duration: vexDuration(e.duration.type, isRest),
       dots: e.duration.dots || undefined,
       clef,
-      stemDirection: isRest ? undefined : stemUp ? Stem.UP : Stem.DOWN,
+      // Rests need voice stem direction so VexFlow format classifies upper/lower.
+      stemDirection: stemUp ? Stem.UP : Stem.DOWN,
       autoStem: false,
     })
     if (e.duration.dots > 0) attachNoteDots(note, e.duration.dots)
     if (restXShift) note.setXShift(restXShift)
+    if (isRest) {
+      const dk = restDurationKind(e.duration.type)
+      rememberRestKeyLine(note)
+      rememberRestOrientation(note, stemUp, dk)
+    }
     if (!isRest) applySheetStemLength(note, stemLength)
     if (noteColors && !isRest && e.isMelody) {
       note.setStyle({ strokeStyle: MELODY_NOTE_STROKE })
@@ -170,25 +197,46 @@ export function buildVoiceNotes(
       createdTies,
     )
     const showPartLyric = showLyrics && lyricPartOn(e.partId)
-    const parsed: ParsedLyricSyllable | null =
-      showPartLyric && e.lyric && !e.tieStop
-        ? parseLyricSyllable(e.lyric, lyricOpen)
-        : null
+    // Authored lyric on first piece; "_" on each tied continuation of that syllable.
+    let placedLyric: string | undefined
+    if (showPartLyric && !isRest) {
+      const mKey = melismaKey(e.partId)
+      if (e.lyric && !e.tieStop) {
+        placedLyric = e.lyric
+        if (e.tieStart) lyricTieMelisma?.set(mKey, true)
+        else lyricTieMelisma?.delete(mKey)
+      } else if (e.tieStop && lyricTieMelisma?.get(mKey)) {
+        placedLyric = '_'
+        if (!e.tieStart) lyricTieMelisma.delete(mKey)
+      }
+    }
+    const parsed: ParsedLyricSyllable | null = placedLyric
+      ? parseLyricSyllable(placedLyric, lyricOpen)
+      : null
     if (parsed) {
-      lyricOpen =
-        parsed.syllabic === 'begin' ||
-        parsed.syllabic === 'middle' ||
-        parsed.hyphenAfter ||
-        parsed.extendAfter
-      if (parsed.syllabic === 'end' || parsed.syllabic === 'single') {
-        lyricOpen = parsed.hyphenAfter || parsed.extendAfter
+      if (placedLyric === '_') {
+        // Melisma underscore: stay open only while the tie chain continues.
+        lyricOpen = !!e.tieStart
+      } else {
+        lyricOpen =
+          parsed.syllabic === 'begin' ||
+          parsed.syllabic === 'middle' ||
+          parsed.hyphenAfter ||
+          parsed.extendAfter ||
+          !!e.tieStart
+        if (parsed.syllabic === 'end' || parsed.syllabic === 'single') {
+          lyricOpen = parsed.hyphenAfter || parsed.extendAfter || !!e.tieStart
+        }
       }
     }
     // Annotation mode can't place a mid-gap dash — keep "-" on the syllable.
+    // Tied melisma is a straight-lane line only (no "_" annotation glyphs).
     const lyricText = parsed
-      ? parsed.hyphenAfter && parsed.text
-        ? `${parsed.text}-`
-        : parsed.text || undefined
+      ? parsed.syllabic === 'extend'
+        ? undefined
+        : parsed.hyphenAfter && parsed.text
+          ? `${parsed.text}-`
+          : parsed.text || undefined
       : undefined
     if (lyricText && !straightLyrics) {
       const ann = factory.Annotation({ text: lyricText, vJustify: 'bottom' })
@@ -214,8 +262,8 @@ export function buildVoiceNotes(
           }
         : {}),
       // Straight lanes re-parse from raw lyric (keep hyphen / extender tokens).
-      ...(showPartLyric && e.lyric && !e.tieStop && straightLyrics
-        ? { lyric: e.lyric }
+      ...(showPartLyric && placedLyric && straightLyrics
+        ? { lyric: placedLyric }
         : {}),
     })
   }
@@ -267,10 +315,16 @@ export function fillMeasureIfEmpty(
     duration: vexDuration(mapped.type, true),
     dots: mapped.dots || undefined,
     clef,
+    stemDirection: stemUp ? Stem.UP : Stem.DOWN,
     autoStem: false,
   })
   if (mapped.dots > 0) attachNoteDots(note, mapped.dots)
   if (place.xShift) note.setXShift(place.xShift)
+  {
+    const dk = restDurationKind(mapped.type)
+    rememberRestKeyLine(note)
+    rememberRestOrientation(note, stemUp, dk)
+  }
   placedOut.push({
     tick: measureStartTick,
     note,

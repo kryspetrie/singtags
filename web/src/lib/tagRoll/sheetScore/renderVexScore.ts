@@ -2,6 +2,7 @@
  * Render Tag Studio sheet via VexFlow (Bravura) — continuous horizontal systems.
  */
 import {
+  BarlineType,
   Factory,
   StaveModifierPosition,
   StaveNote,
@@ -37,7 +38,7 @@ import {
   sheetPageHeightPx,
   sheetPageWidthPx,
 } from '../sheetPage'
-import { measureTicks } from '../tempoMap'
+import { isRampStickyMarker, measureTicks } from '../tempoMap'
 import { melodyPartAtTick, resolveMelodyPasses } from '../melodyPass'
 import type {
   TagRollProject,
@@ -85,6 +86,17 @@ import {
   straightLyricStaveGapExtra,
   type StraightLyricLaidOut,
 } from './sheetLyricLanes'
+import {
+  SHEET_FERMATA_ABOVE_STAFF_PX,
+  SHEET_FERMATA_AVOID_INK_EM,
+  SHEET_FERMATA_MARK_HEIGHT_PX,
+  type SheetFermataAnchor,
+} from '../sheetChordMarks'
+import {
+  collectFermataAnchorsUnit,
+  fermataAvoidBoxUnit,
+  scaleFermataAnchors,
+} from './sheetFermataAnchors'
 import type { SheetMarkLayoutOffset } from '../sheetMarkLayout'
 import {
   collectRestLaidOut,
@@ -189,6 +201,11 @@ export type VexScoreLayoutResult = {
   lyricLaidOut: StraightLyricLaidOut[]
   /** Rests in unit space (pre–SVG size scale) for Edit-layout hit targets. */
   restLaidOut: RestLaidOut[]
+  /**
+   * Fermata stem tip anchors in paint space (matches tickToPoint scale).
+   * Overlay top = stemTopY − hairline; x centers on the note.
+   */
+  fermataAnchors: SheetFermataAnchor[]
   /** Inverse hit-test for playhead scrub. */
   pointToTick: (x: number, y: number) => number
 }
@@ -618,28 +635,38 @@ export async function renderVexSheetScore(opts: {
     detectSegments: opts.chordDetectSegments,
     forceInclude: opts.chordForceInclude,
   })
-  // rit. / accel. sit above the system's chord marks, so the top of that system needs
-  // extra room (otherwise the dashed line and label land on the notes).
+  // Expr / rit / tempo sit between staff (and lyrics) and chords. Chord clearance
+  // already includes that lane when chords are present; still reserve a floor when
+  // a system has marks but little/no chord headroom.
   const systemOfTick = (tick: number): number => {
     const mi = Math.min(measureCount - 1, Math.max(0, Math.floor(tick / mLen)))
     return places.find((p) => p.mi === mi)?.systemIndex ?? 0
   }
-  const rampSystems = new Set<number>()
+  const exprSystems = new Set<number>()
   for (const ex of project.expressions ?? []) {
-    if (ex.kind === 'rit' || ex.kind === 'accel') rampSystems.add(systemOfTick(ex.startTick))
+    if (ex.kind === 'rit' || ex.kind === 'accel') {
+      exprSystems.add(systemOfTick(ex.startTick))
+    } else if (ex.kind === 'fermata') {
+      exprSystems.add(systemOfTick(ex.tick))
+    }
+  }
+  for (const m of project.tempoMarkers ?? []) {
+    if (isRampStickyMarker(m.id)) continue
+    exprSystems.add(systemOfTick(m.tick))
   }
   const systemCountForClearance = Math.max(
     chordClearance.length,
-    ...[...rampSystems].map((si) => si + 1),
+    ...[...exprSystems].map((si) => si + 1),
+    1,
   )
   const rampBandScale = Math.max(
     0.5,
     Math.min(2.5, project.view.sheetRampBandScale ?? 1),
   )
   const exprLift = Math.max(0, -(project.view.sheetExprOffsetY ?? 0)) / Math.max(1e-6, sizeScale)
+  const exprBandFloor = SHEET_RAMP_BAND * rampBandScale
   const systemClearance = Array.from({ length: systemCountForClearance }, (_, si) =>
-    (chordClearance[si] ?? 0) +
-      (rampSystems.has(si) ? SHEET_RAMP_BAND * rampBandScale : 0) +
+    Math.max(chordClearance[si] ?? 0, exprSystems.has(si) ? exprBandFloor : 0) +
       exprLift,
   )
   stackSheetSystems(places, {
@@ -686,6 +713,8 @@ export async function renderVexSheetScore(opts: {
   const placedByMeasure: PlacedTickable[][] = []
   /** Open tie starts awaiting a stop (across measures). */
   const openTies = new Map<string, SheetTieAnchor>()
+  /** Lyric melisma "_" across barline-tied continuations (keyed like openTies). */
+  const lyricTieMelisma = new Map<string, boolean>()
   /** Drawn ties — stamped with part id after SVG paint for mute greying. */
   const createdTies: SheetTieCreated[] = []
   /** Last key signature drawn on each system (accidentals follow the printed key). */
@@ -770,6 +799,7 @@ export async function renderVexSheetScore(opts: {
           lyricWeightAnn,
           opts.restLayouts,
           createdTies,
+          lyricTieMelisma,
         )
         notes = fillMeasureIfEmpty(
           factory,
@@ -871,6 +901,10 @@ export async function renderVexSheetScore(opts: {
       } else if (drawKeySig) {
         stave.addKeySignature(printedKey)
       }
+      // Final measure: terminal (thin + thick) barline.
+      if (mi === measureCount - 1) {
+        stave.setEndBarType(BarlineType.END)
+      }
     }
 
     // System bracket + left bar at each system start.
@@ -913,6 +947,37 @@ export async function renderVexSheetScore(opts: {
   })
   const placedFlat = placedByMeasure.flat()
   // Straight lyric lanes under notes; HTML chord/expr overlays stay on top.
+  // Fermatas hug stem tips — lift colliding above-staff syllables over them.
+  const fermataTicks = (project.expressions ?? [])
+    .filter((ex) => ex.kind === 'fermata')
+    .map((ex) => ex.tick)
+  const fermataAnchorsUnit = collectFermataAnchorsUnit(placedFlat, fermataTicks)
+  const anchoredTicks = new Set(fermataAnchorsUnit.map((a) => a.tick))
+  const avoidInkUnit = SHEET_FERMATA_MARK_HEIGHT_PX * SHEET_FERMATA_AVOID_INK_EM
+  const fermataAvoid = [
+    ...fermataAnchorsUnit.map((a) => fermataAvoidBoxUnit(a, avoidInkUnit)),
+    ...fermataTicks
+      .filter((tick) => !anchoredTicks.has(tick))
+      .map((tick) => {
+        const m =
+          measures.find((g) => tick >= g.startTick && tick < g.endTick) ??
+          measures.find((g) => tick === g.endTick) ??
+          measures[measures.length - 1]
+        if (!m) return null
+        const span = Math.max(1, m.endTick - m.startTick)
+        const u = (tick - m.startTick) / span
+        const x = m.noteStartX + u * Math.max(1, m.noteEndX - m.noteStartX)
+        const top = m.y - SHEET_FERMATA_ABOVE_STAFF_PX
+        const halfW = 24
+        return {
+          left: x - halfW,
+          right: x + halfW,
+          top,
+          bottom: top + avoidInkUnit,
+        }
+      })
+      .filter((b): b is NonNullable<typeof b> => b != null),
+  ]
   let lyricLaidOut: StraightLyricLaidOut[] = []
   if (straightLyrics) {
     lyricLaidOut = drawStraightLyricLanes(host, placedFlat, {
@@ -928,6 +993,7 @@ export async function renderVexSheetScore(opts: {
       maxBackshiftEm: opts.lyricBackshift ?? 1,
       markLayouts: opts.lyricMarkLayouts,
       sizeScale,
+      avoidAboveStaff: fermataAvoid,
     })
   } else if (showLyrics) {
     applyAnnotationLyricWeightStyle(host, {
@@ -952,6 +1018,7 @@ export async function renderVexSheetScore(opts: {
     }),
     lyricLaidOut,
     restLaidOut,
+    fermataAnchors: scaleFermataAnchors(fermataAnchorsUnit, sizeScale),
   }
 
 }

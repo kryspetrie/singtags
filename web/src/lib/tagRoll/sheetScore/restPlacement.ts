@@ -59,6 +59,16 @@ export function isKeyOnStaff(clef: 'treble' | 'bass', key: string): boolean {
   return d >= lo && d <= hi
 }
 
+/** True when degree is a staff line (not a space), within the five-line staff. */
+export function isDegreeOnStaffLine(
+  clef: 'treble' | 'bass',
+  degree: number,
+): boolean {
+  const { lo, hi } = staffDegreeRange(clef)
+  if (degree < lo || degree > hi) return false
+  return (degree - lo) % 2 === 0
+}
+
 export function noteDegreeFromConcert(
   concertMidi: number,
   clefFamily: TagRollClefFamily,
@@ -70,20 +80,41 @@ export function noteDegreeFromConcert(
   return diatonicIndex(step, octave)
 }
 
-/** Default rest degree for a voice / duration (engraving convention). */
-function defaultRestDegree(
+/**
+ * Fixed dual-voice rest lanes — half/whole/quarters on staff lines.
+ * Orientation (upper sit / lower hang) is a scaleY flip in
+ * {@link rememberRestOrientation} — lanes stay on the line.
+ * Same-tick dual-voice rests share one X (no rest–rest xShift).
+ */
+export function defaultRestDegree(
   clef: 'treble' | 'bass',
   stemUp: boolean,
   kind: RestDurationKind,
 ): number {
   if (clef === 'bass') {
-    if (kind === 'whole') return diatonicIndex('D', 3)
-    if (kind === 'half') return diatonicIndex('B', 2)
+    // Staff lines G2 B2 D3 F3 A3.
+    if (kind === 'whole') {
+      // Hang from 4th / 2nd line.
+      return stemUp ? diatonicIndex('F', 3) : diatonicIndex('B', 2)
+    }
+    if (kind === 'half') {
+      // Sit on 4th / 2nd line.
+      return stemUp ? diatonicIndex('F', 3) : diatonicIndex('B', 2)
+    }
+    // Quarters: top vs bottom line.
     return stemUp ? diatonicIndex('A', 3) : diatonicIndex('G', 2)
   }
-  if (kind === 'whole') return diatonicIndex('D', 5)
-  if (kind === 'half') return diatonicIndex('B', 4)
-  return stemUp ? diatonicIndex('E', 5) : diatonicIndex('G', 4)
+  // Treble staff lines E4 G4 B4 D5 F5.
+  if (kind === 'whole') {
+    // Hang from 4th / 2nd line.
+    return stemUp ? diatonicIndex('D', 5) : diatonicIndex('G', 4)
+  }
+  if (kind === 'half') {
+    // Sit on 4th / 2nd line.
+    return stemUp ? diatonicIndex('D', 5) : diatonicIndex('G', 4)
+  }
+  // Quarters: top vs bottom line.
+  return stemUp ? diatonicIndex('F', 5) : diatonicIndex('E', 4)
 }
 
 /**
@@ -130,22 +161,57 @@ export function restKeyCandidates(
   return all.map(degreeToVexKey)
 }
 
+/** Keep half/whole (and mild short-rest escapes) from flying onto ledgers. */
+function clampRestDegreeToStaff(
+  clef: 'treble' | 'bass',
+  degree: number,
+  kind: RestDurationKind,
+): number {
+  const { lo, hi } = staffDegreeRange(clef)
+  // Short rests may use one ledger; half/whole stay on the staff.
+  const pad = kind === 'other' ? 1 : 0
+  return Math.max(lo - pad, Math.min(hi + pad, Math.round(degree)))
+}
+
+/** Five staff-line degrees (never spaces). */
+export function staffLineDegrees(clef: 'treble' | 'bass'): number[] {
+  const { lo, hi } = staffDegreeRange(clef)
+  const out: number[] = []
+  for (let d = lo; d <= hi; d += 2) out.push(d)
+  return out
+}
+
 function restClearance(kind: RestDurationKind): number {
-  if (kind === 'whole' || kind === 'half') return 1
+  // Half/whole glyphs sit on/from a line — clear adjacent spaces/notes.
+  if (kind === 'whole' || kind === 'half') return 2
   return 2
 }
 
-function restCollisionScore(
+function restCollides(
   degree: number,
   occupied: ReadonlySet<number>,
   clearance: number,
-): number {
-  let score = 0
+): boolean {
   for (const o of occupied) {
-    const dist = Math.abs(o - degree)
-    if (dist <= clearance) score += clearance - dist + 1
+    if (Math.abs(o - degree) <= clearance) return true
   }
-  return score
+  return false
+}
+
+/**
+ * Time window for rest↔note collision. Whole rests are mid-bar visually.
+ */
+function restCollisionWindow(
+  startTick: number,
+  durationTicks: number,
+  kind: RestDurationKind,
+): { start: number; end: number } {
+  const dur = Math.max(1, durationTicks)
+  const end = startTick + dur
+  if (kind !== 'whole') return { start: startTick, end }
+  const mid = startTick + dur / 2
+  const half = Math.max(1, dur * 0.25)
+  return { start: mid - half, end: mid + half }
 }
 
 export function restDurationKind(type: string): RestDurationKind {
@@ -154,12 +220,9 @@ export function restDurationKind(type: string): RestDurationKind {
   return 'other'
 }
 
-/** Slight horizontal nudge when a rest still shares a column with a notehead. */
-export const REST_X_NUDGE_PX = 3.5
-
 export type RestPlacement = {
   key: string
-  /** Pixels; negative = left. Applied via StaveNote.setXShift. */
+  /** Always 0 — dual-voice rests stack on one X. */
   xShift: number
 }
 
@@ -172,13 +235,10 @@ type RestPickOpts = {
   durationKind?: RestDurationKind
   /**
    * Preferred staff degree from nearby same-voice notes (tenor lane, etc.).
-   * Combined with escape-above/below the other voice.
+   * Ignored for fixed lanes (kept for API compatibility).
    */
   preferDegree?: number
-  /**
-   * User Edit-layout override — wins over auto prefer/escape for the key.
-   * Horizontal xShift still follows collision against occupants.
-   */
+  /** User Edit-layout override — wins over auto lane for the key. */
   forcedDegree?: number
 }
 
@@ -222,98 +282,66 @@ export function nearbySameVoiceDegree(
 }
 
 /**
- * Pick rest staff position + optional L/R nudge.
- * Escapes above other-voice notes for stem-up (tenor), below for stem-down.
- * {@link RestPickOpts.forcedDegree} (user override) wins for the staff key.
+ * Pick rest staff position. Default voice lanes; escape vertically when a
+ * sounding note (or other rest) crowds the lane. Half/whole stay on staff
+ * lines. No horizontal nudge — dual-voice rests stack on one X.
  */
 export function pickRestPlacement(opts: RestPickOpts): RestPlacement {
-  const end = opts.startTick + Math.max(1, opts.durationTicks)
+  const kind = opts.durationKind ?? 'other'
+  if (opts.forcedDegree != null && Number.isFinite(opts.forcedDegree)) {
+    return { key: degreeToVexKey(Math.round(opts.forcedDegree)), xShift: 0 }
+  }
+
+  const window = restCollisionWindow(opts.startTick, opts.durationTicks, kind)
   const occupied = new Set<number>()
   for (const o of opts.occupants) {
     const oEnd = o.startTick + Math.max(1, o.durationTicks)
-    if (!spansOverlap(opts.startTick, end, o.startTick, oEnd)) continue
+    if (!spansOverlap(window.start, window.end, o.startTick, oEnd)) continue
     occupied.add(o.degree)
   }
-  const kind = opts.durationKind ?? 'other'
+
   const clearance = restClearance(kind)
-  const fallbackDef = defaultRestDegree(opts.clef, opts.stemUp, kind)
+  const def = defaultRestDegree(opts.clef, opts.stemUp, kind)
 
-  if (opts.forcedDegree != null && Number.isFinite(opts.forcedDegree)) {
-    const deg = Math.round(opts.forcedDegree)
-    const key = degreeToVexKey(deg)
-    let minDist = Number.POSITIVE_INFINITY
-    for (const o of occupied) minDist = Math.min(minDist, Math.abs(o - deg))
-    const score = restCollisionScore(deg, occupied, clearance)
-    const needX = occupied.size > 0 && (score > 0 || minDist <= clearance + 1)
-    const xShift = needX
-      ? opts.stemUp
-        ? -REST_X_NUDGE_PX
-        : REST_X_NUDGE_PX
-      : 0
-    return { key, xShift }
-  }
-
-  let prefer = opts.preferDegree ?? fallbackDef
-  if (occupied.size) {
-    let hi = -Infinity
-    let lo = Infinity
-    for (const o of occupied) {
-      if (o > hi) hi = o
-      if (o < lo) lo = o
-    }
-    // Stem-up (tenor): stay at/above the other voice — never drop under the lead.
-    // Stem-down (lead): stay at/below.
-    const escape = opts.stemUp ? hi + clearance + 1 : lo - clearance - 1
-    prefer = opts.stemUp ? Math.max(prefer, escape) : Math.min(prefer, escape)
-  }
-
-  const candidates = restKeyCandidates(opts.clef, opts.stemUp, kind, prefer)
-  const fallback = candidates[0] ?? (opts.clef === 'bass' ? 'd/3' : 'b/4')
-  const closestToPrefer = (): string => {
-    let best = fallback
-    let bestDist = Number.POSITIVE_INFINITY
-    for (const key of candidates) {
-      const dist = Math.abs(vexKeyToDegree(key) - prefer)
-      if (dist < bestDist) {
-        bestDist = dist
-        best = key
+  if (kind === 'half' || kind === 'whole') {
+    const lines = staffLineDegrees(opts.clef)
+    const ranked = [...lines].sort((a, b) => {
+      const da = Math.abs(a - def)
+      const db = Math.abs(b - def)
+      if (da !== db) return da - db
+      // Prefer further in the voice’s direction when distances tie.
+      return opts.stemUp ? b - a : a - b
+    })
+    for (const d of ranked) {
+      if (!restCollides(d, occupied, clearance)) {
+        return { key: degreeToVexKey(d), xShift: 0 }
       }
     }
-    return best
-  }
-  if (!occupied.size) return { key: closestToPrefer(), xShift: 0 }
-
-  let bestKey = fallback
-  let bestScore = Number.POSITIVE_INFINITY
-  let bestDist = Number.POSITIVE_INFINITY
-  let bestDir = -Infinity
-  for (const key of candidates) {
-    const deg = vexKeyToDegree(key)
-    const score = restCollisionScore(deg, occupied, clearance)
-    const dist = Math.abs(deg - prefer)
-    const dir = opts.stemUp ? deg : -deg
-    // Clear first, then near preferred lane, then further in escape direction.
-    const better =
-      score < bestScore ||
-      (score === bestScore && dist < bestDist) ||
-      (score === bestScore && dist === bestDist && dir > bestDir)
-    if (!better) continue
-    bestScore = score
-    bestKey = key
-    bestDist = dist
-    bestDir = dir
+    return { key: degreeToVexKey(def), xShift: 0 }
   }
 
-  const deg = vexKeyToDegree(bestKey)
-  let minDist = Number.POSITIVE_INFINITY
-  for (const o of occupied) minDist = Math.min(minDist, Math.abs(o - deg))
-  const needX = bestScore > 0 || minDist <= clearance + 1
-  const xShift = needX
-    ? opts.stemUp
-      ? -REST_X_NUDGE_PX
-      : REST_X_NUDGE_PX
-    : 0
-  return { key: bestKey, xShift }
+  // Quarters: on-staff degrees from the default lane, escape in voice direction.
+  const { lo, hi } = staffDegreeRange(opts.clef)
+  const candidates: number[] = []
+  for (let d = lo; d <= hi; d++) candidates.push(d)
+  candidates.sort((a, b) => {
+    const da = Math.abs(a - def)
+    const db = Math.abs(b - def)
+    if (da !== db) return da - db
+    return opts.stemUp ? b - a : a - b
+  })
+  for (const d of candidates) {
+    if (!restCollides(d, occupied, clearance)) {
+      return {
+        key: degreeToVexKey(clampRestDegreeToStaff(opts.clef, d, kind)),
+        xShift: 0,
+      }
+    }
+  }
+  return {
+    key: degreeToVexKey(clampRestDegreeToStaff(opts.clef, def, kind)),
+    xShift: 0,
+  }
 }
 
 /** Staff-key only (tests / callers that ignore horizontal nudge). */

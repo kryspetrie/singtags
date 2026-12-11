@@ -1122,4 +1122,64 @@ describe('renderVexSheetScore', () => {
     expect(pickSpan).toBeLessThan(fullSpan * 0.55)
     host.remove()
   }, 20000)
+
+  it('draws a continuous melisma line through tied lyric notes across a barline', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    p.lengthTicks = TAG_ROLL_PPQ * 8
+    const lead = p.parts.find((x) => x.name === 'Lead')!
+    // Starts on beat 4 of m0 and sustains through m1 → tied pieces.
+    p.notes = [
+      {
+        id: 'lene',
+        partId: lead.id,
+        midi: 60,
+        startTick: TAG_ROLL_PPQ * 3,
+        durationTicks: TAG_ROLL_PPQ * 5,
+        lyric: 'lene',
+      },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    await renderVexSheetScore({ host, project: p, pxPerBeat: 40 })
+    const lanes = [...host.querySelectorAll('.sheet-lyric-lane')].map(
+      (el) => el.textContent,
+    )
+    expect(lanes).toContain('lene')
+    expect(lanes.filter((t) => t === '_')).toHaveLength(0)
+    const ext = host.querySelector('.sheet-lyric-extender')
+    expect(ext).toBeTruthy()
+    const x1 = Number(ext!.getAttribute('x1'))
+    const x2 = Number(ext!.getAttribute('x2'))
+    expect(x2 - x1).toBeGreaterThan(40)
+    host.remove()
+  }, 20000)
+
+  it('places a terminal end barline on the final measure', async () => {
+    await ensureVexFonts()
+    const p = createEmptyTagRollProject()
+    p.lengthTicks = TAG_ROLL_PPQ * 4
+    const lead = p.parts.find((x) => x.name === 'Lead')!
+    p.notes = [
+      {
+        id: 'n',
+        partId: lead.id,
+        midi: 60,
+        startTick: 0,
+        durationTicks: TAG_ROLL_PPQ * 4,
+      },
+    ]
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    await renderVexSheetScore({ host, project: p, pxPerBeat: 40 })
+    // VexFlow draws the final (thin+thick) bar as type "end".
+    const endBars = host.querySelectorAll('.vf-stavebarline[data-barline="end"], .vf-barline-end')
+    const thickBars = [...host.querySelectorAll('rect, line')].filter((el) => {
+      const w = Number(el.getAttribute('width') ?? 0)
+      const sw = Number(el.getAttribute('stroke-width') ?? 0)
+      return w >= 3 || sw >= 3
+    })
+    expect(endBars.length + thickBars.length).toBeGreaterThan(0)
+    host.remove()
+  }, 20000)
 })

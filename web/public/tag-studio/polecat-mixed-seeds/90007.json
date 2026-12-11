@@ -1,7 +1,7 @@
 {
   "schema": "singtags.tagRoll.project.v1",
   "id": "seed-polecat-mixed-90007",
-  "title": "Polecat mixed \u00b7 Sweet, Sweet Roses Of Morn",
+  "title": "Polecat mixed · Sweet, Sweet Roses Of Morn",
   "subtitle": "",
   "composer": "Words & Music By\r\nOscar F. Jones & Martin S. Peake\r\nArranged by Flord Connett",
   "arranger": "",
@@ -2692,6 +2692,8 @@
     "sheetExprOffsetY": 0,
     "sheetRampBandScale": 1,
     "sheetChordMarkLayout": {},
+    "sheetLyricMarkLayout": {},
+    "sheetRestLayout": {},
     "sheetMeasureLayout": {
       "0": {
         "exprOffsetY": -40
@@ -2778,5 +2780,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 1793998687469,
-  "updatedAt": 1796764618648
+  "updatedAt": 1796929045472
 }

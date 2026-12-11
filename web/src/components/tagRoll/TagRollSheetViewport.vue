@@ -8,6 +8,8 @@ import {
   buildSheetChordMarkBoxes,
   collectSheetChordMarkSpans,
   sheetChordMarkLayoutOpts,
+  sheetExprClearanceAboveStaffPx,
+  sheetFermataOverlayTop,
 } from '../../lib/tagRoll/sheetChordMarks'
 import { buildSheetLyricMarkBoxes } from '../../lib/tagRoll/sheetLyricMarks'
 import { buildSheetRestMarkBoxes } from '../../lib/tagRoll/sheetRestMarks'
@@ -30,7 +32,6 @@ import {
   type VexScoreLayoutResult,
 } from '../../lib/tagRoll/sheetScore/renderVexScore'
 import { applySheetPartMuteStyles } from '../../lib/tagRoll/sheetScore/sheetScoreOverlays'
-import { SHEET_RAMP_BAND } from '../../lib/tagRoll/sheetScore/types'
 import { isRampStickyMarker } from '../../lib/tagRoll/tempoMap'
 import { clampSheetZoom, minPxPerBeatToFillSheet } from '../../lib/tagRoll/zoomFill'
 import { pointerDistance } from '../../lib/tagRoll/zoomPan'
@@ -867,7 +868,14 @@ const exprMarks = computed((): SheetExprMark[] => {
   if (!lay) return []
   const out: SheetExprMark[] = []
   const globalDy = props.project.view.sheetExprOffsetY ?? 0
-  const rampScale = props.project.view.sheetRampBandScale ?? 1
+  // Above lyrics/notes, below chords — clearance includes above-staff lyric ink.
+  const exprClear = sheetExprClearanceAboveStaffPx(props.project, {
+    paintMul: SHEET_SCREEN_RENDER_RATIO,
+  })
+  const fermataClear = sheetExprClearanceAboveStaffPx(props.project, {
+    paintMul: SHEET_SCREEN_RENDER_RATIO,
+    fermataExtra: true,
+  })
 
   for (const m of props.project.tempoMarkers) {
     if (isRampStickyMarker(m.id)) continue
@@ -880,7 +888,7 @@ const exprMarks = computed((): SheetExprMark[] => {
       source: 'tempo',
       kind: 'tempo',
       left: pt.x + dx,
-      top: pt.y + dy,
+      top: pt.y - exprClear + dy,
       bpm: m.bpm,
     })
   }
@@ -888,23 +896,25 @@ const exprMarks = computed((): SheetExprMark[] => {
   for (const ex of props.project.expressions) {
     if (ex.kind === 'fermata') {
       const pt = lay.tickToPoint(ex.tick)
+      const anchor =
+        lay.fermataAnchors?.find((a) => a.tick === ex.tick) ?? null
       const { patch } = measurePatchAtTick(ex.tick)
       const dy = globalDy + (patch?.exprOffsetY ?? 0) + (ex.layout?.dy ?? 0)
       const dx = ex.layout?.dx ?? 0
+      // Prefer stem tip of the note; fallback is a short staff pad only.
+      const top = anchor
+        ? sheetFermataOverlayTop(anchor.stemTopY, lay.sizeScale) + dy
+        : pt.y - fermataClear + dy
       out.push({
         id: ex.id,
         source: 'expr',
         kind: 'fermata',
-        left: pt.x + dx,
-        top: pt.y + dy,
+        left: (anchor?.x ?? pt.x) + dx,
+        top,
       })
     } else {
       const a = lay.tickToPoint(ex.startTick)
       const b = lay.tickToPoint(ex.endTick)
-      const sys = lay.measures.find(
-        (m) => ex.startTick >= m.startTick && ex.startTick < m.endTick,
-      )
-      const chordRoom = lay.chordClearanceBySystem[sys?.systemIndex ?? 0] ?? 0
       const { patch } = measurePatchAtTick(ex.startTick)
       const dy =
         globalDy +
@@ -916,7 +926,7 @@ const exprMarks = computed((): SheetExprMark[] => {
         source: 'expr',
         kind: ex.kind,
         left: Math.min(a.x, b.x) + dx,
-        top: a.y - chordRoom - SHEET_RAMP_BAND * rampScale * lay.sizeScale + dy,
+        top: a.y - exprClear + dy,
         width: Math.abs(b.x - a.x),
         label: ex.kind === 'rit' ? 'rit.' : 'accel.',
         startBpm: ex.startBpm,
@@ -994,7 +1004,7 @@ function collectOverlapBoxes(): SheetOverlapBox[] {
     })
   }
   for (const m of exprMarks.value) {
-    const h = (m.kind === 'fermata' ? 36 : m.kind === 'tempo' ? 18 : 22) * size
+    const h = (m.kind === 'fermata' ? 48 : m.kind === 'tempo' ? 18 : 22) * size
     const w = m.kind === 'rit' || m.kind === 'accel' ? m.width : 48 * size
     const src =
       m.source === 'tempo'
@@ -1015,6 +1025,30 @@ function collectOverlapBoxes(): SheetOverlapBox[] {
       kind: 'expr',
       measureIndex: Math.max(0, Math.floor(tick / Math.max(1, mLen))),
     })
+  }
+  // Lyric syllables (above-staff especially) so expr/chords clear them.
+  if (
+    lay?.lyricLaidOut?.length &&
+    props.project.view.sheetShowLyrics !== false &&
+    props.project.view.sheetStraightLyrics !== false
+  ) {
+    const lyricBoxes = buildSheetLyricMarkBoxes(lay.lyricLaidOut, {
+      sizeScale: lay.sizeScale,
+      fontPx: sheetLyricSizePtToPx(
+        props.project.view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT,
+      ),
+    })
+    for (const b of lyricBoxes) {
+      boxes.push({
+        id: `lyric:${b.noteId}`,
+        left: b.left,
+        top: b.top,
+        width: b.width,
+        height: b.height,
+        kind: 'lyric',
+        measureIndex: Math.max(0, Math.floor(b.tick / Math.max(1, mLen))),
+      })
+    }
   }
   // Top-of-staff collision band (matches engraver clearance better than a tall slab).
   if (lay) {
@@ -1944,8 +1978,13 @@ defineExpose({
 }
 .ferm {
   display: block;
+  /* Keep at 48 — never shrink to chase vertical placement. */
   font-size: calc(48px * var(--sheet-size, 1));
   line-height: 1;
+  /* Music fonts put 𝄐 ink in the top of the em; crop empty bottom so the
+     layout box matches the ink and doesn’t inflate collision height. */
+  height: 0.5em;
+  overflow: visible;
   color: #1a1a1a;
 }
 .expr-mark.tempo {

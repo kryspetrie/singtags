@@ -8,6 +8,8 @@ import {
   buildSheetChordMarkBoxes,
   collectSheetChordMarkSpans,
   sheetChordMarkLayoutOpts,
+  sheetExprClearanceAboveStaffPx,
+  sheetFermataOverlayTop,
   type SheetChordDetectSegment,
 } from './sheetChordMarks'
 import {
@@ -26,6 +28,11 @@ import {
   type HarmonySketchSpan,
 } from './harmonySketch'
 import { allocatePrefixedId } from './ids'
+import { buildSheetLyricMarkBoxes } from './sheetLyricMarks'
+import {
+  SHEET_LYRIC_SIZE_DEFAULT,
+  sheetLyricSizePtToPx,
+} from './sheetFormat'
 import { projectMeasureCount } from './sheetDirtyMeasures'
 import { normalizeTagRollProject } from './normalize'
 import {
@@ -33,7 +40,6 @@ import {
   renderVexSheetScore,
   type VexScoreLayoutResult,
 } from './sheetScore/renderVexScore'
-import { SHEET_RAMP_BAND } from './sheetScore/types'
 import { isRampStickyMarker, measureTicks } from './tempoMap'
 import type { TagRollProject, TagRollViewPrefs } from './types'
 import { TAG_ROLL_DEFAULT_VIEW } from './types'
@@ -114,7 +120,6 @@ export function collectSheetOverlapBoxes(
   // passes paintMul via sheetChordMarkLayoutOpts when collecting HTML overlaps.
   const size = Math.max(0.55, project.view.sheetScoreScale ?? 1)
   const globalExprDy = project.view.sheetExprOffsetY ?? 0
-  const rampScale = project.view.sheetRampBandScale ?? 1
 
   const spans = collectSheetChordMarkSpans(project, detectSegments)
   const opts = sheetChordMarkLayoutOpts(project)
@@ -137,6 +142,9 @@ export function collectSheetOverlapBoxes(
     })
   }
 
+  const exprClear = sheetExprClearanceAboveStaffPx(project)
+  const fermataClear = sheetExprClearanceAboveStaffPx(project, { fermataExtra: true })
+
   for (const m of project.tempoMarkers) {
     if (isRampStickyMarker(m.id)) continue
     const pt = layout.tickToPoint(m.tick)
@@ -146,7 +154,7 @@ export function collectSheetOverlapBoxes(
     boxes.push({
       id: `tempo:${m.id}`,
       left: pt.x + dx,
-      top: pt.y + dy,
+      top: pt.y - exprClear + dy,
       width: 48,
       height: 18 * size,
       kind: 'expr',
@@ -157,36 +165,61 @@ export function collectSheetOverlapBoxes(
   for (const ex of project.expressions) {
     if (ex.kind === 'fermata') {
       const pt = layout.tickToPoint(ex.tick)
+      const anchor =
+        layout.fermataAnchors?.find((a) => a.tick === ex.tick) ?? null
       const patch = measurePatchAtTick(project, ex.tick)
       const dy = globalExprDy + (patch?.exprOffsetY ?? 0) + (ex.layout?.dy ?? 0)
       const dx = ex.layout?.dx ?? 0
+      const top = anchor
+        ? sheetFermataOverlayTop(anchor.stemTopY, layout.sizeScale) + dy
+        : pt.y - fermataClear + dy
       boxes.push({
         id: `expr:${ex.id}`,
-        left: pt.x + dx,
-        top: pt.y + dy,
+        left: (anchor?.x ?? pt.x) + dx,
+        top,
         width: 48,
-        height: 36 * size,
+        height: 48 * size,
         kind: 'expr',
         measureIndex: Math.max(0, Math.floor(ex.tick / Math.max(1, mLen))),
       })
     } else {
       const a = layout.tickToPoint(ex.startTick)
       const b = layout.tickToPoint(ex.endTick)
-      const sys = layout.measures.find(
-        (m) => ex.startTick >= m.startTick && ex.startTick < m.endTick,
-      )
-      const chordRoom = layout.chordClearanceBySystem[sys?.systemIndex ?? 0] ?? 0
       const patch = measurePatchAtTick(project, ex.startTick)
       const dy = globalExprDy + (patch?.exprOffsetY ?? 0) + (ex.layout?.dy ?? 0)
       const dx = ex.layout?.dx ?? 0
       boxes.push({
         id: `expr:${ex.id}`,
         left: Math.min(a.x, b.x) + dx,
-        top: a.y - chordRoom - SHEET_RAMP_BAND * rampScale * layout.sizeScale + dy,
+        top: a.y - exprClear + dy,
         width: Math.abs(b.x - a.x),
         height: 22 * size,
         kind: 'expr',
         measureIndex: Math.max(0, Math.floor(ex.startTick / Math.max(1, mLen))),
+      })
+    }
+  }
+
+  if (
+    layout.lyricLaidOut?.length &&
+    project.view.sheetShowLyrics !== false &&
+    project.view.sheetStraightLyrics !== false
+  ) {
+    const lyricBoxes = buildSheetLyricMarkBoxes(layout.lyricLaidOut, {
+      sizeScale: layout.sizeScale,
+      fontPx: sheetLyricSizePtToPx(
+        project.view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT,
+      ),
+    })
+    for (const b of lyricBoxes) {
+      boxes.push({
+        id: `lyric:${b.noteId}`,
+        left: b.left,
+        top: b.top,
+        width: b.width,
+        height: b.height,
+        kind: 'lyric',
+        measureIndex: Math.max(0, Math.floor(b.tick / Math.max(1, mLen))),
       })
     }
   }

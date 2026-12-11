@@ -34,6 +34,9 @@ const LYRIC_TEXT_LINE_V2 = 3
 /** Engraved lyric fill — match notehead ink (not muted grey). */
 export const SHEET_LYRIC_FILL = '#1a1a1a'
 
+/** Hairline between above-staff lyric baseline and a mark’s optical top. */
+export const SHEET_ABOVE_MARK_LYRIC_GAP_PX = 1
+
 const DEFAULT_LINE_PX = 10
 
 /** Approximate advance for a lyric syllable (melisma / spacing helpers). */
@@ -580,6 +583,20 @@ export function noteStemInkYs(note: StaveNote): { top: number; bot: number } | n
 }
 
 /**
+ * Raise an above-staff alphabetic baseline so its ink clears a mark box top.
+ * Above lyrics use dominant-baseline alphabetic (ink above y) — do NOT subtract
+ * an extra half-em or the syllable floats far above the mark.
+ */
+export function liftAboveStaffLyricAboveMark(
+  baselineY: number,
+  markTop: number,
+  gap: number,
+): number {
+  if (baselineY + gap <= markTop) return baselineY
+  return markTop - gap
+}
+
+/**
  * Straight-lane baseline Y.
  * Above: alphabetic baseline (glyphs sit above y, toward empty space).
  * Below: hanging top (glyphs hang down from y).
@@ -660,6 +677,16 @@ export type StraightLyricLaneDrawOpts = {
   markLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
   /** Engraving sizeScale — layout px → unit space = layout / sizeScale. */
   sizeScale?: number
+  /**
+   * Unit-space boxes (e.g. fermatas) that above-staff lyrics must clear by
+   * moving further up. Bottom edge is toward the staff (larger Y).
+   */
+  avoidAboveStaff?: readonly {
+    left: number
+    right: number
+    top: number
+    bottom: number
+  }[]
 }
 
 /**
@@ -744,7 +771,8 @@ export function drawStraightLyricLanes(
       nudge,
       stemLength,
     )
-    const key = `${edges.top}|${p.voice}|${p.partId ?? ''}`
+    // Key by voice+part only — ties/melisma must continue across systems.
+    const key = `${p.voice}|${p.partId ?? ''}`
     const list = sequences.get(key) ?? []
     list.push({ placed: p, x: head.x, y, side, parsed: null })
     sequences.set(key, list)
@@ -807,6 +835,22 @@ export function drawStraightLyricLanes(
       row.hit.y = row.y
     }
 
+    // Lift above-staff syllables that collide with near-staff marks (fermata).
+    const avoid = opts.avoidAboveStaff
+    if (avoid?.length) {
+      // Tight hairline — alphabetic baseline is already the ink bottom.
+      const gap = SHEET_ABOVE_MARK_LYRIC_GAP_PX
+      for (const hit of hits) {
+        if (hit.side !== 'above' || !hit.parsed?.text) continue
+        const halfW = estimateLyricBackdropWidthPx(hit.parsed.text, fontPx) / 2
+        for (const box of avoid) {
+          if (hit.x + halfW < box.left || hit.x - halfW > box.right) continue
+          // Alphabetic baseline: ink sits *above* y, so y is the lyric bottom.
+          hit.y = liftAboveStaffLyricAboveMark(hit.y, box.top, gap)
+        }
+      }
+    }
+
     // Per-onset user offsets (layout px → unit space). After dodge so moves stick.
     for (const hit of hits) {
       const noteId = hit.placed.sourceNoteId
@@ -862,6 +906,9 @@ export function drawStraightLyricLanes(
       const hit = hits[i]!
       const parsed = hit.parsed
       if (!parsed) continue
+      // Pure melisma placeholders (tied continuations) — no glyph; line only.
+      if (parsed.syllabic === 'extend') continue
+
       let nextLyric: LyricHit | null = null
       for (let j = i + 1; j < hits.length; j++) {
         if (hits[j]!.parsed) {
@@ -870,6 +917,8 @@ export function drawStraightLyricLanes(
         }
       }
       const text = parsed.text
+      const extendAfter =
+        parsed.extendAfter || nextLyric?.parsed?.syllabic === 'extend'
       // No next syllable → keep the continuation dash on this element.
       const displayText =
         parsed.hyphenAfter && !nextLyric
@@ -910,11 +959,13 @@ export function drawStraightLyricLanes(
           text: parsed.text,
           x: hit.x,
           y: hit.y,
-          parsed,
+          parsed: extendAfter && !parsed.extendAfter
+            ? { ...parsed, extendAfter: true }
+            : parsed,
         })
       }
 
-      if (parsed.hyphenAfter && nextLyric) {
+      if (parsed.hyphenAfter && nextLyric && nextLyric.parsed?.syllabic !== 'extend') {
         const dashX = lyricHyphenCenterX(
           hit.x,
           text,
@@ -942,33 +993,76 @@ export function drawStraightLyricLanes(
         }
       }
 
-      if (parsed.extendAfter && nextLyric) {
-        const fromX =
-          text.length > 0
-            ? hit.x + estimateLyricBackdropWidthPx(text, fontPx) / 2 + 1
-            : hit.x
-        const toX = nextLyric.parsed?.text
-          ? nextLyric.x -
-            estimateLyricBackdropWidthPx(nextLyric.parsed.text, fontPx) / 2 -
-            1
-          : nextLyric.x
-        if (toX > fromX + 4) {
-          // Keep extender on the starting syllable’s line (not diagonal).
-          const lineY =
-            hit.side === 'above'
-              ? hit.y - Math.round(fontPx * 0.15)
-              : hit.y + Math.round(fontPx * 0.55)
-          const line = document.createElementNS(ns, 'line')
-          line.setAttribute('class', 'sheet-lyric-extender')
-          line.setAttribute('data-sheet-lyric-extender', hit.side)
-          line.setAttribute('x1', String(fromX))
-          line.setAttribute('x2', String(toX))
-          line.setAttribute('y1', String(lineY))
-          line.setAttribute('y2', String(lineY))
-          line.setAttribute('stroke', SHEET_LYRIC_FILL)
-          line.setAttribute('stroke-width', String(Math.max(1, fontPx * 0.08)))
-          line.setAttribute('fill', 'none')
-          layer.appendChild(line)
+      // Melisma line through all tied notes (never "_" glyphs). Span each
+      // notehead (not just the tie gap), and continue across systems.
+      if (extendAfter) {
+        const chain: LyricHit[] = []
+        for (let j = i + 1; j < hits.length; j++) {
+          const n = hits[j]!
+          if (!n.parsed) continue
+          if (n.parsed.syllabic === 'extend') {
+            chain.push(n)
+            continue
+          }
+          break
+        }
+        if (!chain.length && nextLyric) chain.push(nextLyric)
+        if (chain.length) {
+          const noteRightX = (h: LyricHit): number => {
+            try {
+              const bb = h.placed.note.getBoundingBox?.()
+              if (bb && Number.isFinite(bb.getW()) && bb.getW() > 0) {
+                return bb.getX() + bb.getW()
+              }
+            } catch {
+              /* fall through */
+            }
+            return h.x + Math.max(5, fontPx * 0.45)
+          }
+          const staffTopOf = (h: LyricHit): number =>
+            staffEdgeYs(h.placed.note)?.top ?? h.y
+          const lineYFor = (h: LyricHit): number =>
+            h.side === 'above'
+              ? h.y - Math.round(fontPx * 0.15)
+              : h.y + Math.round(fontPx * 0.55)
+          const appendLine = (x1: number, x2: number, y: number, side: 'above' | 'below') => {
+            if (!(x2 > x1 + 4)) return
+            const line = document.createElementNS(ns, 'line')
+            line.setAttribute('class', 'sheet-lyric-extender')
+            line.setAttribute('data-sheet-lyric-extender', side)
+            line.setAttribute('x1', String(x1))
+            line.setAttribute('x2', String(x2))
+            line.setAttribute('y1', String(y))
+            line.setAttribute('y2', String(y))
+            line.setAttribute('stroke', SHEET_LYRIC_FILL)
+            line.setAttribute('stroke-width', String(Math.max(1, fontPx * 0.08)))
+            line.setAttribute('fill', 'none')
+            layer.appendChild(line)
+          }
+
+          // Segment 1: syllable → through last tied note on this system.
+          const startTop = staffTopOf(hit)
+          let seg = chain.filter((h) => Math.abs(staffTopOf(h) - startTop) < 1)
+          if (!seg.length) seg = [chain[0]!]
+          const fromX =
+            text.length > 0
+              ? hit.x + estimateLyricBackdropWidthPx(text, fontPx) / 2 + 1
+              : hit.x
+          appendLine(fromX, noteRightX(seg[seg.length - 1]!), lineYFor(hit), hit.side)
+
+          // Later systems: left of first tied note → through last on that staff.
+          const seen = new Set<number>([startTop])
+          for (const h of chain) {
+            const top = staffTopOf(h)
+            if (seen.has(top)) continue
+            seen.add(top)
+            const onStaff = chain.filter((c) => Math.abs(staffTopOf(c) - top) < 1)
+            if (!onStaff.length) continue
+            const first = onStaff[0]!
+            const last = onStaff[onStaff.length - 1]!
+            const left = first.x - Math.max(4, fontPx * 0.35)
+            appendLine(left, noteRightX(last), lineYFor(first), first.side)
+          }
         }
       }
     }

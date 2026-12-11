@@ -391,7 +391,7 @@ function fmtDate(ms: number): string {
           :title="tagRollTip('Import a SingTags Tag Studio JSON project')"
           @click="onImportClick"
         >
-          {{ importBusy ? 'Importing…' : 'Import JSON' }}
+          {{ importBusy ? 'Importing…' : 'Import Tag Studio file' }}
         </button>
         <button
           type="button"

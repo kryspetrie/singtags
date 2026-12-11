@@ -3,6 +3,7 @@ import {
   clampStraightLyricCenterPastLeftBarline,
   estimateLyricBackdropWidthPx,
   isSheetLyricPartVisible,
+  liftAboveStaffLyricAboveMark,
   lyricBackdropBox,
   lyricLaneClearancePx,
   maxStraightLyricAboveExtentPx,
@@ -47,6 +48,14 @@ describe('sheetLyricLanes', () => {
     const topToTop = base + extra + pad
     // Need ~staff(4) + two stem-cleared lanes; must stay above that floor.
     expect(topToTop).toBeGreaterThanOrEqual(14)
+  })
+
+  it('lifts above-staff lyrics just above a mark (alphabetic baseline)', () => {
+    // Already clear — unchanged.
+    expect(liftAboveStaffLyricAboveMark(40, 50, 1)).toBe(40)
+    // Colliding — baseline sits a hairline above mark top (not mark − gap − halfEm).
+    expect(liftAboveStaffLyricAboveMark(55, 50, 1)).toBe(49)
+    expect(liftAboveStaffLyricAboveMark(50, 50, 1)).toBe(49)
   })
 
   it('places above/below lanes past stem tips (or staff fallback)', () => {

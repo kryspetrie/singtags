@@ -2,6 +2,22 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-11-sheet-engraving",
+      "kind": "feature",
+      "title": "Tag Studio sheet engraving",
+      "body": "Cleaner multi-voice rests, fermatas just above the stem tip, lyrics that clear marks without floating away, tied melisma underscores, and clearer tempo/rit placement. Try Lilly Marlene (v2) in Sheet view.",
+      "publishedAt": "2026-12-11",
+      "href": "/tag-studio"
+    },
+    {
+      "id": "2026-12-11-sheet-format-polish",
+      "kind": "feature",
+      "title": "Sheet format & edit layout",
+      "body": "Lyric/part-name polish, chord and lyric clearance, measure layout lane, print/fonts/pickups improvements, and a clearer Import Tag Studio file button.",
+      "publishedAt": "2026-12-11",
+      "href": "/tag-studio"
+    },
+    {
       "id": "2026-12-03-tuner-practice-ux",
       "kind": "feature",
       "title": "Digital Tuner polish",

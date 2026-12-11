@@ -5,7 +5,7 @@ import {
 } from './sheetAutoSpace'
 
 describe('proposeSheetMeasureOverlapFixes', () => {
-  it('lifts expr when chord and expr overlap in a measure', () => {
+  it('lifts chords when chord and expr overlap (expr stays below chords)', () => {
     const patches = proposeSheetMeasureOverlapFixes([
       {
         id: 'chord:1',
@@ -26,8 +26,32 @@ describe('proposeSheetMeasureOverlapFixes', () => {
         measureIndex: 2,
       },
     ])
-    expect(patches[2]?.exprOffsetY).toBeLessThan(0)
-    expect(patches[2]?.chordOffsetY).toBeUndefined()
+    expect(patches[2]?.chordOffsetY).toBeLessThan(0)
+    expect(patches[2]?.exprOffsetY).toBeUndefined()
+  })
+
+  it('does not lift expr when it overlaps lyrics (lyrics dodge above fermatas)', () => {
+    const patches = proposeSheetMeasureOverlapFixes([
+      {
+        id: 'expr:1',
+        left: 10,
+        top: 80,
+        width: 40,
+        height: 20,
+        kind: 'expr',
+        measureIndex: 1,
+      },
+      {
+        id: 'lyric:1',
+        left: 12,
+        top: 85,
+        width: 30,
+        height: 14,
+        kind: 'lyric',
+        measureIndex: 1,
+      },
+    ])
+    expect(patches[1]?.exprOffsetY).toBeUndefined()
   })
 
   it('lifts chords when they collide with the staff band', () => {

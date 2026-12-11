@@ -1987,6 +1987,8 @@
     "sheetTopMargin": 0.85,
     "sheetLyricSize": 11,
     "sheetLyricWeight": "normal",
+    "sheetLyricDodgeGap": 1,
+    "sheetLyricBackshift": 1,
     "sheetLyricOffsets": {},
     "sheetLyricPartVisible": {},
     "sheetPlaybackHighlight": true,
@@ -1999,6 +2001,8 @@
     "sheetExprOffsetY": 0,
     "sheetRampBandScale": 1,
     "sheetChordMarkLayout": {},
+    "sheetLyricMarkLayout": {},
+    "sheetRestLayout": {},
     "sheetMeasureLayout": {
       "0": {
         "exprOffsetY": -19
@@ -2027,6 +2031,10 @@
     "sheetStaffLineWeight": 1,
     "sheetStemLength": 0.8,
     "sheetPartNames": false,
+    "sheetPartNameSize": 11,
+    "sheetPartNameGap": 1.25,
+    "sheetPartNameOffsetY": 0,
+    "sheetPartNameGutter": 1,
     "sheetFormatByLayout": {
       "continuous": {
         "sheetNoteColors": false,
@@ -2070,5 +2078,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 1792097592718,
-  "updatedAt": 1796416583105
+  "updatedAt": 1796929046474
 }

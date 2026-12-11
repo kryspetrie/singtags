@@ -13,6 +13,13 @@ import {
   paintSheetChordMarks,
   resolveChordMarkVerticalOverlaps,
   sheetChordMarkLayoutOpts,
+  sheetExprClearanceAboveStaffPx,
+  SHEET_EXPR_LYRIC_GAP_PX,
+  SHEET_FERMATA_ABOVE_STAFF_PX,
+  SHEET_FERMATA_INK_EM,
+  SHEET_FERMATA_MARK_HEIGHT_PX,
+  SHEET_FERMATA_STEM_GAP_PX,
+  sheetFermataOverlayTop,
   type SheetChordMarkSpan,
 } from './sheetChordMarks'
 import { createEmptyTagRollProject } from './normalize'
@@ -45,6 +52,7 @@ function fakeLayout(measures: VexScoreMeasureGeom[]): VexScoreLayoutResult {
     pointToTick: () => 0,
     lyricLaidOut: [],
     restLaidOut: [],
+    fermataAnchors: [],
   }
 }
 
@@ -758,5 +766,44 @@ describe('estimateSheetChordSystemClearances', () => {
     expect(atUser[0]!).toBeGreaterThan(0)
     // Unit-space clearance must not shrink when engravingSize = user × RENDER_RATIO.
     expect(atPaint[0]!).toBeCloseTo(atUser[0]!, 5)
+  })
+})
+
+describe('sheetExprClearanceAboveStaffPx', () => {
+  it('keeps fermata large; stem-hug top is a hairline above the tip', () => {
+    const p = createEmptyTagRollProject({ title: 'expr-clear' })
+    p.view.sheetScoreScale = 1
+    p.view.sheetShowLyrics = true
+    p.view.sheetStraightLyrics = true
+    const clear = sheetExprClearanceAboveStaffPx(p, {
+      paintMul: 2,
+      fermataExtra: true,
+    })
+    const s = 2
+    expect(SHEET_FERMATA_MARK_HEIGHT_PX).toBe(48)
+    expect(SHEET_FERMATA_STEM_GAP_PX).toBeLessThanOrEqual(18)
+    // Fallback pad stays small (no stem + full glyph height).
+    expect(clear).toBe(Math.round(SHEET_FERMATA_ABOVE_STAFF_PX * s))
+    expect(clear).toBeLessThan(SHEET_FERMATA_MARK_HEIGHT_PX * s)
+    expect(clear).toBeLessThanOrEqual(24 * s)
+    // Overlay: ink fully above free tip (gap + ink em only — never a full extra 48).
+    const stemTip = 100
+    const top = sheetFermataOverlayTop(stemTip, s)
+    const inkH = SHEET_FERMATA_MARK_HEIGHT_PX * SHEET_FERMATA_INK_EM * s
+    expect(top).toBe(stemTip - SHEET_FERMATA_STEM_GAP_PX * s - inkH)
+    expect(stemTip - top).toBeLessThan(SHEET_FERMATA_MARK_HEIGHT_PX * 0.9 * s)
+  })
+
+  it('tempo/rit clearance still grows with above-staff lyrics', () => {
+    const p = createEmptyTagRollProject({ title: 'expr-lyrics' })
+    p.view.sheetScoreScale = 1
+    p.view.sheetShowLyrics = true
+    p.view.sheetStraightLyrics = true
+    p.view.sheetLyricSize = 16
+    const withLyrics = sheetExprClearanceAboveStaffPx(p, { paintMul: 1 })
+    p.view.sheetShowLyrics = false
+    const noLyrics = sheetExprClearanceAboveStaffPx(p, { paintMul: 1 })
+    expect(withLyrics).toBeGreaterThan(noLyrics)
+    expect(SHEET_EXPR_LYRIC_GAP_PX).toBe(6)
   })
 })
