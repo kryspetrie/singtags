@@ -67,6 +67,52 @@ export function dottedDurationTicks(ticks: number): number {
   return t + Math.max(1, Math.round(t / 2))
 }
 
+/**
+ * Undotted bases we recognize for toggle (presets + binary subdivisions of a
+ * whole). Plain quarters/halves also satisfy 3/2 math for arbitrary 2/3 bases,
+ * so we only undot when the shorter value is a real note length.
+ */
+function undottedDurationBases(ppq = TAG_ROLL_PPQ): number[] {
+  const seen = new Set<number>()
+  const out: number[] = []
+  const add = (n: number) => {
+    const t = Math.max(1, Math.round(n))
+    if (seen.has(t)) return
+    seen.add(t)
+    out.push(t)
+  }
+  for (const p of TAG_ROLL_DURATION_PRESETS) add(p.ticks)
+  for (let base = ppq * 4; base >= 1; base = Math.floor(base / 2)) add(base)
+  return out
+}
+
+/**
+ * True when `ticks` is exactly a dotted form of a standard undotted length.
+ */
+export function isDottedDurationTicks(ticks: number, ppq = TAG_ROLL_PPQ): boolean {
+  return undottedDurationTicks(ticks, ppq) != null
+}
+
+/** Strip one rhythmic dot when dotted; otherwise return null. */
+export function undottedDurationTicks(
+  ticks: number,
+  ppq = TAG_ROLL_PPQ,
+): number | null {
+  const t = Math.max(1, Math.round(ticks))
+  for (const base of undottedDurationBases(ppq)) {
+    if (dottedDurationTicks(base) === t) return base
+  }
+  return null
+}
+
+/** Toggle one rhythmic dot on/off. */
+export function toggleDottedDurationTicks(
+  ticks: number,
+  ppq = TAG_ROLL_PPQ,
+): number {
+  return undottedDurationTicks(ticks, ppq) ?? dottedDurationTicks(ticks)
+}
+
 /** Extend lengthTicks so content fits with one empty measure of padding. */
 export function ensureLengthForNote(
   lengthTicks: number,

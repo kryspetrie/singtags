@@ -996,7 +996,7 @@ onUnmounted(() => {
         class="tr-btn primary"
         :title="
           props.playing
-            ? tipByShortcutId('pause-enter', 'Pause in place')
+            ? tipByShortcutId('pause-enter', 'Play / pause in place')
             : tipByShortcutId('play-pause', 'Play')
         "
         :aria-label="props.playing ? 'Pause' : 'Play'"

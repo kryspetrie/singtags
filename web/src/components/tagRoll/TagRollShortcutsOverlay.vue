@@ -94,7 +94,7 @@ onUnmounted(() => {
           <div class="sh-intro">
             <h2 id="tag-roll-shortcuts-title" class="sh-title">Keyboard shortcuts</h2>
             <p class="sh-lead">
-              Space plays or stops back to the origin; Enter pauses in place.
+              Space plays or stops back to the origin; Enter plays or pauses in place.
               Tag Studio is keyboard-first — parts, lengths, transport, and selection without
               leaving the roll.
             </p>

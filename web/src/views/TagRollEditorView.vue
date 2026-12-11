@@ -87,7 +87,11 @@ import { bpmAtTick, ticksToSecondsAtBpm } from '../lib/tagRoll/tempoMap'
 import { beatsCrossedSigned } from '../lib/tagRoll/metronomeBeats'
 import { saveTagRollToLibrary } from '../lib/tagRoll/saveToLibrary'
 import { getTagStudioServices } from '../composition/tagStudio'
-import { TAG_ROLL_DURATION_PRESETS, dottedDurationTicks, stepDurationTicks } from '../lib/tagRoll/snap'
+import {
+  TAG_ROLL_DURATION_PRESETS,
+  stepDurationTicks,
+  toggleDottedDurationTicks,
+} from '../lib/tagRoll/snap'
 import { findPartByHotkey } from '../lib/tagRoll/partHotkeys'
 import { isTypingTarget, matchModKey, tagRollTip, tipByShortcutId } from '../lib/tagRoll/shortcuts'
 import type { TupletEditorDraft } from '../lib/tagRoll/tupletEditor'
@@ -1340,9 +1344,10 @@ function onSpaceTransport(): void {
   else onPlay()
 }
 
-/** Enter: pause in place (no jump). */
+/** Enter: pause in place while playing, or start from the cursor when stopped. */
 function onEnterTransport(): void {
   if (store.transportPlaying) onPauseInPlace()
+  else void onPlay()
 }
 
 let hearStackSeq = 0
@@ -2361,17 +2366,22 @@ function nudgeDuration(dir: -1 | 1): void {
   applyEnteringDuration(stepDurationTicks(base, dir))
 }
 
-function applyDottedDuration(): void {
+/** Toggle a rhythmic dot on selected notes (and the entering duration). */
+function toggleDottedDuration(): void {
   const ids = store.selectedNoteIds
   if (ids.length) {
     store.pushHistoryCheckpoint()
     const notes = store.current?.notes ?? []
     for (const id of ids) {
       const n = notes.find((x) => x.id === id)
-      if (n) store.updateNoteLive(id, { durationTicks: dottedDurationTicks(n.durationTicks) })
+      if (n) {
+        store.updateNoteLive(id, {
+          durationTicks: toggleDottedDurationTicks(n.durationTicks),
+        })
+      }
     }
   }
-  store.addDurationTicks = dottedDurationTicks(store.addDurationTicks)
+  store.addDurationTicks = toggleDottedDurationTicks(store.addDurationTicks)
 }
 
 function onKeyDown(e: KeyboardEvent): void {
@@ -2487,7 +2497,7 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
   if (key === 'Enter') {
-    // Chords / Coach: Enter = Apply. Else pause transport.
+    // Chords / Coach: Enter = Apply. Else play / pause in place.
     const chordWalkActive =
       ((coachOpen.value || coachDetached.value) && coachRollNavState.value.chordMode) ||
       harmonizeOpen.value
@@ -2692,7 +2702,9 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   if (key === '.') {
     e.preventDefault()
-    nudgePlayhead(1)
+    // With notes selected: toggle dotted length. Otherwise nudge the playhead.
+    if (!readOnly && store.selectedNoteIds.length) toggleDottedDuration()
+    else nudgePlayhead(1)
     return
   }
   if (key === 'Delete' || key === 'Backspace') {
@@ -2770,7 +2782,7 @@ function onKeyDown(e: KeyboardEvent): void {
   if (key === '>') {
     if (readOnly) return
     e.preventDefault()
-    applyDottedDuration()
+    toggleDottedDuration()
     return
   }
 

@@ -4,11 +4,14 @@ import {
   durationTicksForId,
   ensureLengthForNote,
   ensureLengthForTick,
+  isDottedDurationTicks,
   nearestDurationId,
   snapTick,
   stepDurationTicks,
   TAG_ROLL_DURATION_PRESETS,
   TAG_ROLL_HANDLE_CELL_W,
+  toggleDottedDurationTicks,
+  undottedDurationTicks,
 } from './snap'
 import { TAG_ROLL_PPQ } from './types'
 
@@ -43,6 +46,19 @@ describe('tagRoll snap', () => {
   it('dots a duration by adding half its value', () => {
     expect(dottedDurationTicks(TAG_ROLL_PPQ * 2)).toBe(TAG_ROLL_PPQ * 3) // dotted half
     expect(dottedDurationTicks(TAG_ROLL_PPQ)).toBe(TAG_ROLL_PPQ + TAG_ROLL_PPQ / 2)
+  })
+
+  it('toggles a rhythmic dot on and off', () => {
+    const half = TAG_ROLL_PPQ * 2
+    const dottedHalf = TAG_ROLL_PPQ * 3
+    expect(isDottedDurationTicks(dottedHalf)).toBe(true)
+    expect(isDottedDurationTicks(half)).toBe(false)
+    expect(undottedDurationTicks(dottedHalf)).toBe(half)
+    expect(undottedDurationTicks(half)).toBeNull()
+    expect(toggleDottedDurationTicks(half)).toBe(dottedHalf)
+    expect(toggleDottedDurationTicks(dottedHalf)).toBe(half)
+    expect(toggleDottedDurationTicks(TAG_ROLL_PPQ)).toBe(TAG_ROLL_PPQ + TAG_ROLL_PPQ / 2)
+    expect(toggleDottedDurationTicks(TAG_ROLL_PPQ + TAG_ROLL_PPQ / 2)).toBe(TAG_ROLL_PPQ)
   })
 
   it('extends length by whole measures with padding', () => {
