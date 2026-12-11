@@ -43,6 +43,7 @@ import {
   type SheetOverlapBox,
 } from '../../lib/tagRoll/sheetAutoSpace'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
+import { nearestStackOnsetTick } from '../../lib/tagRoll/notesAtTick'
 import { measureTicks } from '../../lib/tagRoll/tempoMap'
 import { useTagRollStore } from '../../stores/tagRoll'
 import { useSheetMarkInteraction } from '../../composables/useSheetMarkInteraction'
@@ -74,6 +75,8 @@ const emit = defineEmits<{
   playhead: [tick: number]
   sheetZoom: [zoom: number]
   sheetPageViewZoom: [zoom: number]
+  /** Click a stack column: seek + optional Hear-stack audition. */
+  auditionColumn: [payload: { tick: number; movePlayhead: boolean }]
   /** Measure selection from Alt-click / score interaction. */
   'update:selectedMeasureIndices': [indices: number[]]
   /** Measures that currently host overlapping marks. */
@@ -414,7 +417,7 @@ type Gesture =
       startClientY: number
       moved: boolean
     }
-  | { kind: 'playhead'; grabOffsetTicks: number }
+  | { kind: 'playhead'; grabOffsetTicks: number; moved: boolean; startClientX: number; startClientY: number }
   | { kind: 'pinch'; startDist: number; startZoom: number }
 
 let gesture: Gesture | null = null
@@ -509,6 +512,33 @@ function tickFromLocal(local: { x: number; y: number }): number {
   if (!lay) return 0
   const c = contentPointFromLocal(local)
   return lay.pointToTick(c.x, c.y)
+}
+
+/** Chord / sketch onsets so clicks can land on a stack without a note attack. */
+function stackExtraOnsets(): number[] {
+  const out: number[] = []
+  for (const s of props.project.harmonySketch ?? []) {
+    if (s.startTick >= 0) out.push(s.startTick)
+  }
+  for (const s of props.detectSegments ?? []) {
+    if (s.startTick >= 0 && s.rootPc != null) out.push(s.startTick)
+  }
+  return out
+}
+
+/** Snap a raw sheet hit to the nearest note/chord stack onset. */
+function stackTickFromLocal(local: { x: number; y: number }): number {
+  const raw = tickFromLocal(local)
+  return nearestStackOnsetTick(raw, {
+    notes: props.project.notes,
+    extraOnsets: stackExtraOnsets(),
+    maxTick: props.project.lengthTicks,
+  })
+}
+
+function emitSeekAudition(tick: number): void {
+  const t = clampTick(tick)
+  emit('auditionColumn', { tick: t, movePlayhead: true })
 }
 
 function maxScrollX(): number {
@@ -658,12 +688,15 @@ function onPointerDown(e: PointerEvent): void {
   }
 
   if (local.y <= rulerH.value || playheadHit(local)) {
-    const tickAt = tickFromLocal(local)
+    const tickAt = stackTickFromLocal(local)
     gesture = {
       kind: 'playhead',
       grabOffsetTicks: tickAt - props.project.view.playheadTick,
+      moved: false,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
     }
-    emit('playhead', clampTick(tickAt))
+    emit('playhead', tickAt)
     return
   }
 
@@ -697,9 +730,16 @@ function onPointerMove(e: PointerEvent): void {
   if (!gesture) return
 
   if (gesture.kind === 'playhead') {
+    const dx = visualPxToLayoutPx(e.clientX - gesture.startClientX)
+    const dy = visualPxToLayoutPx(e.clientY - gesture.startClientY)
+    if (!gesture.moved && Math.hypot(dx, dy) > DRAG_SLOP) gesture.moved = true
     const local = localPoint(e)
     if (!local) return
-    emit('playhead', clampTick(tickFromLocal(local)))
+    // Drag scrub stays continuous; click (no drag) snapped on pointer-down / pointer-up.
+    emit(
+      'playhead',
+      gesture.moved ? clampTick(tickFromLocal(local)) : stackTickFromLocal(local),
+    )
     return
   }
 
@@ -716,6 +756,7 @@ function onPointerMove(e: PointerEvent): void {
 
 function onPointerUp(e: PointerEvent): void {
   const wasPan = gesture?.kind === 'pan' ? gesture : null
+  const wasPlayhead = gesture?.kind === 'playhead' ? gesture : null
   pointers.delete(e.pointerId)
   if (pointers.size < 2 && gesture?.kind === 'pinch') gesture = null
   if (pointers.size === 0) gesture = null
@@ -724,7 +765,14 @@ function onPointerUp(e: PointerEvent): void {
   } catch {
     /* ignore */
   }
+  // Click (no drag): seek playhead to nearest chord stack + hear-stack audition.
+  if (wasPlayhead && !wasPlayhead.moved && e.button === 0) {
+    const local = localPoint(e)
+    if (local) emitSeekAudition(stackTickFromLocal(local))
+    return
+  }
   // Click (no drag): Alt-click selects a measure into the NLE strip (Edit layout only).
+  // Otherwise seek to the nearest chord stack under the pointer (Hear stack / playback start).
   if (wasPan && !wasPan.moved && e.button === 0) {
     const local = localPoint(e)
     if (local && e.altKey && layoutEdit.value) {
@@ -739,6 +787,7 @@ function onPointerUp(e: PointerEvent): void {
       )
     ) {
       clearMarkSelection()
+      if (local) emitSeekAudition(stackTickFromLocal(local))
     }
   }
 }

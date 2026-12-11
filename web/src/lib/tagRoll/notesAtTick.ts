@@ -11,6 +11,73 @@ export function notesAtTick(
   return notes.filter((n) => n.startTick <= t && t < n.startTick + n.durationTicks)
 }
 
+export type StackOnsetOpts = {
+  notes?: readonly { startTick: number }[]
+  extraOnsets?: readonly number[]
+  maxTick?: number
+}
+
+/** Sorted unique note / chord / sketch onsets for stack navigation. */
+export function stackOnsetTicks(opts: StackOnsetOpts = {}): number[] {
+  const starts = new Set<number>()
+  for (const n of opts.notes ?? []) {
+    if (Number.isFinite(n.startTick) && n.startTick >= 0) starts.add(n.startTick)
+  }
+  for (const s of opts.extraOnsets ?? []) {
+    if (Number.isFinite(s) && s >= 0) starts.add(s)
+  }
+  return [...starts].sort((a, b) => a - b)
+}
+
+function clampOnset(tick: number, maxTick?: number): number {
+  const t = Math.max(0, Math.round(tick))
+  return maxTick != null ? Math.min(maxTick, t) : t
+}
+
+/**
+ * Snap a scrub/click tick to the nearest chord-stack onset (note starts and
+ * optional chord/sketch onsets). Used so sheet clicks land on a real stack
+ * instead of mid-hold between columns.
+ */
+export function nearestStackOnsetTick(tick: number, opts: StackOnsetOpts = {}): number {
+  const t = Math.max(0, tick)
+  const starts = stackOnsetTicks(opts)
+  if (!starts.length) return clampOnset(t, opts.maxTick)
+  let best = starts[0]!
+  let bestD = Infinity
+  for (const s of starts) {
+    const d = Math.abs(s - t)
+    if (d < bestD || (d === bestD && s < best)) {
+      best = s
+      bestD = d
+    }
+  }
+  return clampOnset(best, opts.maxTick)
+}
+
+/** Next stack onset strictly after `tick` (stays on last when already there). */
+export function nextStackOnsetTick(tick: number, opts: StackOnsetOpts = {}): number {
+  const t = Math.max(0, tick)
+  const starts = stackOnsetTicks(opts)
+  if (!starts.length) return clampOnset(t, opts.maxTick)
+  for (const s of starts) {
+    if (s > t) return clampOnset(s, opts.maxTick)
+  }
+  return clampOnset(starts[starts.length - 1]!, opts.maxTick)
+}
+
+/** Previous stack onset strictly before `tick` (stays on first when already there). */
+export function prevStackOnsetTick(tick: number, opts: StackOnsetOpts = {}): number {
+  const t = Math.max(0, tick)
+  const starts = stackOnsetTicks(opts)
+  if (!starts.length) return clampOnset(t, opts.maxTick)
+  for (let i = starts.length - 1; i >= 0; i--) {
+    const s = starts[i]!
+    if (s < t) return clampOnset(s, opts.maxTick)
+  }
+  return clampOnset(starts[0]!, opts.maxTick)
+}
+
 /**
  * Stack audition at a tick: one note per part — the latest-starting (rightmost)
  * when portamento overlaps leave multiple notes spanning the cursor.

@@ -49,13 +49,26 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   {
     id: 'cursor-left',
     keys: '←',
-    label: 'Previous note (same part); sets Coach/Chords chord · else playhead left',
+    label:
+      'Sheet: previous stack (+ hear) · else previous note (same part) / playhead left',
     group: 'transport',
   },
   {
     id: 'cursor-right',
     keys: '→',
-    label: 'Next note (same part); sets Coach/Chords chord · else playhead right',
+    label: 'Sheet: next stack (+ hear) · else next note (same part) / playhead right',
+    group: 'transport',
+  },
+  {
+    id: 'sheet-measure-left',
+    keys: 'Shift+←',
+    label: 'Sheet: previous measure start (silent)',
+    group: 'transport',
+  },
+  {
+    id: 'sheet-measure-right',
+    keys: 'Shift+→',
+    label: 'Sheet: next measure start (silent)',
     group: 'transport',
   },
   {

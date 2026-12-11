@@ -97,6 +97,10 @@ import {
   prevMeasureTick,
 } from '../lib/tagRoll/measureBeat'
 import {
+  nextStackOnsetTick,
+  prevStackOnsetTick,
+} from '../lib/tagRoll/notesAtTick'
+import {
   TAG_ROLL_MIDI_MAX,
   TAG_ROLL_MIDI_MIN,
   TAG_ROLL_RULER_H,
@@ -1292,6 +1296,37 @@ function onNextMeasure(): void {
   followTransportPlayhead(tick)
 }
 
+/** Sketch + detect chord onsets so sheet stack steps land on empty chord columns too. */
+function sheetStackExtraOnsets(): number[] {
+  const out: number[] = []
+  for (const s of project.value?.harmonySketch ?? []) {
+    if (s.startTick >= 0) out.push(s.startTick)
+  }
+  for (const s of chordDetectSegments.value) {
+    if (s.startTick >= 0 && s.rootPc != null) out.push(s.startTick)
+  }
+  return out
+}
+
+/** Sheet view: ←/→ step to the next note/chord stack and hear it. */
+function onSheetStepStack(dir: -1 | 1): void {
+  const p = project.value
+  if (!p) return
+  if (store.transportPlaying) onPauseInPlace()
+  clearRollSelection()
+  const from = p.view.playheadTick
+  const opts = {
+    notes: p.notes,
+    extraOnsets: sheetStackExtraOnsets(),
+    maxTick: p.lengthTicks,
+  }
+  const tick =
+    dir < 0 ? prevStackOnsetTick(from, opts) : nextStackOnsetTick(from, opts)
+  store.setPlayheadTick(tick, { snap: false })
+  followTransportPlayhead(tick)
+  void auditionTick(tick)
+}
+
 /** Transport ▶ / ⏸: play or pause in place. */
 function onPlayPause(): void {
   clearRollSelection()
@@ -1311,9 +1346,33 @@ function onEnterTransport(): void {
 }
 
 let hearStackSeq = 0
+/** Active Hear-stack / column-audition voice keys (cleared on retrigger or hold end). */
+let hearStackKeys: string[] | null = null
+let hearStackTimer: number | null = null
+/** Very fast release when ←/→ or H cuts into a still-ringing stack. */
+const HEAR_STACK_RETRIGGER_FADE_SEC = 0.05
+const HEAR_STACK_HOLD_MS = 650
 /** Sustained sketch-hear voice keys while pointer is held on a chord chip. */
 let sketchHearKeys: string[] | null = null
 let sketchHearTimer: number | null = null
+
+function clearHearStackTimer(): void {
+  if (hearStackTimer != null) {
+    window.clearTimeout(hearStackTimer)
+    hearStackTimer = null
+  }
+}
+
+function stopHearStack(fade: boolean | number = true): void {
+  clearHearStackTimer()
+  if (!hearStackKeys?.length) {
+    hearStackKeys = null
+    return
+  }
+  const tone = ensurePlayer()
+  for (const key of hearStackKeys) tone.noteOff(key, fade)
+  hearStackKeys = null
+}
 
 function clearSketchHearTimer(): void {
   if (sketchHearTimer != null) {
@@ -1335,6 +1394,8 @@ async function auditionTick(tick: number): Promise<void> {
   const p = project.value
   if (!p) return
   stopSketchHear()
+  // Cut the previous stack quickly so rapid ←/→ / H doesn't smear chords together.
+  stopHearStack(HEAR_STACK_RETRIGGER_FADE_SEC)
   const melodyPartId = melodyPartAtTick(p, tick)
   const notes = notesForColumnAudition({
     notes: p.notes,
@@ -1349,6 +1410,7 @@ async function auditionTick(tick: number): Promise<void> {
   if (!sounding.length) return
   const batch = ++hearStackSeq
   const keys = sounding.map((n) => `hear-${batch}-${n.id}`)
+  hearStackKeys = keys
   await Promise.all(
     sounding.map((n, i) => {
       const { volume, pan } = n.partId
@@ -1361,9 +1423,15 @@ async function auditionTick(tick: number): Promise<void> {
       })
     }),
   )
-  window.setTimeout(() => {
-    for (const key of keys) tone.noteOff(key, true)
-  }, 650)
+  if (batch !== hearStackSeq) return
+  clearHearStackTimer()
+  hearStackTimer = window.setTimeout(() => {
+    hearStackTimer = null
+    if (batch !== hearStackSeq) return
+    const off = ensurePlayer()
+    for (const key of keys) off.noteOff(key, true)
+    if (hearStackKeys === keys) hearStackKeys = null
+  }, HEAR_STACK_HOLD_MS)
 }
 
 function onHearStack(): void {
@@ -2589,6 +2657,16 @@ function onKeyDown(e: KeyboardEvent): void {
     e.preventDefault()
     const mode = project.value.view.mode
     const hasSel = store.selectedNoteIds.length > 0
+    // Sheet view: ←/→ step stacks (+ hear); Shift+←/→ jump measure starts (silent).
+    if (sheetSurface && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      if (e.shiftKey) {
+        if (key === 'ArrowLeft') onPrevMeasure()
+        else onNextMeasure()
+      } else {
+        onSheetStepStack(key === 'ArrowLeft' ? -1 : 1)
+      }
+      return
+    }
     if (hasSel && e.shiftKey && mode !== 'view') {
       const snap = project.value.snapTicks || 120
       if (key === 'ArrowLeft') nudgeSelectedNotes(0, -snap)
@@ -3003,6 +3081,7 @@ function onKeyDown(e: KeyboardEvent): void {
                 @update:selected-measure-indices="(v) => (sheetSelectedMeasures = v)"
                 @update:trouble-measure-indices="(v) => (sheetTroubleMeasures = v)"
                 @auto-fix-status="(msg) => sheetFormatPanelRef?.showAutoFixStatus?.(msg)"
+                @audition-column="onAuditionColumn"
               />
               <TagRollSheetMeasureLane
                 v-if="sheetLayoutEdit"

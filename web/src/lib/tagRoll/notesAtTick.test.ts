@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { lastNoteEndTick, notesAtTick, notesForPartSorted, playbackEndTick, hearStackNotesAtTick } from './notesAtTick'
+import {
+  hearStackNotesAtTick,
+  lastNoteEndTick,
+  nearestStackOnsetTick,
+  nextStackOnsetTick,
+  notesAtTick,
+  notesForPartSorted,
+  playbackEndTick,
+  prevStackOnsetTick,
+} from './notesAtTick'
 import type { TagRollNote } from './types'
 import { TAG_ROLL_PPQ } from './types'
 
@@ -16,6 +25,28 @@ describe('notesAtTick', () => {
     expect(notesAtTick(notes, 240).map((n) => n.id).sort()).toEqual(['a', 'b'])
     expect(notesAtTick(notes, 500).map((n) => n.id).sort()).toEqual(['b', 'c'])
     expect(notesAtTick(notes, 900)).toEqual([])
+  })
+
+  it('snaps scrub ticks to the nearest stack onset', () => {
+    expect(nearestStackOnsetTick(100, { notes })).toBe(0)
+    expect(nearestStackOnsetTick(200, { notes })).toBe(240)
+    expect(nearestStackOnsetTick(400, { notes })).toBe(480)
+    expect(nearestStackOnsetTick(50, { notes, extraOnsets: [480] })).toBe(0)
+    // 420 is closer to extra onset 400 than note onset 480.
+    expect(nearestStackOnsetTick(420, { notes, extraOnsets: [400] })).toBe(400)
+  })
+
+  it('steps to the next / previous stack onset', () => {
+    expect(nextStackOnsetTick(0, { notes })).toBe(240)
+    expect(nextStackOnsetTick(240, { notes })).toBe(480)
+    expect(nextStackOnsetTick(480, { notes })).toBe(480)
+    expect(nextStackOnsetTick(100, { notes })).toBe(240)
+    expect(prevStackOnsetTick(480, { notes })).toBe(240)
+    expect(prevStackOnsetTick(240, { notes })).toBe(0)
+    expect(prevStackOnsetTick(0, { notes })).toBe(0)
+    expect(prevStackOnsetTick(300, { notes })).toBe(240)
+    expect(nextStackOnsetTick(200, { notes, extraOnsets: [400] })).toBe(240)
+    expect(nextStackOnsetTick(240, { notes, extraOnsets: [400] })).toBe(400)
   })
 
   it('hear stack keeps only the rightmost note per part on portamento overlap', () => {

@@ -2,6 +2,14 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-11-sheet-stack-nav",
+      "kind": "feature",
+      "title": "Sheet: click & step any chord stack",
+      "body": "In Sheet view, click any chord stack to seek and hear it (not just the first in a measure). ←/→ steps stack-to-stack with a quick hear; Shift+←/→ jumps measure starts silently. Retriggering fades the previous stack so chords don’t smear.",
+      "publishedAt": "2026-12-11",
+      "href": "/tag-studio"
+    },
+    {
       "id": "2026-12-11-sheet-engraving",
       "kind": "feature",
       "title": "Tag Studio sheet engraving",
