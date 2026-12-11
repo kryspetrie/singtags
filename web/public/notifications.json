@@ -12,8 +12,8 @@
     {
       "id": "2026-12-11-sheet-format-polish",
       "kind": "feature",
-      "title": "Sheet format & edit layout",
-      "body": "Lyric/part-name polish, chord and lyric clearance, measure layout lane, print/fonts/pickups improvements, and a clearer Import Tag Studio file button.",
+      "title": "Sheet format, print & edit layout",
+      "body": "Lyric/part-name polish, chord and lyric clearance, measure layout lane, print preview/menus that match PDF export fonts, pickup handling, and a clearer Import Tag Studio file button.",
       "publishedAt": "2026-12-11",
       "href": "/tag-studio"
     },

@@ -17,7 +17,8 @@ Hi beta testers — here’s what’s new since the last notes (early December).
 
 - Lyric and part-name layout polish; Sweet Sweet Roses example refreshed.
 - Format panel: lyrics/chords clearance, marks UX, measure layout lane.
-- Edit-layout polish: print path, Format fonts, and pickup handling.
+- **Print preview & print menus** — Sheet print/preview uses the same font path as PDF export so SMuFL/text fonts render reliably; print menus and preview chrome cleaned up so what you see matches what you print.
+- Edit-layout polish: Format fonts stay consistent across screen and export; first-measure pickup override.
 - Build/type fixes so sheet layout ships cleanly to production.
 
 ## How to try it
