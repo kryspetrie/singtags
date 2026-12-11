@@ -15,9 +15,12 @@ import { buildSheetLyricMarkBoxes } from '../../lib/tagRoll/sheetLyricMarks'
 import { buildSheetRestMarkBoxes } from '../../lib/tagRoll/sheetRestMarks'
 import {
   estimateSheetTitleBandPx,
+  normalizeSheetPageNumberAlign,
   SHEET_LYRIC_SIZE_DEFAULT,
+  SHEET_PAGE_NUMBER_SIZE_DEFAULT,
   sheetLyricSizePtToPx,
   sheetPageEdgeMarginsPx,
+  sheetPageNumberSizePtToPx,
 } from '../../lib/tagRoll/sheetFormat'
 import { sheetTextFontCssStack } from '../../lib/tagRoll/sheetFonts'
 import {
@@ -343,6 +346,45 @@ const continuousMetaPadStyle = computed(() => {
     paddingTop: `${m.top}px`,
     boxSizing: 'border-box' as const,
   }
+})
+
+const showPageNumbers = computed(
+  () => isPageLayout.value && props.project.view.sheetShowPageNumbers !== false,
+)
+
+const pageNumberAlign = computed(() =>
+  normalizeSheetPageNumberAlign(props.project.view.sheetPageNumberAlign),
+)
+
+/** Paint-space font size so CSS zoom lands at the configured point size on screen. */
+const pageNumberStyle = computed(() => {
+  const pt =
+    props.project.view.sheetPageNumberSize ?? SHEET_PAGE_NUMBER_SIZE_DEFAULT
+  const screenPx = sheetPageNumberSizePtToPx(pt)
+  const inset = 10 * SHEET_SCREEN_RENDER_RATIO
+  const bottom = 8 * SHEET_SCREEN_RENDER_RATIO
+  const align = pageNumberAlign.value
+  const pos: Record<string, string> = {
+    fontSize: `${screenPx * SHEET_SCREEN_RENDER_RATIO}px`,
+    bottom: `${bottom}px`,
+  }
+  if (align === 'left') {
+    pos.left = `${inset}px`
+    pos.right = 'auto'
+    pos.textAlign = 'left'
+    pos.transform = 'none'
+  } else if (align === 'center') {
+    pos.left = '50%'
+    pos.right = 'auto'
+    pos.textAlign = 'center'
+    pos.transform = 'translateX(-50%)'
+  } else {
+    pos.right = `${inset}px`
+    pos.left = 'auto'
+    pos.textAlign = 'right'
+    pos.transform = 'none'
+  }
+  return pos
 })
 
 /** Horizontal offset so a narrow page sits centered (page layout only). */
@@ -1503,7 +1545,11 @@ defineExpose({
           }"
           aria-hidden="true"
         >
-          <span class="page-label">Page {{ pg.index + 1 }}</span>
+          <span
+            v-if="showPageNumbers"
+            class="page-label"
+            :style="pageNumberStyle"
+          >{{ pg.index + 1 }}</span>
         </div>
         <header
           v-if="hasMetaHeader && isPageLayout"
@@ -1861,12 +1907,13 @@ defineExpose({
 }
 .page-label {
   position: absolute;
-  right: 10px;
-  bottom: 8px;
-  font-size: 0.68rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #8a857c;
+  font-family: var(--sheet-text-font, serif);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #6a655c;
+  pointer-events: none;
+  user-select: none;
 }
 .score-host {
   position: relative;

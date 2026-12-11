@@ -1,11 +1,21 @@
 /**
  * Shared clamps and defaults for Tag Studio sheet engraving prefs.
  */
-import type { TagRollSheetLyricWeight, TagRollViewPrefs } from './types'
+import type {
+  TagRollSheetLyricWeight,
+  TagRollSheetPageNumberAlign,
+  TagRollViewPrefs,
+} from './types'
 import { TAG_ROLL_DEFAULT_VIEW } from './types'
 
 export function normalizeSheetLyricWeight(v: unknown): TagRollSheetLyricWeight {
   return v === 'medium' || v === 'bold' ? v : 'normal'
+}
+
+export function normalizeSheetPageNumberAlign(
+  v: unknown,
+): TagRollSheetPageNumberAlign {
+  return v === 'left' || v === 'center' ? v : 'right'
 }
 
 /**
@@ -121,6 +131,11 @@ export const SHEET_PART_NAME_SIZE_MIN = 8
 export const SHEET_PART_NAME_SIZE_MAX = 22
 export const SHEET_PART_NAME_SIZE_DEFAULT = 11
 
+/** Page-frame number size in typographic points (96dpi → CSS px). */
+export const SHEET_PAGE_NUMBER_SIZE_MIN = 8
+export const SHEET_PAGE_NUMBER_SIZE_MAX = 28
+export const SHEET_PAGE_NUMBER_SIZE_DEFAULT = 14
+
 /** Stack gap between two names on one staff (× part-name em). */
 export const SHEET_PART_NAME_GAP_MIN = 0.9
 export const SHEET_PART_NAME_GAP_MAX = 2.2
@@ -135,6 +150,13 @@ export const SHEET_PART_NAME_OFFSET_Y_DEFAULT = 0
 export const SHEET_PART_NAME_GUTTER_MIN = 0.6
 export const SHEET_PART_NAME_GUTTER_MAX = 2
 export const SHEET_PART_NAME_GUTTER_DEFAULT = 1
+
+/** Same 96dpi pt→px mapping as lyric size. */
+export function sheetPageNumberSizePtToPx(pt: number): number {
+  const n = Number(pt)
+  const safe = Number.isFinite(n) ? n : SHEET_PAGE_NUMBER_SIZE_DEFAULT
+  return Math.round(safe * (SHEET_CSS_PX_PER_INCH / SHEET_PT_PER_INCH) * 10) / 10
+}
 
 /** Same 96dpi pt→px mapping as lyric size. */
 export function sheetPartNameSizePtToPx(pt: number): number {
@@ -236,6 +258,9 @@ export type SheetFormatSnapshot = Pick<
   | 'sheetPageWidthIn'
   | 'sheetPageHeightIn'
   | 'sheetPageDpi'
+  | 'sheetShowPageNumbers'
+  | 'sheetPageNumberSize'
+  | 'sheetPageNumberAlign'
   | 'sheetMarginLeftIn'
   | 'sheetMarginRightIn'
   | 'sheetMarginTopIn'
@@ -293,6 +318,9 @@ export function defaultSheetFormat(): SheetFormatSnapshot {
     sheetPageWidthIn: v.sheetPageWidthIn,
     sheetPageHeightIn: v.sheetPageHeightIn,
     sheetPageDpi: v.sheetPageDpi,
+    sheetShowPageNumbers: v.sheetShowPageNumbers !== false,
+    sheetPageNumberSize: v.sheetPageNumberSize,
+    sheetPageNumberAlign: normalizeSheetPageNumberAlign(v.sheetPageNumberAlign),
     sheetMarginLeftIn: v.sheetMarginLeftIn,
     sheetMarginRightIn: v.sheetMarginRightIn,
     sheetMarginBottomIn: v.sheetMarginBottomIn,

@@ -32,6 +32,8 @@ import {
   SHEET_PART_NAME_OFFSET_Y_MIN,
   SHEET_PART_NAME_SIZE_MAX,
   SHEET_PART_NAME_SIZE_MIN,
+  SHEET_PAGE_NUMBER_SIZE_MAX,
+  SHEET_PAGE_NUMBER_SIZE_MIN,
   SHEET_STAVE_GAP_FINE_MAX,
   SHEET_STAVE_GAP_FINE_MIN,
   SHEET_SYSTEM_GAP_MAX,
@@ -89,7 +91,11 @@ import {
   TAG_ROLL_SHEET_ZOOM_MAX,
   TAG_ROLL_SHEET_ZOOM_MIN,
 } from '../../lib/tagRoll/types'
-import type { TagRollSheetMusicFont, TagRollSheetTextFont } from '../../lib/tagRoll/types'
+import type {
+  TagRollSheetMusicFont,
+  TagRollSheetPageNumberAlign,
+  TagRollSheetTextFont,
+} from '../../lib/tagRoll/types'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import { useTagRollStore } from '../../stores/tagRoll'
 import TagRollSheetLyricsControls from './TagRollSheetLyricsControls.vue'
@@ -109,7 +115,7 @@ const FORMAT_FEATURES: Array<{
   title: string
   blurb: string
 }> = [
-  { id: 'page', title: 'Page & size', blurb: 'Score size, margins, page presets' },
+  { id: 'page', title: 'Page & size', blurb: 'Score size, margins, page numbers' },
   { id: 'staff', title: 'Staff spacing', blurb: 'Clefs, system gap, gutters' },
   { id: 'measures', title: 'Measure width', blurb: 'Equal/dynamic bars, density' },
   { id: 'layout', title: 'Measure layout', blurb: 'Per-section Chord / Expr lifts' },
@@ -274,6 +280,12 @@ const pagePxLabel = computed(
     `${sheetPageWidthPx(pageWIn.value, pageDpi.value)} × ${sheetPageHeightPx(pageHIn.value, pageDpi.value)} px`,
 )
 
+const pageNumberAlignOpts: { id: TagRollSheetPageNumberAlign; label: string }[] = [
+  { id: 'left', label: 'Left' },
+  { id: 'center', label: 'Center' },
+  { id: 'right', label: 'Right' },
+]
+
 function pct(v: number): string {
   return `${Math.round(v * 100)}%`
 }
@@ -374,6 +386,9 @@ function numInput(name: keyof ReturnType<typeof defaultSheetFormat>, e: Event): 
       break
     case 'sheetPageHeightIn':
       store.setSheetPageHeightIn(v)
+      break
+    case 'sheetPageNumberSize':
+      store.setSheetPageNumberSize(v)
       break
     case 'sheetScoreScale':
     case 'sheetEngravingScale':
@@ -907,6 +922,52 @@ defineExpose({
                 @input="numInput('sheetPageHeightIn', $event)"
               />
             </label>
+            <label
+              class="toggle-row"
+              :class="{ on: project.view.sheetShowPageNumbers !== false }"
+              :title="tagRollTip('Show page numbers (1, 2, …) on each page frame')"
+            >
+              <span class="toggle-title">Page numbers</span>
+              <input
+                type="checkbox"
+                class="setting-switch"
+                role="switch"
+                :checked="project.view.sheetShowPageNumbers !== false"
+                @change="toggleChecked(store.setSheetShowPageNumbers, $event)"
+              />
+            </label>
+            <template v-if="project.view.sheetShowPageNumbers !== false">
+              <label
+                class="slider-row"
+                :title="tagRollTip('Page number font size (points)')"
+              >
+                <span class="slider-label">Number size</span>
+                <span class="slider-val"
+                  >{{ Math.round(project.view.sheetPageNumberSize ?? 14) }} pt</span
+                >
+                <input
+                  type="range"
+                  class="slider"
+                  :min="SHEET_PAGE_NUMBER_SIZE_MIN"
+                  :max="SHEET_PAGE_NUMBER_SIZE_MAX"
+                  step="1"
+                  :value="project.view.sheetPageNumberSize ?? 14"
+                  @input="numInput('sheetPageNumberSize', $event)"
+                />
+              </label>
+              <div class="preset-row" role="group" aria-label="Page number align">
+                <button
+                  v-for="opt in pageNumberAlignOpts"
+                  :key="opt.id"
+                  type="button"
+                  class="preset"
+                  :class="{ on: (project.view.sheetPageNumberAlign ?? 'right') === opt.id }"
+                  @click="store.setSheetPageNumberAlign(opt.id)"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </template>
           </template>
         </div>
       </div>

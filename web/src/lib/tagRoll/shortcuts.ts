@@ -145,6 +145,12 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   { id: 'cut', keys: 'Ctrl+X', label: 'Cut selected notes / tuplet / section', group: 'edit' },
   { id: 'paste', keys: 'Ctrl+V', label: 'Paste at playhead (notes or tuplet unit)', group: 'edit' },
   { id: 'marquee', keys: 'Drag empty', label: 'Marquee-select notes', group: 'edit' },
+  {
+    id: 'shift-range',
+    keys: 'Shift+Click',
+    label: 'With a note selected: select inclusive range through the clicked note',
+    group: 'edit',
+  },
   { id: 'multi-add', keys: 'Ctrl+Click', label: 'Toggle note in selection; empty places a note', group: 'edit' },
   {
     id: 'melody-pass',
@@ -152,7 +158,12 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
     label: 'Melody part + Strong/Passing (toolbar Roles; sheet outlines the tune)',
     group: 'edit',
   },
-  { id: 'pan-shift', keys: 'Shift+drag', label: 'Pan the grid (or use Hand tool)', group: 'nav' },
+  {
+    id: 'pan-shift',
+    keys: 'Shift+drag',
+    label: 'Pan the grid when nothing is selected (or use Hand tool)',
+    group: 'nav',
+  },
   { id: 'pointer-edit', keys: '', label: 'Edit pointer — place / select notes', group: 'nav' },
   { id: 'pointer-pan', keys: '', label: 'Hand tool — drag to pan the grid', group: 'nav' },
   { id: 'dur-1', keys: '1', label: 'Whole note', group: 'duration' },

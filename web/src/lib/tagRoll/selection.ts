@@ -37,6 +37,43 @@ export function noteIdsInMarquee(
   return out
 }
 
+/** Timeline order for shift-click range select (start → pitch → id). */
+export function compareNotesForShiftRange(
+  a: Pick<TagRollNote, 'startTick' | 'midi' | 'id'>,
+  b: Pick<TagRollNote, 'startTick' | 'midi' | 'id'>,
+): number {
+  return a.startTick - b.startTick || a.midi - b.midi || a.id.localeCompare(b.id)
+}
+
+/**
+ * Inclusive shift-click range between `anchorId` and `targetId` in timeline order.
+ * Returns ids with the anchor first so a later Shift+click keeps the same end.
+ */
+export function noteIdsInShiftClickRange(
+  notes: readonly TagRollNote[],
+  anchorId: string,
+  targetId: string,
+  opts?: { partId?: string | null },
+): string[] {
+  if (anchorId === targetId) return [anchorId]
+  const pool =
+    opts?.partId != null && opts.partId !== ''
+      ? notes.filter((n) => n.partId === opts.partId)
+      : notes
+  const sorted = pool
+    .slice()
+    .sort(compareNotesForShiftRange)
+  const i0 = sorted.findIndex((n) => n.id === anchorId)
+  const i1 = sorted.findIndex((n) => n.id === targetId)
+  if (i0 < 0 && i1 < 0) return []
+  // Anchor or target outside the filtered pool (e.g. other part) → select the click.
+  if (i0 < 0 || i1 < 0) return [targetId]
+  const lo = Math.min(i0, i1)
+  const hi = Math.max(i0, i1)
+  const range = sorted.slice(lo, hi + 1).map((n) => n.id)
+  return [anchorId, ...range.filter((id) => id !== anchorId)]
+}
+
 export type ClipboardNote = {
   midi: number
   /** Offset from the earliest selected note’s start (or an explicit section anchor). */

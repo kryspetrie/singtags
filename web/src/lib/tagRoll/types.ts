@@ -162,6 +162,9 @@ export type TagRollScoreSurface = 'roll' | 'sheet'
  */
 export type TagRollSheetLayout = 'continuous' | 'page'
 
+/** Page-frame number placement (screen page layout chrome). */
+export type TagRollSheetPageNumberAlign = 'left' | 'center' | 'right'
+
 /** Sheet chord overlay chrome (text-only / duration span / tight lead-sheet box). */
 export type TagRollSheetChordMarkStyle = 'off' | 'span' | 'boxed'
 
@@ -483,6 +486,12 @@ export type TagRollViewPrefs = {
   sheetPageHeightIn: number
   /** Page layout: CSS px per inch for screen/print preview (default 96). */
   sheetPageDpi: number
+  /** Show page numbers on page frames (screen page layout). */
+  sheetShowPageNumbers: boolean
+  /** Page number size in typographic points. */
+  sheetPageNumberSize: number
+  /** Page number horizontal placement. */
+  sheetPageNumberAlign: TagRollSheetPageNumberAlign
   /**
    * Sheet display magnification for Continuous and Page (does not reflow
    * engraving). 1 = 100%. Key name kept for project persistence.
@@ -693,6 +702,9 @@ export const TAG_ROLL_DEFAULT_VIEW: TagRollViewPrefs = {
   sheetPageWidthIn: 8.5,
   sheetPageHeightIn: 11,
   sheetPageDpi: 144,
+  sheetShowPageNumbers: true,
+  sheetPageNumberSize: 14,
+  sheetPageNumberAlign: 'right',
   sheetPageViewZoom: 1,
   sheetMusicFont: 'bravura',
   sheetTextFont: 'academico',

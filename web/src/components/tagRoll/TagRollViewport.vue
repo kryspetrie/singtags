@@ -41,6 +41,7 @@ import { composeEmptyClickAction } from '../../lib/tagRoll/composeClickPolicy'
 import {
   normalizeScreenBox,
   noteIdsInMarquee,
+  noteIdsInShiftClickRange,
 } from '../../lib/tagRoll/selection'
 import { pianoRollLaneColor } from '../../lib/tagRoll/pianoRollLanes'
 import { midiInScale } from '../../lib/tagRoll/scaleHighlight'
@@ -269,6 +270,8 @@ type Gesture =
       startClientY: number
       moved: boolean
       additive: boolean
+      /** Shift-click range: keep this end fixed and select through `noteId`. */
+      rangeFromId?: string
     }
   | {
       kind: 'marquee'
@@ -1140,13 +1143,21 @@ function onPointerDown(e: PointerEvent): void {
 
   const m = mode.value
   const hit = hitNote(local.x, local.y)
-  // Compose/Lyrics: Shift+drag or Hand tool pans; Ctrl/Cmd adds to selection.
+  // Compose/Lyrics: Hand tool always pans; Shift+drag pans only with nothing selected
+  // (Shift+click a note ranges from the current selection). Ctrl/Cmd adds to selection.
   // View: empty-drag already pans; Shift (or Ctrl/Cmd) adds to selection.
   const additive =
     m === 'view' ? e.shiftKey || e.ctrlKey || e.metaKey : e.ctrlKey || e.metaKey
   const panTool = store.pointerTool === 'pan'
+  const hasNoteSel = props.selectedNoteIds.length > 0
+  const shiftRangeAnchor =
+    e.shiftKey && hasNoteSel && hit ? props.selectedNoteIds[0]! : null
 
-  if ((e.shiftKey || panTool) && (m === 'compose' || m === 'lyrics')) {
+  if (panTool && (m === 'compose' || m === 'lyrics')) {
+    startPan(e, 'none')
+    return
+  }
+  if (e.shiftKey && !hasNoteSel && (m === 'compose' || m === 'lyrics')) {
     startPan(e, 'none')
     return
   }
@@ -1161,6 +1172,7 @@ function onPointerDown(e: PointerEvent): void {
         startClientY: e.clientY,
         moved: false,
         additive: false,
+        ...(shiftRangeAnchor ? { rangeFromId: shiftRangeAnchor } : {}),
       }
       return
     }
@@ -1221,6 +1233,19 @@ function onPointerDown(e: PointerEvent): void {
         noteStartTick: hit.startTick,
         startClientX: e.clientX,
         historyStarted: false,
+      }
+      return
+    }
+    if (shiftRangeAnchor) {
+      gesture = {
+        kind: 'select-click',
+        noteId: hit.id,
+        midi: hit.midi,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        moved: false,
+        additive: false,
+        rangeFromId: shiftRangeAnchor,
       }
       return
     }
@@ -1626,7 +1651,21 @@ function onPointerUp(e: PointerEvent): void {
 
   if (g.kind === 'select-click') {
     if (!g.moved) {
-      emit('select', g.noteId, g.additive ? { additive: true } : undefined)
+      if (g.rangeFromId) {
+        const partFilter =
+          props.project.view.focusActivePart && props.project.view.activePartId
+            ? props.project.view.activePartId
+            : null
+        const ids = noteIdsInShiftClickRange(
+          props.project.notes,
+          g.rangeFromId,
+          g.noteId,
+          { partId: partFilter },
+        )
+        emit('selectMany', ids.length ? ids : [g.noteId])
+      } else {
+        emit('select', g.noteId, g.additive ? { additive: true } : undefined)
+      }
       emit('auditionNote', g.midi)
     }
     return

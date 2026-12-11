@@ -88,6 +88,9 @@ import {
   SHEET_PART_NAME_OFFSET_Y_MIN,
   SHEET_PART_NAME_SIZE_MAX,
   SHEET_PART_NAME_SIZE_MIN,
+  SHEET_PAGE_NUMBER_SIZE_MAX,
+  SHEET_PAGE_NUMBER_SIZE_MIN,
+  normalizeSheetPageNumberAlign,
   SHEET_LYRIC_SIZE_MAX,
   SHEET_LYRIC_SIZE_MIN,
   SHEET_LYRIC_LINE_OFFSET_MAX,
@@ -548,6 +551,17 @@ export function normalizeTagRollView(raw: unknown, parts: TagRollPart[]): TagRol
       TAG_ROLL_DEFAULT_VIEW.sheetPageHeightIn,
     ),
     sheetPageDpi: clampSheetPageDpi(o.sheetPageDpi, TAG_ROLL_DEFAULT_VIEW.sheetPageDpi),
+    sheetShowPageNumbers:
+      o.sheetShowPageNumbers === undefined
+        ? TAG_ROLL_DEFAULT_VIEW.sheetShowPageNumbers
+        : Boolean(o.sheetShowPageNumbers),
+    sheetPageNumberSize: clampSheetFormat(
+      o.sheetPageNumberSize,
+      SHEET_PAGE_NUMBER_SIZE_MIN,
+      SHEET_PAGE_NUMBER_SIZE_MAX,
+      TAG_ROLL_DEFAULT_VIEW.sheetPageNumberSize,
+    ),
+    sheetPageNumberAlign: normalizeSheetPageNumberAlign(o.sheetPageNumberAlign),
     sheetPageViewZoom: clamp(
       Number(o.sheetPageViewZoom) || TAG_ROLL_DEFAULT_VIEW.sheetPageViewZoom,
       TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MIN,

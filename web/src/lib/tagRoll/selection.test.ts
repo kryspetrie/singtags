@@ -4,6 +4,7 @@ import {
   carveNotesInRange,
   normalizeScreenBox,
   noteIdsInMarquee,
+  noteIdsInShiftClickRange,
   notesToClipboard,
   rectsIntersect,
   sectionClipboardFromRange,
@@ -12,6 +13,24 @@ import {
 describe('tagRoll selection', () => {
   it('normalizes marquee boxes', () => {
     expect(normalizeScreenBox(10, 20, 5, 8)).toEqual({ x: 5, y: 8, w: 5, h: 12 })
+  })
+
+  it('shift-click selects inclusive timeline range with stable anchor', () => {
+    const notes = [
+      { id: 'a', partId: 'p', midi: 60, startTick: 0, durationTicks: 100 },
+      { id: 'b', partId: 'p', midi: 62, startTick: 120, durationTicks: 100 },
+      { id: 'c', partId: 'q', midi: 48, startTick: 240, durationTicks: 100 },
+      { id: 'd', partId: 'p', midi: 64, startTick: 360, durationTicks: 100 },
+    ]
+    expect(noteIdsInShiftClickRange(notes, 'a', 'd')).toEqual(['a', 'b', 'c', 'd'])
+    // Anchor stays first; remaining ids keep timeline order.
+    expect(noteIdsInShiftClickRange(notes, 'd', 'a')).toEqual(['d', 'a', 'b', 'c'])
+    expect(noteIdsInShiftClickRange(notes, 'a', 'd', { partId: 'p' })).toEqual([
+      'a',
+      'b',
+      'd',
+    ])
+    expect(noteIdsInShiftClickRange(notes, 'a', 'a')).toEqual(['a'])
   })
 
   it('intersects notes with marquee', () => {

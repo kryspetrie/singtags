@@ -7,6 +7,7 @@ import type {
   TagRollSheetLyricWeight,
   TagRollSheetMeasureSizing,
   TagRollSheetMusicFont,
+  TagRollSheetPageNumberAlign,
   TagRollSheetStaveGap,
   TagRollSheetTextFont,
   TagRollViewPrefs,
@@ -40,6 +41,9 @@ import {
   SHEET_PART_NAME_OFFSET_Y_MIN,
   SHEET_PART_NAME_SIZE_MAX,
   SHEET_PART_NAME_SIZE_MIN,
+  SHEET_PAGE_NUMBER_SIZE_MAX,
+  SHEET_PAGE_NUMBER_SIZE_MIN,
+  normalizeSheetPageNumberAlign,
   SHEET_LYRIC_SIZE_MAX,
   SHEET_LYRIC_SIZE_MIN,
   SHEET_LYRIC_LINE_OFFSET_MAX,
@@ -1307,6 +1311,25 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     })
   }
 
+  function setSheetShowPageNumbers(on: boolean): void {
+    patchEngraving({ sheetShowPageNumbers: on })
+  }
+
+  function setSheetPageNumberSize(sheetPageNumberSize: number): void {
+    patchEngraving({
+      sheetPageNumberSize: clampSheetFormat(
+        sheetPageNumberSize,
+        SHEET_PAGE_NUMBER_SIZE_MIN,
+        SHEET_PAGE_NUMBER_SIZE_MAX,
+        TAG_ROLL_DEFAULT_VIEW.sheetPageNumberSize,
+      ),
+    })
+  }
+
+  function setSheetPageNumberAlign(align: TagRollSheetPageNumberAlign): void {
+    patchEngraving({ sheetPageNumberAlign: normalizeSheetPageNumberAlign(align) })
+  }
+
   function setSheetPageWidthIn(sheetPageWidthIn: number): void {
     patchEngraving({
       sheetPageWidthIn: clampSheetPageInches(
@@ -1436,6 +1459,9 @@ export function createTagRollSheetFormatActions(deps: StoreDeps) {
     setSheetPartNameGap,
     setSheetPartNameOffsetY,
     setSheetPartNameGutter,
+    setSheetShowPageNumbers,
+    setSheetPageNumberSize,
+    setSheetPageNumberAlign,
     setSheetPageWidthIn,
     setSheetPageHeightIn,
     setSheetPageDpi,
