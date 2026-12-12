@@ -10,7 +10,9 @@ export const TAG_ROLL_RESERVED_HOTKEYS = new Set([
   'y', // lyrics mode (L is Lead)
   'c', // cycle active part
   's', // stop
-  'h', // hear stack
+  'h', // hear stack (+ mixer chords)
+  'j', // hear sketch at playhead
+  'a', // cycle Detected alt at playhead
   'm', // harmonize
   ' ',
   '1',

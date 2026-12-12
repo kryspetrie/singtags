@@ -15,11 +15,16 @@ import { usePreferencesStore } from '../stores/preferences'
 import { useRecentStore, type RecentSort } from '../stores/recent'
 import { useQueueStore } from '../stores/queue'
 import { useSnackbarStore } from '../stores/snackbar'
+import { useSingTogetherStore } from '../stores/singTogether'
 import { useOnline } from '../composables/useOnline'
 import { tagOpenLocation } from '../lib/tagOpen'
 import { applyTagReturnScrollIfAny } from '../lib/tagReturn'
 import { queueSelectedTags, type QueueDownloadMode } from '../lib/queueSelectedTags'
 import { loadTagDetailCached } from '../lib/loadTagDetailCached'
+import {
+  catalogImportResultMessage,
+  tagSummariesToCatalogDrafts,
+} from '../lib/singTogether/catalogImport'
 import type { TagSummary } from '../types/tag'
 import { readIsNarrowViewport, syncNarrowViewportDataset } from '../lib/narrowViewport'
 import { visualPxToLayoutPx } from '../lib/uiScale'
@@ -30,6 +35,7 @@ const recent = useRecentStore()
 const prefs = usePreferencesStore()
 const queue = useQueueStore()
 const snackbar = useSnackbarStore()
+const singTogether = useSingTogetherStore()
 const { offline } = useOnline()
 
 const sorts: Array<{ id: RecentSort; label: string }> = [
@@ -168,6 +174,17 @@ async function addSelectedToQueue(mode: QueueDownloadMode): Promise<void> {
     addMany: (items) => queue.addMany(items),
   })
   snackbar.show(result.message, { tone: result.ok ? 'ok' : 'info' })
+}
+
+function addSelectedToSingTogether(): void {
+  if (!prefs.singTogetherEnabled) prefs.setSingTogetherEnabled(true)
+  const drafts = tagSummariesToCatalogDrafts(selectedSummaries())
+  const result = singTogether.importFromCatalog(drafts)
+  snackbar.show(catalogImportResultMessage(result), {
+    tone: result.added > 0 ? 'ok' : 'info',
+    ms: 2800,
+  })
+  clearSelection()
 }
 
 async function starSelected(): Promise<void> {
@@ -376,6 +393,7 @@ function rowStarLabel(tag: TagSummary): string {
       @favorite="starSelected"
       @collection="collectionPickerOpen = true"
       @zip="addSelectedToQueue"
+      @sing-together="addSelectedToSingTogether"
       @clear="clearSelection"
     />
   </section>

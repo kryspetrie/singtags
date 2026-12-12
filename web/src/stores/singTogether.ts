@@ -4,6 +4,10 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { parseRepertoireCsv, type RepertoireCsvColumn } from '../lib/singTogether/csv'
+import type {
+  CatalogImportDraft,
+  CatalogSourceFields,
+} from '../lib/singTogether/catalogImport'
 import { loadStoredProfile, saveStoredProfile } from '../adapters/singTogether/browserStorage'
 import {
   clampConfidence,
@@ -16,6 +20,8 @@ import {
   type RepertoireProfile,
   type RepertoireSong,
 } from '../lib/singTogether/types'
+
+export type { CatalogImportDraft, CatalogSourceFields } from '../lib/singTogether/catalogImport'
 
 export type ImportTitlesResult = {
   added: number
@@ -266,6 +272,90 @@ export const useSingTogetherStore = defineStore('singTogether', () => {
     return { synced, unlinked }
   }
 
+  /**
+   * Import SingTags catalog tags into repertoire.
+   * Dedupes by existing `tagId` (same catalog tag already imported).
+   */
+  function importFromCatalog(drafts: readonly CatalogImportDraft[]): ImportTitlesResult {
+    const linked = new Set(
+      profile.value.songs
+        .map((s) => (typeof s.tagId === 'number' && s.tagId > 0 ? Math.floor(s.tagId) : 0))
+        .filter((id) => id > 0),
+    )
+    const accepted: RepertoireSong[] = []
+    let duplicates = 0
+    let skipped = 0
+    for (const d of drafts) {
+      const tagId = Math.floor(Number(d.tagId))
+      const title = typeof d.title === 'string' ? d.title.trim() : ''
+      if (!(tagId > 0) || !title) {
+        skipped++
+        continue
+      }
+      if (linked.has(tagId)) {
+        duplicates++
+        continue
+      }
+      linked.add(tagId)
+      accepted.push({
+        id: newSongId(),
+        title,
+        altTitles: normalizeAltTitles(d.altTitles),
+        arranger: typeof d.arranger === 'string' ? d.arranger.trim() : '',
+        key: typeof d.key === 'string' && d.key.trim() ? d.key.trim() : undefined,
+        voicing: d.voicing,
+        parts: { ...(d.parts ?? {}) },
+        isTag: true,
+        tagId,
+      })
+    }
+    if (accepted.length) {
+      profile.value = {
+        ...profile.value,
+        songs: [...profile.value.songs, ...accepted],
+      }
+    }
+    return { added: accepted.length, skipped, duplicates }
+  }
+
+  /**
+   * Keep linked catalog tags’ title/arranger/key/alt in sync with the catalog.
+   * Missing tags stay linked (catalog may be offline); fields keep last known values.
+   */
+  function syncLinkedTagSongs(
+    tagsById: ReadonlyMap<number, CatalogSourceFields>,
+  ): { synced: number } {
+    let synced = 0
+    let changed = false
+    const songs = profile.value.songs.map((s) => {
+      const tagId = typeof s.tagId === 'number' && s.tagId > 0 ? Math.floor(s.tagId) : 0
+      if (!(tagId > 0)) return s
+      const tag = tagsById.get(tagId)
+      if (!tag) return s
+      const title = tag.title.trim()
+      if (!title) return s
+      const arranger = tag.arranger.trim()
+      const key = tag.key?.trim() || undefined
+      const altTitles = normalizeAltTitles(tag.altTitle ?? undefined)
+      const sameAlt =
+        JSON.stringify(s.altTitles ?? []) === JSON.stringify(altTitles ?? [])
+      if (
+        s.title === title &&
+        s.arranger === arranger &&
+        (s.key || undefined) === key &&
+        sameAlt &&
+        s.isTag === true
+      ) {
+        return s
+      }
+      synced++
+      changed = true
+      return { ...s, title, arranger, key, altTitles, isTag: true }
+    })
+    if (changed) profile.value = { ...profile.value, songs }
+    return { synced }
+  }
+
   /** Add a titled stub with empty parts (title required). */
   function addTitleOnlySong(title: string): string {
     const t = title.trim()
@@ -507,6 +597,8 @@ export const useSingTogetherStore = defineStore('singTogether', () => {
     importPaste,
     importFromLibrary,
     syncLinkedLibrarySongs,
+    importFromCatalog,
+    syncLinkedTagSongs,
     importTitles,
     addTitleOnlySong,
     clearSongs,

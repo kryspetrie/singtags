@@ -47,8 +47,19 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   },
   { id: 'stop', keys: 'S', label: 'Stop — return to playback start', group: 'transport' },
   { id: 'return-zero', keys: 'Home', label: 'Go to beginning', group: 'transport' },
-  { id: 'hear-stack', keys: 'H', label: 'Play stack at cursor', group: 'transport' },
+  {
+    id: 'hear-stack',
+    keys: 'H',
+    label: 'Play stack at cursor (+ Sketch/Detected chords per mixer)',
+    group: 'transport',
+  },
   { id: 'hear-sketch', keys: 'J', label: 'Hear Chords-lane sketch chord (ignore stacks)', group: 'transport' },
+  {
+    id: 'cycle-detected-alt',
+    keys: 'A',
+    label: 'Cycle Detected chord alt at cursor (+ hear)',
+    group: 'transport',
+  },
   { id: 'playhead-left', keys: ',', label: 'Move playhead left (grid)', group: 'transport' },
   { id: 'playhead-right', keys: '.', label: 'Move playhead right (grid)', group: 'transport' },
   {

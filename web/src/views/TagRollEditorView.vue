@@ -59,12 +59,16 @@ import { notesForColumnAudition, notesForPreviewTransport } from '../lib/tagRoll
 import { melodyPartAtTick } from '../lib/tagRoll/melodyPass'
 import { tieSelectionState } from '../lib/tagRoll/noteTies'
 import {
+  detectedMixGain,
   isMetronomeAudible,
   isPartAudible,
   isSketchAudible,
   mixForPart,
   sheetPartVisibilityMixPatch,
+  sketchMixGain,
   syncProjectMix,
+  TAG_ROLL_DETECTED_MIX_ID,
+  TAG_ROLL_DETECTED_VOLUME,
   TAG_ROLL_SKETCH_MIX_ID,
 } from '../lib/tagRoll/mix'
 import { createTagRollScheduler, type TagRollScheduler } from '../lib/tagRoll/scheduler'
@@ -1394,8 +1398,55 @@ function stopSketchHear(): void {
   sketchHearKeys = null
 }
 
-/** Chord at tick — when Harmonize/Coach ghosts preview a stack, hear that (not written TTBB too). */
-async function auditionTick(tick: number): Promise<void> {
+type AuditionVoice = { voiceKey: string; midi: number; gain: number; pan: number }
+
+/** Resolve Sketch / Detected concert midis at tick (matches transport lock-lead prefs). */
+function chordLayerMidisAtTick(
+  tick: number,
+  lane: 'sketch' | 'detected',
+): number[] | null {
+  const p = project.value
+  if (!p) return null
+  if (lane === 'sketch') {
+    const span =
+      (p.harmonySketch ?? []).find((s) => s.locked && s.startTick <= tick && tick < s.endTick) ??
+      chordDeclaredSegments.value.find((s) => s.startTick <= tick && tick < s.endTick)
+    if (!span || span.rootPc == null) return null
+    const rawQ = String(span.quality ?? 'major')
+    const quality = isHarmonySketchQuality(rawQ) ? rawQ : natureToSketchQuality(rawQ)
+    const leadMidi = prefs.tagRollSketchLockLeadVoicing ? harmonyLeadMidiAt(tick) : null
+    return resolveSketchHearMidis({
+      startTick: span.startTick,
+      rootPc: span.rootPc,
+      quality,
+      leadMidi,
+      mode: 'oneshot',
+      tonality: p.tonality,
+    })
+  }
+  const seg = chordDetectSegments.value.find(
+    (s) => s.startTick <= tick && tick < s.endTick && s.rootPc != null,
+  )
+  if (!seg || seg.rootPc == null) return null
+  const leadMidi = prefs.tagRollDetectedLockLeadVoicing ? harmonyLeadMidiAt(tick) : null
+  return resolveSketchHearMidis({
+    startTick: seg.startTick,
+    rootPc: seg.rootPc,
+    quality: natureToSketchQuality(seg.quality ?? 'major'),
+    leadMidi,
+    mode: 'oneshot',
+    tonality: p.tonality,
+  })
+}
+
+/**
+ * Chord at tick — TTBB stack (ghosts when Harmonize/Coach preview) plus Sketch/Detected
+ * when those mixer strips are audible. `forceDetected` hears Detected even if muted (alt cycle).
+ */
+async function auditionTick(
+  tick: number,
+  opts?: { forceDetected?: boolean },
+): Promise<void> {
   const p = project.value
   if (!p) return
   stopSketchHear()
@@ -1412,21 +1463,68 @@ async function auditionTick(tick: number): Promise<void> {
   await tone.warmUp?.()
   const mix = syncProjectMix(p.parts, p.mix)
   const sounding = notes.filter((n) => !n.partId || isPartAudible(n.partId, mix))
-  if (!sounding.length) return
   const batch = ++hearStackSeq
-  const keys = sounding.map((n) => `hear-${batch}-${n.id}`)
+  const voices: AuditionVoice[] = []
+
+  for (const n of sounding) {
+    const { volume, pan } = n.partId
+      ? mixForPart(n.partId, mix)
+      : { volume: 0.9, pan: 0 }
+    voices.push({
+      voiceKey: `hear-${batch}-${n.id}`,
+      midi: n.midi,
+      gain: volume,
+      pan,
+    })
+  }
+
+  const skGain = sketchMixGain(mix)
+  if (skGain > 0) {
+    const midis = chordLayerMidisAtTick(tick, 'sketch')
+    if (midis?.length) {
+      const { pan } = mixForPart(TAG_ROLL_SKETCH_MIX_ID, mix)
+      for (let i = 0; i < midis.length; i++) {
+        voices.push({
+          voiceKey: `hear-${batch}-sk-${i}`,
+          midi: midis[i]!,
+          gain: 0.55 * skGain,
+          pan,
+        })
+      }
+    }
+  }
+
+  let detGain = detectedMixGain(mix)
+  if (opts?.forceDetected && !(detGain > 0)) {
+    const vol = mixForPart(TAG_ROLL_DETECTED_MIX_ID, mix).volume
+    detGain = vol > 0 ? vol : TAG_ROLL_DETECTED_VOLUME
+  }
+  if (detGain > 0) {
+    const midis = chordLayerMidisAtTick(tick, 'detected')
+    if (midis?.length) {
+      const { pan } = mixForPart(TAG_ROLL_DETECTED_MIX_ID, mix)
+      for (let i = 0; i < midis.length; i++) {
+        voices.push({
+          voiceKey: `hear-${batch}-hd-${i}`,
+          midi: midis[i]!,
+          gain: 0.5 * detGain,
+          pan,
+        })
+      }
+    }
+  }
+
+  if (!voices.length) return
+  const keys = voices.map((v) => v.voiceKey)
   hearStackKeys = keys
   await Promise.all(
-    sounding.map((n, i) => {
-      const { volume, pan } = n.partId
-        ? mixForPart(n.partId, mix)
-        : { volume: 0.9, pan: 0 }
-      return tone.noteOn(midiToNote(n.midi), 0, {
-        voiceKey: keys[i]!,
-        gain: volume,
-        pan,
-      })
-    }),
+    voices.map((v) =>
+      tone.noteOn(midiToNote(v.midi), 0, {
+        voiceKey: v.voiceKey,
+        gain: v.gain,
+        pan: v.pan,
+      }),
+    ),
   )
   if (batch !== hearStackSeq) return
   clearHearStackTimer()
@@ -1441,6 +1539,19 @@ async function auditionTick(tick: number): Promise<void> {
 
 function onHearStack(): void {
   void auditionTick(project.value?.view.playheadTick ?? 0)
+}
+
+/** Cycle Detected-lane alt naming/quality at the playhead and hear the new voicing. */
+function onCycleDetectedAltAtPlayhead(): void {
+  const p = project.value
+  if (!p) return
+  const tick = p.view.playheadTick ?? 0
+  const seg = chordDetectSegments.value.find(
+    (s) => s.startTick <= tick && tick < s.endTick && s.rootPc != null,
+  )
+  if (!seg || (seg.altCount ?? 0) < 2) return
+  cycleChordDetectAlt(seg.startTick)
+  void auditionTick(tick, { forceDetected: true })
 }
 
 function harmonyLeadMidiAt(tick: number): number | null {
@@ -1729,6 +1840,7 @@ function onCompleteFromPartsSeek(startTick: number, endTick: number): void {
 
 function onCycleDetectedAlt(seg: { startTick: number }): void {
   cycleChordDetectAlt(seg.startTick)
+  void auditionTick(seg.startTick, { forceDetected: true })
 }
 
 function onHarmonyCommitAt(payload: {
@@ -2853,6 +2965,11 @@ function onKeyDown(e: KeyboardEvent): void {
   if (lower === 'j') {
     e.preventDefault()
     onHearSketchAtPlayhead()
+    return
+  }
+  if (lower === 'a') {
+    e.preventDefault()
+    onCycleDetectedAltAtPlayhead()
     return
   }
   if (key >= '1' && key <= '6') {

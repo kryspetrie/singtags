@@ -253,10 +253,10 @@ export const usePreferencesStore = defineStore('preferences', () => {
    */
   const singTogetherEnabled = ref(loadBool(SING_TOGETHER_ENABLED_KEY, false))
   /**
-   * Labs: when true, Tag Studio (More → Tag Studio, /tag-studio) is available.
+   * Tag Studio (More → Tag Studio, /tag-studio). Always on; legacy Labs key forced on.
    * Coach / Key change / learning tips / Detected Tweaks use tagRollBetaFeaturesEnabled.
    */
-  const tagRollEnabled = ref(loadBool(TAG_ROLL_ENABLED_KEY, false))
+  const tagRollEnabled = ref(true)
   /** Always mirrors Tag Studio — kept for callers that still check arrangingEnabled. */
   const arrangingEnabled = computed(() => tagRollEnabled.value)
   /** In-editor beta: Coach, Key change, learning help, Detected Tweaks. Default off. */
@@ -618,6 +618,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     localStorage.setItem(OPTICAL_TRANSFER_ENABLED_KEY, '1')
     localStorage.setItem(AUDIO_RECORDER_ENABLED_KEY, '1')
     localStorage.setItem(DIGITAL_TUNER_ENABLED_KEY, '1')
+    localStorage.setItem(TAG_ROLL_ENABLED_KEY, '1')
     localStorage.setItem(OS_SHARE_TRANSFER_ENABLED_KEY, '0')
   } catch {
     /* ignore */

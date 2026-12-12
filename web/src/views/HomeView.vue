@@ -23,6 +23,11 @@ import { loadTagDetailCached } from '../lib/loadTagDetailCached'
 import { useOfflineLibraryStore } from '../stores/offlineLibrary'
 import { usePreferencesStore } from '../stores/preferences'
 import { useSnackbarStore } from '../stores/snackbar'
+import { useSingTogetherStore } from '../stores/singTogether'
+import {
+  catalogImportResultMessage,
+  tagSummariesToCatalogDrafts,
+} from '../lib/singTogether/catalogImport'
 import { browseReloadScrollY, browseScrollIntent } from '../router'
 import {
   applyTagReturnScrollIfAny,
@@ -112,6 +117,7 @@ const recent = useRecentStore()
 const offlineLib = useOfflineLibraryStore()
 const prefs = usePreferencesStore()
 const snackbar = useSnackbarStore()
+const singTogether = useSingTogetherStore()
 const { offline } = useOnline()
 const route = useRoute()
 const router = useRouter()
@@ -390,6 +396,21 @@ async function addSelectedToQueue(mode: QueueDownloadMode): Promise<void> {
     addMany: (items) => queue.addMany(items),
   })
   snackbar.show(result.message, { tone: result.ok ? 'ok' : 'info' })
+}
+
+/** Multiselect → Sing Together repertoire (enables Labs flag if needed). */
+function addSelectedToSingTogether(): void {
+  if (!prefs.singTogetherEnabled) prefs.setSingTogetherEnabled(true)
+  const summaries = [...catalog.selectedIds]
+    .map((id) => catalog.getById(id))
+    .filter((x): x is NonNullable<typeof x> => !!x)
+  const drafts = tagSummariesToCatalogDrafts(summaries)
+  const result = singTogether.importFromCatalog(drafts)
+  snackbar.show(catalogImportResultMessage(result), {
+    tone: result.added > 0 ? 'ok' : 'info',
+    ms: 2800,
+  })
+  catalog.clearSelection()
 }
 
 const collectionPickerOpen = ref(false)
@@ -2569,6 +2590,7 @@ watch(
       @favorite="starSelected"
       @collection="collectionPickerOpen = true"
       @zip="addSelectedToQueue"
+      @sing-together="addSelectedToSingTogether"
       @clear="catalog.clearSelection()"
     />
 

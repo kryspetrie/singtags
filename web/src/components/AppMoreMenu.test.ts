@@ -342,8 +342,7 @@ describe('AppMoreMenu', () => {
     w.unmount()
   })
 
-  it('shows Tag Studio in More when the Labs flag is on', async () => {
-    localStorage.setItem('singtags.labs.tagRoll.enabled.v1', '1')
+  it('shows Tag Studio in More (promoted out of Labs)', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     expect(usePreferencesStore().tagRollEnabled).toBe(true)

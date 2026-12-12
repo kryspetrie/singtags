@@ -346,11 +346,6 @@ function fmtDate(ms: number): string {
   <section class="tr-list" aria-label="Tag Studio projects">
     <header class="head">
       <div class="head-text">
-        <p class="crumb">
-          <RouterLink to="/labs">Labs</RouterLink>
-          <span aria-hidden="true"> → </span>
-          Tag Studio
-        </p>
         <h1 class="title">Tag Studio</h1>
         <p class="lead">
           Create and arrange custom tag arrangements on a piano-roll grid. Import
@@ -506,14 +501,6 @@ function fmtDate(ms: number): string {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
-}
-.crumb {
-  margin: 0;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-.crumb a {
-  color: var(--accent);
 }
 .title {
   margin: 0;

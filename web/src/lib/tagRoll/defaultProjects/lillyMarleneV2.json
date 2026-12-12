@@ -310,8 +310,8 @@
     "sheetNoteSpacing": 1,
     "sheetBeatStretch": 1,
     "sheetStaveGapFine": 0.85,
-    "sheetSystemGap": 0.65,
-    "sheetTopMargin": 0.85,
+    "sheetSystemGap": 0.7,
+    "sheetTopMargin": 0.89,
     "sheetLyricSize": 11,
     "sheetLyricWeight": "normal",
     "sheetLyricDodgeGap": 1,
@@ -323,14 +323,18 @@
     "sheetShowDetectedChords": false,
     "sheetChordLabelMode": "both",
     "sheetChordMarkStyle": "boxed",
-    "sheetChordGap": 1,
-    "sheetChordOffsetY": 0,
-    "sheetExprOffsetY": 0,
-    "sheetRampBandScale": 1,
+    "sheetChordGap": 1.08,
+    "sheetChordOffsetY": -3,
+    "sheetExprOffsetY": -3,
+    "sheetRampBandScale": 1.08,
     "sheetChordMarkLayout": {},
     "sheetLyricMarkLayout": {},
     "sheetRestLayout": {},
-    "sheetMeasureLayout": {},
+    "sheetMeasureLayout": {
+      "2": {
+        "exprOffsetY": -20
+      }
+    },
     "sheetAutoFixOverlaps": false,
     "sheetShowEngravedHeader": true,
     "sheetShowEngravedFooter": true,
@@ -348,6 +352,9 @@
     "sheetPageWidthIn": 8.5,
     "sheetPageHeightIn": 11,
     "sheetPageDpi": 144,
+    "sheetShowPageNumbers": true,
+    "sheetPageNumberSize": 14,
+    "sheetPageNumberAlign": "right",
     "sheetPageViewZoom": 1,
     "sheetMusicFont": "bravura",
     "sheetTextFont": "academico",
@@ -363,5 +370,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 0,
-  "updatedAt": 1796929041311
+  "updatedAt": 1797039201677
 }

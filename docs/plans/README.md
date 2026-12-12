@@ -25,6 +25,7 @@ Specs for work that is **not fully shipped**, or that still has residual ops. Im
 | [../arranging/coach-next-steps-2026-10.md](../arranging/coach-next-steps-2026-10.md) | Planned — strong/passing replaces manual pillars; honest polecat next steps |
 | [catalog-split-and-s3-pull.md](catalog-split-and-s3-pull.md) | Planned — Slim core + catalog-media.json.gz; S3→local library pull |
 | [local-library-ux.md](local-library-ux.md) | Proposed — Browse-like search options + Browse-lite query |
+| [my-library-import-and-drive.md](my-library-import-and-drive.md) | Proposed — bulk folder/zip import, Drive-linked files, app-data sync, device cache tiers; gates My Library leaving Labs |
 | [non-recombinable-tracks.md](non-recombinable-tracks.md) | Mostly implemented — residual spot-listen ops |
 | [local-library-transfer.md](local-library-transfer.md) | Optical Entry transfer shipped; Phase C S3 deferred |
 | [sheet-qr-transfer.md](sheet-qr-transfer.md) | Catalog buttons demoted; Decimen for ad-hoc/receive |

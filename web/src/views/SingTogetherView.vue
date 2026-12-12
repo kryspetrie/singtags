@@ -65,9 +65,14 @@ import { useSingTogetherStore } from '../stores/singTogether'
 import type { LibraryImportDraft } from '../stores/singTogether'
 import { useSnackbarStore } from '../stores/snackbar'
 import { useCatalogStore } from '../stores/catalog'
+import { useFavoritesStore } from '../stores/favorites'
 import { useLocalLibraryStore } from '../stores/localLibrary'
 import { usePreferencesStore } from '../stores/preferences'
 import type { RepertoireCsvColumn } from '../lib/singTogether/csv'
+import {
+  catalogImportResultMessage,
+  tagSummariesToCatalogDrafts,
+} from '../lib/singTogether/catalogImport'
 import { loadQrNudgeSeen, saveQrNudgeSeen } from '../lib/singTogether/storage'
 
 type Mode = 'repertoire' | 'qr' | 'host'
@@ -77,6 +82,7 @@ type RepertoireSort = 'custom' | 'title' | 'arranger' | 'parts'
 const store = useSingTogetherStore()
 const snackbar = useSnackbarStore()
 const catalog = useCatalogStore()
+const favorites = useFavoritesStore()
 const localLib = useLocalLibraryStore()
 const prefs = usePreferencesStore()
 const router = useRouter()
@@ -408,6 +414,8 @@ function setSongIsTag(song: RepertoireSong, isTag: boolean): void {
 
 onMounted(() => {
   if (libraryEnabled.value) void localLib.ensureLoaded()
+  void catalog.load()
+  void favorites.ensureLoaded()
   narrowMq = window.matchMedia(NARROW_SELECT_MQ)
   syncNarrowSelect()
   narrowMq.addEventListener('change', syncNarrowSelect)
@@ -429,6 +437,27 @@ watch(
       ]),
     )
     store.syncLinkedLibrarySongs(map)
+  },
+  { deep: true },
+)
+
+/** Sync linked catalog tags from Browse index when available. */
+watch(
+  () => catalog.tags,
+  (tags) => {
+    if (!tags.length) return
+    const map = new Map(
+      tags.map((t) => [
+        t.id,
+        {
+          title: t.title ?? '',
+          arranger: t.arranger ?? '',
+          key: t.writKey || t.key,
+          altTitle: t.altTitle,
+        } as const,
+      ]),
+    )
+    store.syncLinkedTagSongs(map)
   },
   { deep: true },
 )
@@ -1530,6 +1559,24 @@ function openLibraryImport(): void {
   libraryImportOpen.value = true
 }
 
+/** Import starred SingTags catalog tags that are not already linked. */
+function importFromFavorites(): void {
+  closeImportMenu()
+  void favorites.ensureLoaded().then(() => {
+    const summaries = favorites.records.map((r) => r.summary).filter(Boolean)
+    const drafts = tagSummariesToCatalogDrafts(summaries)
+    if (!drafts.length) {
+      snackbar.show('No favorited tags to import', { tone: 'info', ms: 2200 })
+      return
+    }
+    const result = store.importFromCatalog(drafts)
+    snackbar.show(catalogImportResultMessage(result), {
+      tone: result.added > 0 ? 'ok' : 'info',
+      ms: 2800,
+    })
+  })
+}
+
 function closeImportMenu(): void {
   importMenuOpen.value = false
 }
@@ -1903,6 +1950,14 @@ function fmtConf(n: number): string {
               @click="openLibraryImport"
             >
               from My Library
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="import-menu-item"
+              @click="importFromFavorites"
+            >
+              from Favorites
             </button>
           </div>
         </div>

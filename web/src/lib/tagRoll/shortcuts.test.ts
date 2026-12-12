@@ -12,7 +12,12 @@ describe('tagRollTip', () => {
   })
 
   it('resolves catalog ids', () => {
-    expect(tipByShortcutId('hear-stack')).toBe('Play stack at cursor (H)')
+    expect(tipByShortcutId('hear-stack')).toBe(
+      'Play stack at cursor (+ Sketch/Detected chords per mixer) (H)',
+    )
+    expect(tipByShortcutId('cycle-detected-alt')).toBe(
+      'Cycle Detected chord alt at cursor (+ hear) (A)',
+    )
     expect(tipByShortcutId('play-pause', 'Pause')).toBe('Pause (Space)')
   })
 })

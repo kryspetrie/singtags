@@ -30,7 +30,9 @@ const CORE_ORDER = [
   'pitch-pipe',
   'roulette',
   'recorder',
+  'tuner',
   'tx',
+  'tag-studio',
   'queue',
   'settings',
   'labs',
@@ -38,10 +40,8 @@ const CORE_ORDER = [
 
 /** Labs-gated modules — enable under SingTags Labs. */
 const LABS_ORDER = [
-  'tag-studio',
   'library',
   'matcher',
-  'tuner',
   'wireless',
 ] as const satisfies readonly PrimaryNavId[]
 
@@ -52,14 +52,15 @@ const CORE_HELP: Record<
   browse: {
     blurb: 'Search and browse the weekly SingTags catalog mirror.',
     detail:
-      'Open a tag to play learning tracks, view the sheet, star it, or queue downloads. This is the main repertoire entry point.',
+      'Open a tag to play learning tracks, view the sheet, star it, or queue downloads. Multiselect can add tags to Sing Together when that Labs feature is on.',
   },
   recent: {
     blurb: 'Jump back to tags you opened lately on this device.',
   },
   favorites: {
     blurb: 'Starred tags and collections for quick recall and offline caching.',
-    detail: 'Star from a tag page or Browse; favorites can keep sheets and lo-fi tracks on-device.',
+    detail:
+      'Star from a tag page or Browse; favorites can keep sheets and lo-fi tracks on-device. Multiselect can send known tags into Sing Together.',
   },
   'pitch-pipe': {
     blurb: 'Give starting pitches and practice tones without leaving SingTags.',
@@ -72,10 +73,19 @@ const CORE_HELP: Record<
     blurb: 'Capture multi-take practice sessions on this device.',
     detail: 'Handy for self-rehearsal takes you want to keep local — not a cloud studio.',
   },
+  tuner: {
+    blurb: 'On-device pitch tuner for solo practice and rehearsal glance.',
+    detail: 'Mic audio stays on your device. Tune, FFT, spectrogram, and oscilloscope surfaces.',
+  },
   tx: {
     blurb: 'Send or receive files with animated QR codes (screen → camera).',
     detail:
       'Best when devices cannot share a network. Pair with Optical receive (/rx) on the other device.',
+  },
+  'tag-studio': {
+    blurb: 'Piano-roll composer for writing and editing original tags.',
+    detail:
+      'Compose parts, lyrics, harmony sketch, sheet layout, and tuplets. Export MIDI / MusicXML / audio or save into My Library. Coach, Key change, and Detected Tweaks are enabled by the Tag Studio beta features toggle in Labs.',
   },
   queue: {
     blurb: 'Build a zip of sheet music and learning tracks across several tags.',
@@ -86,27 +96,20 @@ const CORE_HELP: Record<
   },
   labs: {
     blurb: 'Turn optional experiments on or off so the main app stays quiet until you want them.',
-    detail: 'Labs flags gate Tag Studio, My Library, Sing Together, Digital Tuner, Wireless transfer, and Drive sync.',
+    detail:
+      'Labs flags gate My Library, Sing Together, Wireless transfer, and Google Drive sync. Pitch Pipe Sound Lab lives here too.',
   },
 }
 
 const LABS_HELP: Record<(typeof LABS_ORDER)[number], { blurb: string; detail?: string }> = {
-  'tag-studio': {
-    blurb: 'Piano-roll composer for writing and editing original tags.',
-    detail:
-      'Compose parts, lyrics, harmony sketch, sheet layout, and tuplets. Export MIDI / MusicXML / audio or save into My Library.',
-  },
   library: {
     blurb: 'Charts, images, and tracks you keep on this device (and optional Drive sync).',
     detail: 'Your own repertoire shelf — not the public catalog. Good for personal charts and Tag Studio saves.',
   },
   matcher: {
     blurb: 'Share repertoire via QR and see what everyone in the room can sing.',
-    detail: 'Compare favorites / library sets across phones without emailing lists.',
-  },
-  tuner: {
-    blurb: 'On-device pitch tuner for solo practice and rehearsal glance.',
-    detail: 'Mic audio stays on your device. Tune, FFT, and spectrogram surfaces live under Labs.',
+    detail:
+      'Add freeform songs, My Library charts, or SingTags catalog tags (from Browse / Favorites multiselect or Import). Compare lists across phones without emailing.',
   },
   wireless: {
     blurb: 'Same Wi‑Fi / hotspot file link with QR pairing (faster than optical when the network works).',

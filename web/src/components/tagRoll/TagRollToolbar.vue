@@ -1283,6 +1283,7 @@ onUnmounted(() => {
 
       <div v-if="!isView" class="settings-wrap">
         <button
+          v-if="betaFeatures"
           ref="moreBtnRef"
           type="button"
           class="btn sm more-btn"
@@ -1297,30 +1298,14 @@ onUnmounted(() => {
         </button>
         <Teleport to="body">
           <div
-            v-if="settingsOpen"
+            v-if="settingsOpen && betaFeatures"
             ref="moreMenuRef"
             class="menu settings-menu-pop more-menu-fixed"
             role="menu"
             :style="moreMenuStyle"
             @pointerdown.stop
           >
-            <label
-              class="beta-row"
-              :title="tagRollTip('Enable Beta Features — Coach, Key change, learning tips, Detected Tweaks')"
-            >
-              <input
-                type="checkbox"
-                :checked="betaFeatures"
-                @change="
-                  prefs.setTagRollBetaFeaturesEnabled(
-                    ($event.target as HTMLInputElement).checked,
-                  )
-                "
-              />
-              <span>Beta features</span>
-            </label>
             <button
-              v-if="betaFeatures"
               type="button"
               role="menuitem"
               :aria-pressed="tweaksOpen"
@@ -1636,23 +1621,6 @@ onUnmounted(() => {
   user-select: none;
 }
 .bake-row input {
-  accent-color: var(--accent);
-}
-.beta-row {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.4rem 0.55rem 0.35rem;
-  font-size: 0.86rem;
-  color: var(--text);
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 0.15rem;
-  cursor: pointer;
-  user-select: none;
-  line-height: 1.25;
-}
-.beta-row input {
-  margin: 0;
   accent-color: var(--accent);
 }
 .btn {

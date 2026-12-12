@@ -1774,6 +1774,9 @@
     "sheetPageWidthIn": 8.5,
     "sheetPageHeightIn": 11,
     "sheetPageDpi": 96,
+    "sheetShowPageNumbers": true,
+    "sheetPageNumberSize": 14,
+    "sheetPageNumberAlign": "right",
     "sheetPageViewZoom": 0.9,
     "sheetMusicFont": "bravura",
     "sheetTextFont": "academico",
@@ -1827,5 +1830,5 @@
     "sheetScrollY": 0
   },
   "createdAt": 1792097592718,
-  "updatedAt": 1796929046470
+  "updatedAt": 1797039206588
 }

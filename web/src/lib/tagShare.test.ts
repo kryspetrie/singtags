@@ -13,10 +13,10 @@ describe('buildTagSharePath', () => {
     expect(buildTagSharePath(31, { shift: 0 })).toEqual({ path: '/tag/31', query: {} })
   })
 
-  it('includes shift, practice, and optional fullscreen', () => {
-    expect(buildTagSharePath(31, { shift: 2, practice: true })).toEqual({
+  it('includes shift and optional fullscreen', () => {
+    expect(buildTagSharePath(31, { shift: 2 })).toEqual({
       path: '/tag/31',
-      query: { shift: '2', set: 'practice' },
+      query: { shift: '2' },
     })
     expect(buildTagSharePath(31, { fullscreen: true })).toEqual({
       path: '/tag/31',

@@ -24,6 +24,8 @@ const emit = defineEmits<{
   favorite: []
   collection: []
   zip: [mode: QueueDownloadMode]
+  /** Add selected catalog tags to Sing Together repertoire. */
+  singTogether: []
   clear: []
 }>()
 
@@ -72,6 +74,16 @@ function onChooseMode(mode: QueueDownloadMode): void {
     >
       <span class="label-long">Queue Downloads</span>
       <span class="label-short">+Queue</span>
+    </button>
+    <button
+      type="button"
+      class="btn"
+      aria-label="Add to Sing Together"
+      title="Add selected tags to Sing Together repertoire (enables Labs feature if needed)"
+      @click="emit('singTogether')"
+    >
+      <span class="label-long">Sing Together</span>
+      <span class="label-short">+Together</span>
     </button>
     <slot />
   </SelectionBar>

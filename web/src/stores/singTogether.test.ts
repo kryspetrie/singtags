@@ -103,6 +103,74 @@ describe('singTogether store importTitles', () => {
   })
 })
 
+describe('singTogether importFromCatalog + sync', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+  })
+
+  it('imports catalog drafts with tagId and isTag', () => {
+    const store = useSingTogetherStore()
+    const result = store.importFromCatalog([
+      {
+        tagId: 90001,
+        title: 'My Wild Irish Rose',
+        arranger: 'Connett',
+        key: 'Bb Major',
+        altTitles: ['Irish Rose'],
+        voicing: 'TTBB',
+        parts: { lead: 5 },
+      },
+    ])
+    expect(result).toEqual({ added: 1, skipped: 0, duplicates: 0 })
+    const song = store.profile.songs[0]!
+    expect(song.tagId).toBe(90001)
+    expect(song.isTag).toBe(true)
+    expect(song.title).toBe('My Wild Irish Rose')
+    expect(song.altTitles).toEqual(['Irish Rose'])
+    expect(song.parts).toEqual({ lead: 5 })
+  })
+
+  it('dedupes by existing tagId', () => {
+    const store = useSingTogetherStore()
+    store.importFromCatalog([
+      { tagId: 1, title: 'One', arranger: '', parts: {} },
+    ])
+    const result = store.importFromCatalog([
+      { tagId: 1, title: 'One again', arranger: 'X', parts: { lead: 1 } },
+      { tagId: 2, title: 'Two', arranger: '', parts: {} },
+    ])
+    expect(result.added).toBe(1)
+    expect(result.duplicates).toBe(1)
+    expect(store.songCount).toBe(2)
+    expect(store.profile.songs.find((s) => s.tagId === 1)!.title).toBe('One')
+  })
+
+  it('syncs title/arranger/key/alt from catalog', () => {
+    const store = useSingTogetherStore()
+    store.importFromCatalog([
+      {
+        tagId: 7,
+        title: 'Old',
+        arranger: 'A',
+        key: 'C Major',
+        parts: { bass: 3 },
+      },
+    ])
+    const map = new Map([
+      [7, { title: 'New', arranger: 'B', key: 'G Major', altTitle: 'Nick' }],
+    ])
+    expect(store.syncLinkedTagSongs(map).synced).toBe(1)
+    const song = store.profile.songs[0]!
+    expect(song.title).toBe('New')
+    expect(song.arranger).toBe('B')
+    expect(song.key).toBe('G Major')
+    expect(song.altTitles).toEqual(['Nick'])
+    expect(song.parts).toEqual({ bass: 3 })
+    expect(song.isTag).toBe(true)
+  })
+})
+
 describe('singTogether importFromLibrary + sync', () => {
   beforeEach(() => {
     localStorage.clear()

@@ -70,7 +70,6 @@ export type PrimaryNavLayouts = Record<PrimaryNavChromeMode, PrimaryNavLayoutPre
 export type PrimaryNavGates = {
   localLibraryEnabled: boolean
   singTogetherEnabled: boolean
-  tagStudioEnabled: boolean
   webrtcTransferEnabled: boolean
   digitalTunerEnabled: boolean
 }
@@ -79,7 +78,6 @@ export type PrimaryNavGates = {
 export const PRIMARY_NAV_LAB_IDS = [
   'library',
   'matcher',
-  'tag-studio',
   'wireless',
 ] as const
 
@@ -277,9 +275,9 @@ export const DEFAULT_PRIMARY_NAV_ORDER: readonly PrimaryNavId[] = [
   'settings',
   'recorder',
   'tx',
+  'tag-studio',
   'library',
   'matcher',
-  'tag-studio',
   'wireless',
   'tuner',
   'labs',
@@ -344,8 +342,6 @@ export function isPrimaryNavAvailable(
       return gates.localLibraryEnabled
     case 'matcher':
       return gates.singTogetherEnabled
-    case 'tag-studio':
-      return gates.tagStudioEnabled
     case 'wireless':
       return gates.webrtcTransferEnabled
     default:

@@ -66,12 +66,11 @@ describe('router', () => {
     expect(prefs.singTogetherEnabled).toBe(true)
   })
 
-  it('auto-enables Tag Studio when opening /tag-studio', async () => {
+  it('opens Tag Studio without a Labs gate', async () => {
     const prefs = usePreferencesStore()
-    expect(prefs.tagRollEnabled).toBe(false)
+    expect(prefs.tagRollEnabled).toBe(true)
     await router.push('/tag-studio')
     expect(router.currentRoute.value.name).toBe('tag-studio')
-    expect(prefs.tagRollEnabled).toBe(true)
   })
 
   it('redirects /queue to Settings when Downloads & Exports is hidden', async () => {

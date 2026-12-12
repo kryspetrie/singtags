@@ -20,6 +20,7 @@ import {
 } from '../../lib/tagRoll/medianJumpPrefs'
 import type { TagRollProject } from '../../lib/tagRoll/types'
 import type { DetectedInterestLevel } from '../../lib/tagRoll/detectedInterestPrefs'
+import { tipByShortcutId } from '../../lib/tagRoll/shortcuts'
 import { useArrangementStore } from '../../stores/arrangement'
 import { usePreferencesStore } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
@@ -154,7 +155,10 @@ function altLabel(seg: ChordAnalysisSegment): string {
 function altTitle(seg: ChordAnalysisSegment): string {
   const n = seg.altCount ?? 0
   const idx = (seg.altIndex ?? 0) + 1
-  return `Cycle Detected pick (${idx}/${n}) — top 5 ranked`
+  return tipByShortcutId(
+    'cycle-detected-alt',
+    `Cycle Detected pick (${idx}/${n}) — top 5 ranked`,
+  )
 }
 
 function drawGrid(): void {

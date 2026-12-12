@@ -78,7 +78,6 @@ const emit = defineEmits<{
 
 const prefs = usePreferencesStore()
 const store = useTagRollStore()
-const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
 const collapsed = computed(() => prefs.tagRollChordsLaneCollapsed)
 const leftGutterPx = computed(() => Math.max(64, props.leftGutterPx ?? 112))
 const selectedIds = computed(() => store.selectedSketchSpanIds)
@@ -761,7 +760,7 @@ watch(inlineEdit, (edit, _p, onCleanup) => {
   >
     <template #gutter>
       <InfoTips
-        v-if="betaFeatures && !segments.length"
+        v-if="!segments.length"
         class="sketch-howto"
         label="How to use Sketch"
         title="How to use Sketch"

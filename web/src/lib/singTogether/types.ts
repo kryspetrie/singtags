@@ -1,5 +1,5 @@
 /**
- * Freeform song repertoire for Sing Together (not SingTags catalog tags).
+ * Sing Together repertoire: freeform songs, My Library links, and SingTags catalog tags.
  */
 
 export const VOICINGS = ['TTBB', 'SSAA', 'SATB'] as const

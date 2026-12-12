@@ -55,6 +55,7 @@ describe('SingTogetherView usability phases', () => {
     expect(w.findAll('#repertoire-import-menu [role="menuitem"]').map((b) => b.text())).toEqual([
       'from Clipboard',
       'from CSV',
+      'from Favorites',
     ])
     expect(w.find('.empty-start').exists()).toBe(false)
     w.unmount()

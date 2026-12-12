@@ -42,9 +42,14 @@ import { useOfflineLibraryStore } from '../stores/offlineLibrary'
 import { usePreferencesStore } from '../stores/preferences'
 import { useQueueStore } from '../stores/queue'
 import { useSnackbarStore } from '../stores/snackbar'
+import { useSingTogetherStore } from '../stores/singTogether'
 import { tagOpenLocation } from '../lib/tagOpen'
 import { queueSelectedTags, type QueueDownloadMode } from '../lib/queueSelectedTags'
 import { loadTagDetailCached } from '../lib/loadTagDetailCached'
+import {
+  catalogImportResultMessage,
+  tagSummariesToCatalogDrafts,
+} from '../lib/singTogether/catalogImport'
 
 const favorites = useFavoritesStore()
 const catalog = useCatalogStore()
@@ -54,6 +59,7 @@ const offlineLibrary = useOfflineLibraryStore()
 const prefs = usePreferencesStore()
 const queue = useQueueStore()
 const snackbar = useSnackbarStore()
+const singTogether = useSingTogetherStore()
 const route = useRoute()
 
 function rowTag(tagId: number, summary: TagSummary): TagSummary {
@@ -272,6 +278,23 @@ async function addSelectedToQueue(mode: QueueDownloadMode): Promise<void> {
     addMany: (items) => queue.addMany(items),
   })
   snackbar.show(result.message, { tone: result.ok ? 'ok' : 'info' })
+}
+
+function addSelectedToSingTogether(): void {
+  if (!prefs.singTogetherEnabled) prefs.setSingTogetherEnabled(true)
+  const summaries = selectedTagIds.value
+    .map((id) => {
+      const rec = favorites.records.find((r) => r.tagId === id)
+      return catalog.getById(id) ?? rec?.summary ?? null
+    })
+    .filter((x): x is TagSummary => !!x)
+  const drafts = tagSummariesToCatalogDrafts(summaries)
+  const result = singTogether.importFromCatalog(drafts)
+  snackbar.show(catalogImportResultMessage(result), {
+    tone: result.added > 0 ? 'ok' : 'info',
+    ms: 2800,
+  })
+  clearSelection()
 }
 
 function removeSelectedFromActiveCollection(): void {
@@ -982,6 +1005,7 @@ async function confirmImport(): Promise<void> {
       :show-favorite="false"
       @collection="collectionPickerOpen = true"
       @zip="addSelectedToQueue"
+      @sing-together="addSelectedToSingTogether"
       @clear="clearSelection"
     >
       <button

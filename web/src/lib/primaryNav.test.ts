@@ -28,7 +28,6 @@ import {
 const ALL_ON: PrimaryNavGates = {
   localLibraryEnabled: true,
   singTogetherEnabled: true,
-  tagStudioEnabled: true,
   webrtcTransferEnabled: true,
   digitalTunerEnabled: true,
 }
@@ -36,7 +35,6 @@ const ALL_ON: PrimaryNavGates = {
 const ALL_OFF: PrimaryNavGates = {
   localLibraryEnabled: false,
   singTogetherEnabled: false,
-  tagStudioEnabled: false,
   webrtcTransferEnabled: false,
   digitalTunerEnabled: false,
 }
@@ -73,11 +71,12 @@ describe('primaryNav', () => {
     expect(pinnedPrimaryNavIds(order, ALL_OFF)).not.toContain('matcher')
   })
 
-  it('always includes Optical Transfer, Audio Recorder, and Digital Tuner when labs gates are off', () => {
+  it('always includes Optical Transfer, Audio Recorder, Digital Tuner, and Tag Studio when labs gates are off', () => {
     const avail = availablePrimaryNavOrder(DEFAULT_PRIMARY_NAV_ORDER, ALL_OFF)
     expect(avail).toContain('tx')
     expect(avail).toContain('recorder')
     expect(avail).toContain('tuner')
+    expect(avail).toContain('tag-studio')
     expect(avail).not.toContain('library')
     expect(avail).not.toContain('share' as never)
   })
@@ -92,6 +91,7 @@ describe('primaryNav', () => {
       'settings',
       'recorder',
       'tx',
+      'tag-studio',
       'tuner',
       'labs',
       'queue',
@@ -114,6 +114,7 @@ describe('primaryNav', () => {
       'pitch-pipe',
       'settings',
       'recorder',
+      'tag-studio',
       'tuner',
       'labs',
       'queue',

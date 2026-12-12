@@ -1,7 +1,6 @@
 <script setup lang="ts">
 /**
  * Tag detail page: sheet viewer, learning-track player, downloads, favorites toggle.
- * Practice-set UI is gated off via PRACTICE_MODE_ENABLED.
  */
 import { bookletBadgeForTag, collectionLabel } from '../search/browse'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, toRef, watch } from 'vue'
@@ -11,8 +10,6 @@ import { useCatalogStore } from '../stores/catalog'
 import { useQueueStore } from '../stores/queue'
 import { useFavoritesStore } from '../stores/favorites'
 import { useRecentStore } from '../stores/recent'
-import { usePracticeStore } from '../stores/practice'
-import { PRACTICE_MODE_ENABLED } from '../lib/practiceMode'
 import { downloadableSheetAssets } from '../lib/sheetAssets'
 import { catalogOriginalPaths } from '../lib/audioTiers'
 import { downloadFormatLabel } from '../types/audio'
@@ -60,7 +57,6 @@ const catalog = useCatalogStore()
 const queue = useQueueStore()
 const favorites = useFavoritesStore()
 const recent = useRecentStore()
-const practice = usePracticeStore()
 const prefs = usePreferencesStore()
 const route = useRoute()
 const router = useRouter()
@@ -278,7 +274,6 @@ const payKey = usePayKeyTone()
 const playerTransform = ref<AudioTransform>({ pitchSemitones: 0, speed: 1 })
 const queueMsg = ref<string | null>(null)
 const syncingShift = ref(false)
-const practiceDone = ref(false)
 
 /** Absolute cents for pay-the-key and Mix: URL session wins over local global detune. */
 function fineDetuneForPayKey(): number {
@@ -294,10 +289,6 @@ function playbackPitchSemitones(base: number): number {
 }
 
 const mixDetuneCents = computed(() => fineDetuneForPayKey())
-
-const inPractice = computed(
-  () => PRACTICE_MODE_ENABLED && route.query.set === 'practice',
-)
 
 const backLabel = computed(() => tagBackLabel(route))
 
@@ -336,7 +327,8 @@ function bumpKeyShift(delta: number): void {
 }
 
 onMounted(async () => {
-  if (!PRACTICE_MODE_ENABLED && route.query.set === 'practice') {
+  // Drop retired practice-set query from old links / bookmarks.
+  if (route.query.set === 'practice') {
     patchTagQuery((q) => {
       delete q.set
     })
@@ -382,7 +374,6 @@ watch(
     sheetFullscreenActive.value = false
     tracksFullscreenActive.value = false
     keyShift.value = readShiftFromRoute()
-    practiceDone.value = false
     // Do not await load — rapid prev/next must keep routing even while sheets resolve.
     void load().then(() => {
       if (String(props.id) !== String(id)) return
@@ -510,11 +501,7 @@ const mediaDownloadBusy = computed(
   () => favorites.busy || favorites.isTagCaching(Number(props.id)),
 )
 const mediaNotice = ref<string | null>(null)
-const nav = computed(() =>
-  inPractice.value
-    ? practice.neighbors(Number(props.id))
-    : catalog.neighbors(Number(props.id)),
-)
+const nav = computed(() => catalog.neighbors(Number(props.id)))
 const keyDisplay = computed(() => detail.value?.key || detail.value?.writ_key || summary.value?.key || null)
 
 const pitchLabel = computed(() => formatRelativePitchLabel(keyShift.value))
@@ -592,7 +579,6 @@ function resolveShareHref(opts?: { fullscreen?: boolean }): string {
   const { path, query } = buildTagSharePath(props.id, {
     shift: keyShift.value,
     detuneCents,
-    practice: PRACTICE_MODE_ENABLED && route.query.set === 'practice',
     fullscreen: opts?.fullscreen ?? prefs.shareFullscreen,
   })
   const resolved = router.resolve({ path, query })
@@ -613,26 +599,8 @@ function closeShare(): void {
 
 function tagLink(id: number): Record<string, unknown> {
   const q = { ...route.query } as Record<string, string | string[] | undefined>
-  if (inPractice.value) q.set = 'practice'
-  else delete q.set
-  return { path: `/tag/${id}`, query: q }
-}
-
-function exitPractice(): void {
-  const q = { ...route.query } as Record<string, string | string[] | undefined>
   delete q.set
-  void router.replace({ path: route.path, query: q })
-}
-
-function onTrackEnded(): void {
-  if (!inPractice.value || !practice.autoAdvance) return
-  const next = practice.neighbors(Number(props.id)).next
-  if (next != null) {
-    practiceDone.value = false
-    void router.replace(tagLink(next) as { path: string; query: Record<string, string | string[] | undefined> })
-  } else {
-    practiceDone.value = true
-  }
+  return { path: `/tag/${id}`, query: q }
 }
 
 /** Catalog key when present; otherwise the key chosen via ± (from C). */
@@ -934,24 +902,6 @@ async function onRetryLoad(): Promise<void> {
       </div>
     </div>
 
-    <div v-if="PRACTICE_MODE_ENABLED && inPractice" class="practice-banner" role="status">
-      <div class="practice-row">
-        <strong>Practice set</strong>
-        <span v-if="nav.index >= 0">{{ nav.index + 1 }} / {{ nav.total }}</span>
-        <button
-          type="button"
-          class="toggle-btn"
-          :class="{ on: practice.autoAdvance }"
-          :aria-pressed="practice.autoAdvance"
-          @click="practice.autoAdvance = !practice.autoAdvance"
-        >
-          Auto-advance
-        </button>
-        <button type="button" class="btn btn-ghost" @click="exitPractice">Exit</button>
-      </div>
-      <p v-if="practiceDone" class="ok">End of set — nice work.</p>
-    </div>
-
     <header class="title-row">
       <TagPageTitle
         :title="pageTitleDisplay"
@@ -1154,7 +1104,6 @@ async function onRetryLoad(): Promise<void> {
             :pay-key-enabled="canPayKey"
             @transform="playerTransform = $event"
             @update:pitch-semitones="keyShift = $event"
-            @ended="onTrackEnded"
             @fullscreen-change="onTracksFullscreenChange"
             @exit-origin="onFullscreenExitOrigin"
             @pay-down="payKeyDown"
@@ -1608,35 +1557,6 @@ async function onRetryLoad(): Promise<void> {
     margin: 0;
   }
   /* Text already forced to not wrap for consistent sizing. */
-}
-.practice-banner {
-  margin: 0.5rem 0 0.75rem;
-  padding: 0.65rem 0.85rem;
-  border-radius: var(--radius);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  min-width: 0;
-}
-.practice-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  min-width: 0;
-}
-.toggle-btn {
-  min-height: 44px;
-  padding: 0.4rem 0.9rem;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font: inherit;
-  font-weight: 600;
-}
-.toggle-btn.on {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  border-color: var(--accent);
-  color: var(--accent-hover);
 }
 .fav-actions {
   display: flex;

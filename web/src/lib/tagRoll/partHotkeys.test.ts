@@ -15,6 +15,8 @@ describe('partHotkeys', () => {
     expect(defaultHotkeyForPartName('Bass')).toBe('b')
     expect(normalizePartHotkey('Y')).toBeUndefined()
     expect(normalizePartHotkey('s')).toBeUndefined()
+    expect(normalizePartHotkey('a')).toBeUndefined()
+    expect(normalizePartHotkey('j')).toBeUndefined()
     expect(normalizePartHotkey('L')).toBe('l')
   })
 

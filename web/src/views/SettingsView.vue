@@ -165,7 +165,6 @@ const primaryNavGates = computed(
   (): PrimaryNavGates => ({
     localLibraryEnabled: prefs.localLibraryEnabled,
     singTogetherEnabled: prefs.singTogetherEnabled,
-    tagStudioEnabled: prefs.tagRollEnabled,
     webrtcTransferEnabled: prefs.webrtcTransferEnabled,
     digitalTunerEnabled: prefs.digitalTunerEnabled,
   }),
@@ -243,9 +242,6 @@ function onNavHideChange(id: PrimaryNavSlotId, hide: boolean): void {
         break
       case 'matcher':
         prefs.setSingTogetherEnabled(on)
-        break
-      case 'tag-studio':
-        prefs.setTagRollEnabled(on)
         break
       case 'wireless':
         prefs.setWebrtcTransferEnabled(on)

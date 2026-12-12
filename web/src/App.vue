@@ -117,7 +117,6 @@ const primaryNavGates = computed(
   (): PrimaryNavGates => ({
     localLibraryEnabled: prefs.localLibraryEnabled,
     singTogetherEnabled: prefs.singTogetherEnabled,
-    tagStudioEnabled: prefs.tagRollEnabled,
     webrtcTransferEnabled: prefs.webrtcTransferEnabled,
     digitalTunerEnabled: prefs.digitalTunerEnabled,
   }),
@@ -590,7 +589,6 @@ watch(
     prefs.primaryNavDesktopSidebarCollapsed,
     primaryNavGates.value.localLibraryEnabled,
     primaryNavGates.value.singTogetherEnabled,
-    primaryNavGates.value.tagStudioEnabled,
     primaryNavGates.value.webrtcTransferEnabled,
     primaryNavGates.value.digitalTunerEnabled,
     offlineMode.manualOffline,

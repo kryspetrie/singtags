@@ -10,7 +10,12 @@ describe('moduleHelp', () => {
     const core = coreModuleHelp()
     const labs = labsModuleHelp()
     expect(core.length).toBeGreaterThan(5)
-    expect(labs.length).toBeGreaterThan(3)
+    expect(labs.length).toBeGreaterThan(2)
+    expect(core.map((e) => e.id)).toContain('tuner')
+    expect(core.map((e) => e.id)).toContain('tag-studio')
+    expect(labs.map((e) => e.id)).not.toContain('tuner')
+    expect(labs.map((e) => e.id)).not.toContain('tag-studio')
+    expect(labs.map((e) => e.id)).toContain('matcher')
     for (const entry of [...core, ...labs]) {
       expect(entry.blurb.trim().length).toBeGreaterThan(12)
       expect(entry.navId).toBeTruthy()

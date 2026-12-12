@@ -1,5 +1,5 @@
 /**
- * Build a shareable tag URL that preserves session query (shift, detune, practice).
+ * Build a shareable tag URL that preserves session query (shift, detune).
  * Fullscreen is optional — recipients only jump into sheet fullscreen when requested.
  *
  * `detune` is absolute cents (±50) for this shared session only — scanners must apply
@@ -37,7 +37,6 @@ export function buildTagSharePath(
     shift?: number
     /** Absolute fine detune in cents (session-only for recipients). */
     detuneCents?: number
-    practice?: boolean
     /** When true, recipient opens into sheet fullscreen (`?fullscreen`). */
     fullscreen?: boolean
   },
@@ -47,7 +46,6 @@ export function buildTagSharePath(
   if (shift) query.shift = String(shift)
   const detune = clampShareDetuneCents(opts?.detuneCents ?? 0)
   if (detune) query.detune = String(detune)
-  if (opts?.practice) query.set = 'practice'
   if (opts?.fullscreen) query.fullscreen = FULLSCREEN_QUERY_FLAG
   return { path: `/tag/${tagId}`, query }
 }

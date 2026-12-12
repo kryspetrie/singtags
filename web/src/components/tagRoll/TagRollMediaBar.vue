@@ -941,7 +941,6 @@ onUnmounted(() => {
               @click="prefs.toggleTagRollLane('coach')"
             >Coach</button>
             <InfoTips
-              v-if="betaFeatures"
               class="lane-howto"
               label="How to use bottom lanes"
               title="Sketch, Detected, Mods, Coach, and Lyrics"

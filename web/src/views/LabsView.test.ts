@@ -19,7 +19,18 @@ describe('LabsView', () => {
     vi.unstubAllEnvs()
   })
 
-  it('does not expose Optical Transfer, Audio Recorder, or Digital Tuner labs toggles', async () => {
+  it('toggles Tag Studio beta features', async () => {
+    const w = mount(LabsView, {
+      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    })
+    await flushPromises()
+    expect(usePreferencesStore().tagRollBetaFeaturesEnabled).toBe(false)
+    await w.get('input[aria-label="Tag Studio beta features"]').setValue(true)
+    expect(usePreferencesStore().tagRollBetaFeaturesEnabled).toBe(true)
+    w.unmount()
+  })
+
+  it('does not expose Optical Transfer, Audio Recorder, Digital Tuner, or Tag Studio labs toggles', async () => {
     const w = mount(LabsView, {
       global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
     })
@@ -27,9 +38,10 @@ describe('LabsView', () => {
     expect(w.find('input[aria-label="Optical Transfer"]').exists()).toBe(false)
     expect(w.find('input[aria-label="Audio Recorder"]').exists()).toBe(false)
     expect(w.find('input[aria-label="Digital Tuner"]').exists()).toBe(false)
+    expect(w.find('input[aria-label="Tag Studio"]').exists()).toBe(false)
     expect(w.find('input[aria-label="OS Share Handoff"]').exists()).toBe(false)
     expect(w.text()).toMatch(
-      /Optical Transfer, Audio Recorder, and Digital Tuner live under More/,
+      /Optical Transfer, Audio Recorder, Digital Tuner, and Tag Studio live under More/,
     )
     w.unmount()
   })
@@ -73,18 +85,6 @@ describe('LabsView', () => {
     expect(usePreferencesStore().singTogetherEnabled).toBe(false)
     await w.get('input[aria-label="Sing Together"]').setValue(true)
     expect(usePreferencesStore().singTogetherEnabled).toBe(true)
-    w.unmount()
-  })
-
-  it('toggles tag studio labs flag (Coach included)', async () => {
-    const w = mount(LabsView, {
-      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
-    })
-    await flushPromises()
-    expect(usePreferencesStore().tagRollEnabled).toBe(false)
-    await w.get('input[aria-label="Tag Studio"]').setValue(true)
-    expect(usePreferencesStore().tagRollEnabled).toBe(true)
-    expect(w.text()).toMatch(/More → Tag Studio/)
     w.unmount()
   })
 

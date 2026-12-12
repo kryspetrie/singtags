@@ -50,6 +50,14 @@ describe('TagSelectionBar', () => {
     expect(btn?.textContent).toMatch(/Queue Downloads/)
   })
 
+  it('offers Sing Together for selected catalog tags', () => {
+    mountBar()
+    const bar = document.body.querySelector('.selection-bar')
+    const btn = bar?.querySelector('button[aria-label="Add to Sing Together"]')
+    expect(btn).toBeTruthy()
+    expect(btn?.textContent).toMatch(/Sing Together/)
+  })
+
   it('hides Queue Downloads when zip exports are disabled', () => {
     const pinia = createPinia()
     setActivePinia(pinia)

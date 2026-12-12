@@ -122,7 +122,7 @@ export const OS_SHARE_TRANSFER_ENABLED_KEY = 'singtags.labs.osShareTransfer.enab
 export const AUDIO_RECORDER_ENABLED_KEY = 'singtags.labs.audioRecorder.enabled.v1'
 /** Labs: Sing Together repertoire correlation via QR. Default off. */
 export const SING_TOGETHER_ENABLED_KEY = 'singtags.labs.singTogether.enabled.v1'
-/** Labs: Tag Roll piano-roll composer. Default off. */
+/** @deprecated Tag Studio is always on; key forced to on for older installs. */
 export const TAG_ROLL_ENABLED_KEY = 'singtags.labs.tagRoll.enabled.v1'
 /** @deprecated pre-rename; migrated into TAG_ROLL_ENABLED_KEY. */
 export const LEGACY_TAG_STUDIO_ENABLED_KEY = 'singtags.labs.tagStudio.enabled.v1'

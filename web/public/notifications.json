@@ -2,6 +2,14 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-11-tag-studio-graduated",
+      "kind": "feature",
+      "title": "Tag Studio is out of Labs",
+      "body": "Tag Studio is now always available under More — no Labs toggle needed. You can still hide it from the nav in Settings.",
+      "publishedAt": "2026-12-11",
+      "href": "/tag-studio"
+    },
+    {
       "id": "2026-12-11-sheet-stack-nav",
       "kind": "feature",
       "title": "Sheet: click & step any chord stack",

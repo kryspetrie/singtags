@@ -68,6 +68,10 @@ async function syncDriveNow(): Promise<void> {
   }
 }
 
+function toggleTagStudioBeta(): void {
+  prefs.setTagRollBetaFeaturesEnabled(!prefs.tagRollBetaFeaturesEnabled)
+}
+
 function toggleLocalLibrary(): void {
   prefs.setLocalLibraryEnabled(!prefs.localLibraryEnabled)
 }
@@ -79,10 +83,6 @@ function toggleWebrtcTransfer(): void {
 function toggleSingTogether(): void {
   prefs.setSingTogetherEnabled(!prefs.singTogetherEnabled)
 }
-
-function toggleTagStudio(): void {
-  prefs.setTagRollEnabled(!prefs.tagRollEnabled)
-}
 </script>
 
 <template>
@@ -91,8 +91,8 @@ function toggleTagStudio(): void {
       <h1 class="labs-title">SingTags Labs</h1>
       <p class="labs-intro">
         Optional experiments. Turn features on when you want them; leave them off to keep the main app
-        quiet. Optical Transfer, Audio Recorder, and Digital Tuner live under More (not Labs). Static
-        QR codes for sharing tags are not controlled here.
+        quiet. Optical Transfer, Audio Recorder, Digital Tuner, and Tag Studio live under More (not
+        Labs). Static QR codes for sharing tags are not controlled here.
       </p>
     </header>
 
@@ -105,26 +105,25 @@ function toggleTagStudio(): void {
       <RouterLink class="btn" to="/labs/pitch-pipe-sound">Open sound lab</RouterLink>
     </section>
 
-    <section class="card" aria-labelledby="tag-studio-h">
-      <h2 id="tag-studio-h" class="card-title">Tag Studio</h2>
+    <section class="card" aria-labelledby="tag-studio-beta-h">
+      <h2 id="tag-studio-beta-h" class="card-title">Tag Studio beta features</h2>
       <p class="card-desc">
-        Sketch original tags on a piano-roll grid — polyphonic parts, playback, lyrics, MIDI export,
-        Save to My Library, and the Arranging Coach (pillars, ranked suggestions, Check / Polish).
-        Experimental Labs composer.
+        Experimental tools inside the Tag Studio editor: Coach, Key change, learning tips, and
+        Detected Tweaks. Tag Studio itself is always available under More.
       </p>
 
       <label
         class="setting-row"
-        :class="{ on: prefs.tagRollEnabled }"
-        title="Enable Tag Studio"
+        :class="{ on: prefs.tagRollBetaFeaturesEnabled }"
+        title="Enable Tag Studio beta features"
       >
         <span class="setting-copy">
-          <span class="setting-title">Tag Studio</span>
+          <span class="setting-title">Tag Studio beta features</span>
           <span class="setting-desc">
             {{
-              prefs.tagRollEnabled
-                ? 'Feature available — open from More → Tag Studio (Coach included)'
-                : 'Off — More link and /tag-studio stay hidden'
+              prefs.tagRollBetaFeaturesEnabled
+                ? 'On — Coach, Key change, learning tips, and Detected Tweaks appear in the editor'
+                : 'Off — experimental editor tools are hidden'
             }}
           </span>
         </span>
@@ -132,10 +131,10 @@ function toggleTagStudio(): void {
           type="checkbox"
           class="setting-switch"
           role="switch"
-          :checked="prefs.tagRollEnabled"
-          :aria-checked="prefs.tagRollEnabled"
-          aria-label="Tag Studio"
-          @change="toggleTagStudio"
+          :checked="prefs.tagRollBetaFeaturesEnabled"
+          :aria-checked="prefs.tagRollBetaFeaturesEnabled"
+          aria-label="Tag Studio beta features"
+          @change="toggleTagStudioBeta"
         />
       </label>
     </section>
@@ -177,9 +176,9 @@ function toggleTagStudio(): void {
     <section class="card" aria-labelledby="sing-together-h">
       <h2 id="sing-together-h" class="card-title">Sing Together</h2>
       <p class="card-desc">
-        Build a freeform song repertoire (parts + confidence), show a packed QR on each phone, and
-        let a host scan everyone to list songs you can all sing — with part coverage and confidence
-        sorts. Not tied to the SingTags catalog.
+        Build a repertoire of freeform songs and SingTags catalog tags you already know (parts +
+        confidence), show a packed QR on each phone, and let a host scan everyone to list what you
+        can all sing. Add tags from Browse / Favorites multiselect or Import → from Favorites.
       </p>
 
       <label

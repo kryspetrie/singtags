@@ -62,16 +62,16 @@ export function createLabsFlagActions(deps: StoreDeps) {
     singTogetherEnabled.value = on
   }
 
-  /** Labs: enable/disable Tag Studio (includes Coach). */
-  function setTagRollEnabled(on: boolean): void {
-    tagRollEnabled.value = on
+  /** @deprecated Tag Studio is always on (More); setter kept for API compat. */
+  function setTagRollEnabled(_on: boolean): void {
+    tagRollEnabled.value = true
   }
 
   /**
-   * @deprecated Coach tracks Tag Studio — prefer setTagRollEnabled.
+   * @deprecated Coach tracks Tag Studio (always on) — setter kept for API compat.
    */
-  function setArrangingEnabled(on: boolean): void {
-    setTagRollEnabled(on)
+  function setArrangingEnabled(_on: boolean): void {
+    setTagRollEnabled(true)
   }
 
   const actions = {
