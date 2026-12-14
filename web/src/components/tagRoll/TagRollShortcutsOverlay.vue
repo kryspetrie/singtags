@@ -17,6 +17,7 @@ const closeBtn = ref<HTMLButtonElement | null>(null)
 
 const GROUP_LABELS: Record<(typeof TAG_ROLL_SHORTCUTS)[number]['group'], string> = {
   modes: 'Modes',
+  entry: 'Note entry (N)',
   transport: 'Transport & playhead',
   edit: 'Editing & selection',
   duration: 'Note length',
@@ -26,6 +27,7 @@ const GROUP_LABELS: Record<(typeof TAG_ROLL_SHORTCUTS)[number]['group'], string>
 }
 
 const GROUP_ORDER: Array<(typeof TAG_ROLL_SHORTCUTS)[number]['group']> = [
+  'entry',
   'transport',
   'edit',
   'duration',

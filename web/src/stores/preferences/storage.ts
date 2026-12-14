@@ -160,6 +160,8 @@ export const TAG_ROLL_METRONOME_SOUND_KEY = 'singtags.labs.tagRoll.metronomeSoun
 export const TAG_ROLL_METRONOME_VOLUME_KEY = 'singtags.labs.tagRoll.metronomeVolume.v1'
 export const TAG_ROLL_SOUNDFONT_FAVORITES_KEY = 'singtags.labs.tagRoll.soundfontFavorites.v1'
 export const TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.expressionLaneCollapsed.v1'
+/** Note Entry dock: collapsed to its badge (default expanded). */
+export const TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY = 'singtags.labs.tagRoll.noteEntryDockCollapsed.v1'
 export const TAG_ROLL_COACH_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.coachLaneCollapsed.v1'
 export const TAG_ROLL_COACH_GUIDED_STEP_KEY = 'singtags.labs.tagRoll.coachGuidedStep.v1'
 export const TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY = 'singtags.labs.tagRoll.chordWalkAutoAdvance.v1'

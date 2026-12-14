@@ -17,6 +17,7 @@ describe('partHotkeys', () => {
     expect(normalizePartHotkey('s')).toBeUndefined()
     expect(normalizePartHotkey('a')).toBeUndefined()
     expect(normalizePartHotkey('j')).toBeUndefined()
+    expect(normalizePartHotkey('n')).toBeUndefined() // note entry
     expect(normalizePartHotkey('L')).toBe('l')
   })
 

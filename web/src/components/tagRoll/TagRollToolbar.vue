@@ -3,6 +3,7 @@
  * Tag Studio chrome: modes + edit strip. Tools wrap onto a second line when needed.
  * Transport / mixer / sound live on the persistent media bar.
  */
+import TagRollNoteEntryToggle from './TagRollNoteEntryToggle.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { visualPxToLayoutPx } from '../../lib/uiScale'
 import {
@@ -641,6 +642,8 @@ onUnmounted(() => {
           <font-awesome-icon :icon="['fas', 'hand']" class="tr-ico" aria-hidden="true" />
         </button>
       </div>
+
+      <TagRollNoteEntryToggle v-if="!isView" />
 
       <div
         v-if="!isView"

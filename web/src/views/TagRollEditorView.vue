@@ -32,6 +32,7 @@ import { matchChordWalkKey } from '../lib/arranging/chordWalkKeys'
 import { requestCoachUi, type CoachOpenChooseSeed } from '../lib/arranging/coachUiIntent'
 import TagRollLyricsLane from '../components/tagRoll/TagRollLyricsLane.vue'
 import TagRollPartsPanel from '../components/tagRoll/TagRollPartsPanel.vue'
+import TagRollNoteEntryDock from '../components/tagRoll/TagRollNoteEntryDock.vue'
 import TagRollMediaBar from '../components/tagRoll/TagRollMediaBar.vue'
 import TagRollMixerPanel from '../components/tagRoll/TagRollMixerPanel.vue'
 import TagRollShortcutsOverlay from '../components/tagRoll/TagRollShortcutsOverlay.vue'
@@ -97,6 +98,7 @@ import {
   toggleDottedDurationTicks,
 } from '../lib/tagRoll/snap'
 import { findPartByHotkey } from '../lib/tagRoll/partHotkeys'
+import { useTagRollNoteEntry } from '../composables/useTagRollNoteEntry'
 import { isTypingTarget, matchModKey, tagRollTip, tipByShortcutId } from '../lib/tagRoll/shortcuts'
 import type { TupletEditorDraft } from '../lib/tagRoll/tupletEditor'
 import { tupletKindLabel } from '../lib/tagRoll/tupletChrome'
@@ -332,6 +334,14 @@ const showCoachRollNav = computed(
     coachFeaturesEnabled.value &&
     !isPopoutWindow.value &&
     (coachOpen.value || coachDetached.value),
+)
+
+/** Entry mode is a compose-surface tool — leave it when the roll goes read-only. */
+watch(
+  () => store.current?.view.mode,
+  (mode) => {
+    if (mode === 'view' && store.noteEntryActive) store.setNoteEntryActive(false)
+  },
 )
 
 watch(betaFeatures, (on) => {
@@ -810,6 +820,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
   unbindInspectHooks?.(); unbindInspectHooks = null
+  store.setNoteEntryActive(false)
   cancelBlowPitchIntro()
   scheduler?.dispose()
   player?.dispose()
@@ -2496,6 +2507,38 @@ function toggleDottedDuration(): void {
   store.addDurationTicks = toggleDottedDurationTicks(store.addDurationTicks)
 }
 
+/** Chord Walk / dialogs own the keyboard — Note Entry keys step aside. */
+const noteEntrySuspended = computed(
+  () =>
+    (((coachOpen.value || coachDetached.value) && coachRollNavState.value.chordMode) ||
+      harmonizeOpen.value) ||
+    shortcutsOpen.value ||
+    tupletEditorOpen.value,
+)
+
+const { runNoteEntryAction, handleNoteEntryKey } = useTagRollNoteEntry({
+  store,
+  project,
+  suspended: noteEntrySuspended,
+  overlayOpen: () =>
+    partsOpen.value ||
+    marksOpen.value ||
+    mixerOpen.value ||
+    keyChangeOpen.value ||
+    tweaksOpen.value ||
+    sheetFormatOpen.value ||
+    coachOpen.value ||
+    coachDetached.value ||
+    !!store.expressionTool ||
+    store.tupletTool ||
+    store.assignNoteRolesActive,
+  auditionMidi,
+  ensureSelectedNoteInView,
+  followTransportPlayhead,
+  onPrevMeasure,
+  onNextMeasure,
+})
+
 function onKeyDown(e: KeyboardEvent): void {
   if (isTypingTarget(e.target)) return
   if (!project.value) return
@@ -2532,6 +2575,8 @@ function onKeyDown(e: KeyboardEvent): void {
     else store.cancelLastEdit()
     return
   }
+
+  if (handleNoteEntryKey(e, readOnly)) return
 
   if (sheetSurface && sheetLayoutEdit.value) {
     const markSel = sheetViewportRef.value?.getMarkSelection?.() ?? null
@@ -2916,6 +2961,11 @@ function onKeyDown(e: KeyboardEvent): void {
       }
       return
     }
+  }
+  if (lower === 'n' && !e.shiftKey && !e.altKey) {
+    e.preventDefault()
+    store.toggleNoteEntry()
+    return
   }
   if (lower === 'v') {
     e.preventDefault()
@@ -3330,6 +3380,12 @@ function onKeyDown(e: KeyboardEvent): void {
             @note-focused="ensureSelectedNoteInView"
           />
           </div>
+          <TagRollNoteEntryDock
+            v-if="store.noteEntryActive && project.view.mode !== 'view'"
+            :suspended="noteEntrySuspended"
+            @action="runNoteEntryAction"
+            @shortcuts="shortcutsOpen = true"
+          />
           <TagRollMediaBar
             :playing="store.transportPlaying" :mixer-open="mixerOpen"
             @beginning="onReturnToZero" @prev-measure="onPrevMeasure" @next-measure="onNextMeasure"

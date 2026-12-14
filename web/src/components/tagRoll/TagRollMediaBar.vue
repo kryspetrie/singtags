@@ -1237,9 +1237,12 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
-.lane-howto { flex: 1 1 auto; display: flex; align-items: stretch; }
+/* Match the lane toggles: same min width, shape and height, even when the
+   Coach button above is hidden (the column then holds only this button). */
+.lane-howto { flex: 1 1 auto; display: flex; align-items: stretch; min-width: 3.6rem; }
 .lane-howto :deep(.info-tips-btn) {
   width: 100%; min-height: 1.55rem; height: auto; font-size: 0.82rem;
+  border-radius: 8px;
 }
 
 .parts {

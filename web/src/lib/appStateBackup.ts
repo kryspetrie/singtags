@@ -89,6 +89,8 @@ export const APP_STATE_LOCAL_KEYS = [
   'singtags.labs.tagRoll.soundfontFavorites.v1',
   'singtags.labs.tagRoll.expressionLaneCollapsed.v1',
   'singtags.labs.tagRoll.coachLaneCollapsed.v1',
+  'singtags.labs.tagRoll.betaFeatures.v1',
+  'singtags.labs.tagRoll.noteEntryDockCollapsed.v1',
   'singtags.labs.tagRoll.coachGuidedStep.v1',
   'singtags.labs.tagRoll.chordWalkAutoAdvance.v1',
   'singtags.labs.tagRoll.voicingRangesOpen.v1',

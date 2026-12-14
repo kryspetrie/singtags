@@ -22,6 +22,7 @@ import { type StoreDeps } from './tagRoll/deps'
 import { createTagRollHistoryActions } from './tagRoll/history'
 import { createTagRollSheetFormatActions } from './tagRoll/sheetFormat'
 import { createTagRollNoteEditActions } from './tagRoll/noteEdits'
+import { createTagRollNoteEntryActions } from './tagRoll/noteEntry'
 import { createTagRollHarmonySketchActions } from './tagRoll/harmonySketch'
 import { createTagRollHarmonyApplyActions } from './tagRoll/harmonyApply'
 import { createTagRollPlaybackActions } from './tagRoll/playback'
@@ -50,6 +51,12 @@ export const useTagRollStore = defineStore('tagRoll', () => {
   const transportPlaying = ref(false)
   /** Piano-roll Assign Note Roles overlay (Strong / Passing / Melody). */
   const assignNoteRolesActive = ref(false)
+  /** Keyboard note entry mode (letters A–G place notes at the playhead). */
+  const noteEntryActive = ref(false)
+  /** Pending sharp (+1) / flat (−1) for the next entered letter. */
+  const entryAccidental = ref(0)
+  /** Pending whole-octave bias for the next entered letter. */
+  const entryOctaveShift = ref(0)
   const noteClipboard = shallowRef<TagRollNoteClipboard | null>(null)
   const sketchClipboard = shallowRef<TagRollSketchClipboard | null>(null)
   /** When true, C/X/V/Del target Chords-lane spans instead of notes. */
@@ -117,6 +124,9 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     addDurationTicks,
     transportPlaying,
     assignNoteRolesActive,
+    noteEntryActive,
+    entryAccidental,
+    entryOctaveShift,
     noteClipboard,
     sketchClipboard,
     chordsLaneFocused,
@@ -134,6 +144,7 @@ export const useTagRollStore = defineStore('tagRoll', () => {
   const historyActions = createTagRollHistoryActions(deps)
   const sheetFormatActions = createTagRollSheetFormatActions(deps)
   const noteEditActions = createTagRollNoteEditActions(deps)
+  const noteEntryActions = createTagRollNoteEntryActions(deps)
   const harmonySketchActions = createTagRollHarmonySketchActions(deps)
   const harmonyApplyActions = createTagRollHarmonyApplyActions(deps)
   const playbackActions = createTagRollPlaybackActions(deps)
@@ -143,6 +154,7 @@ export const useTagRollStore = defineStore('tagRoll', () => {
   historyActions.bindWatches()
   sheetFormatActions.bindWatches()
   noteEditActions.bindWatches()
+  noteEntryActions.bindWatches()
   harmonySketchActions.bindWatches()
   harmonyApplyActions.bindWatches()
   playbackActions.bindWatches()
@@ -392,10 +404,19 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     deleteMeasure,
     canShrinkMeasures,
     canDeleteMeasure,
+    setNoteEntryActive,
+    toggleNoteEntry,
+    enterNoteAtCursor,
+    advanceEntryCursor,
+    stepEntrySlot,
+    stepSelectedScaleTone,
+    shiftEntryOctave,
+    nudgeEntryAccidental,
   } = {
     ...historyActions.actions,
     ...sheetFormatActions.actions,
     ...noteEditActions.actions,
+    ...noteEntryActions.actions,
     ...harmonySketchActions.actions,
     ...harmonyApplyActions.actions,
     ...playbackActions.actions,
@@ -443,6 +464,17 @@ export const useTagRollStore = defineStore('tagRoll', () => {
     addDurationTicks,
     transportPlaying,
     assignNoteRolesActive,
+    noteEntryActive,
+    entryAccidental,
+    entryOctaveShift,
+    setNoteEntryActive,
+    toggleNoteEntry,
+    enterNoteAtCursor,
+    advanceEntryCursor,
+    stepEntrySlot,
+    stepSelectedScaleTone,
+    shiftEntryOctave,
+    nudgeEntryAccidental,
     noteClipboard,
     notesByPartId,
     canUndo,

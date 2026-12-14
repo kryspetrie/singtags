@@ -2,6 +2,14 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-14-tag-studio-note-entry",
+      "kind": "feature",
+      "title": "Tag Studio: type a line from the keyboard",
+      "body": "Press N (or Type in the toolbar) for Note Entry. A–G place notes at the cursor in your key, Tab advances (or enters a rest), ↑/↓ step scale tones, PgUp/PgDn change octave, ←/→ move between notes to overwrite. Press ? for the full list.",
+      "publishedAt": "2026-12-14",
+      "href": "/tag-studio"
+    },
+    {
       "id": "2026-12-11-tag-studio-graduated",
       "kind": "feature",
       "title": "Tag Studio is out of Labs",

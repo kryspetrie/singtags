@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tagRollTip, tipByShortcutId } from './shortcuts'
+import { TAG_ROLL_SHORTCUTS, tagRollTip, tipByShortcutId } from './shortcuts'
 
 describe('tagRollTip', () => {
   it('appends shortcut in parentheses', () => {
@@ -19,5 +19,13 @@ describe('tagRollTip', () => {
       'Cycle Detected chord alt at cursor (+ hear) (A)',
     )
     expect(tipByShortcutId('play-pause', 'Pause')).toBe('Pause (Space)')
+  })
+
+  it('lists the Note Entry shortcuts in their own group', () => {
+    const entry = TAG_ROLL_SHORTCUTS.filter((s) => s.group === 'entry')
+    expect(entry.map((s) => s.id)).toEqual(
+      expect.arrayContaining(['note-entry', 'entry-letter', 'entry-advance', 'entry-octave']),
+    )
+    expect(tipByShortcutId('note-entry')).toMatch(/\(N\)$/)
   })
 })

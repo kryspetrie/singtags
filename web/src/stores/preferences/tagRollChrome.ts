@@ -47,6 +47,7 @@ import {
   TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY,
   TAG_ROLL_COACH_GUIDED_STEP_KEY,
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
+  TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY,
   TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY,
   TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY,
   TAG_ROLL_BETA_FEATURES_KEY,
@@ -78,6 +79,7 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   const tagRollChordsLaneCollapsed = deps.tagRollChordsLaneCollapsed
   const tagRollCoachGuidedStep = deps.tagRollCoachGuidedStep
   const tagRollCoachLaneCollapsed = deps.tagRollCoachLaneCollapsed
+  const tagRollNoteEntryDockCollapsed = deps.tagRollNoteEntryDockCollapsed
   const tagRollDetectedLaneCollapsed = deps.tagRollDetectedLaneCollapsed
   const tagRollDetectedLockLeadVoicing = deps.tagRollDetectedLockLeadVoicing
   const tagRollExpressionLaneCollapsed = deps.tagRollExpressionLaneCollapsed
@@ -140,6 +142,11 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   function setTagRollCoachLaneCollapsed(on: boolean): void {
     tagRollCoachLaneCollapsed.value = !!on
     localStorage.setItem(TAG_ROLL_COACH_LANE_COLLAPSED_KEY, on ? '1' : '0')
+  }
+
+  function setTagRollNoteEntryDockCollapsed(on: boolean): void {
+    tagRollNoteEntryDockCollapsed.value = !!on
+    localStorage.setItem(TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY, on ? '1' : '0')
   }
 
   /** Remember the last Coach step rail page across sessions. */
@@ -433,6 +440,7 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     isTagRollSoundfontFavorite,
     setTagRollExpressionLaneCollapsed,
     setTagRollCoachLaneCollapsed,
+    setTagRollNoteEntryDockCollapsed,
     setTagRollCoachGuidedStep,
     setTagRollChordWalkAutoAdvance,
     setTagRollVoicingRangesOpen,

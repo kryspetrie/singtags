@@ -2,6 +2,7 @@
 /**
  * Canvas piano-roll viewport: grid, notes, pan/zoom, compose editing, playhead scrub.
  */
+import { drawNoteEntrySlot } from '../../lib/tagRoll/noteEntryOverlay'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   TAG_ROLL_CELL_H_MAX,
@@ -989,6 +990,24 @@ function draw(): void {
     ctx.globalAlpha = 1
   }
 
+  // Note entry: shade the slot the next typed note will fill.
+  if (store.noteEntryActive && mode.value === 'compose') {
+    const entryPart = props.project.parts.find((x) => x.id === props.project.view.activePartId)
+    drawNoteEntrySlot(ctx, {
+      x0: playheadScreenX(),
+      x1:
+        -scrollX.value +
+        ticksToPx(
+          props.project.view.playheadTick + Math.max(1, store.addDurationTicks),
+          cellW.value,
+        ),
+      top: rulerH.value,
+      bottom: cssH.value,
+      viewWidth: cssW.value,
+      color: entryPart?.color ?? accent,
+    })
+  }
+
   // Playhead
   const phX = playheadScreenX()
   if (phX >= -2 && phX <= cssW.value + 2) {
@@ -1800,6 +1819,8 @@ watch(
     props.project.view.cellH,
     props.project.view.playheadTick,
     props.project.view.mode,
+    store.noteEntryActive,
+    store.addDurationTicks,
     props.project.view.focusActivePart,
     props.project.tonality,
     props.project.tonalityMode,

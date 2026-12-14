@@ -91,6 +91,7 @@ import {
   TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY,
   TAG_ROLL_COACH_GUIDED_STEP_KEY,
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
+  TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY,
   TAG_ROLL_DECLARED_LANE_COLLAPSED_KEY,
   TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY,
   TAG_ROLL_BETA_FEATURES_KEY,
@@ -281,6 +282,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
     loadBool(TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY, true),
   )
   const tagRollCoachLaneCollapsed = ref(loadBool(TAG_ROLL_COACH_LANE_COLLAPSED_KEY, true))
+  const tagRollNoteEntryDockCollapsed = ref(
+    loadBool(TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY, false),
+  )
   /** Last Coach rail page (home | chords | check | polish). */
   const tagRollCoachGuidedStep = ref(
     loadString(TAG_ROLL_COACH_GUIDED_STEP_KEY, 'home') || 'home',
@@ -459,6 +463,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollSoundfontFavorites,
     tagRollExpressionLaneCollapsed,
     tagRollCoachLaneCollapsed,
+    tagRollNoteEntryDockCollapsed,
     tagRollCoachGuidedStep,
     tagRollChordWalkAutoAdvance,
     tagRollVoicingRangesOpen,
@@ -557,6 +562,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     isTagRollSoundfontFavorite,
     setTagRollExpressionLaneCollapsed,
     setTagRollCoachLaneCollapsed,
+    setTagRollNoteEntryDockCollapsed,
     setTagRollCoachGuidedStep,
     setTagRollChordWalkAutoAdvance,
     setTagRollVoicingRangesOpen,
@@ -656,6 +662,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollSoundfontFavorites,
     tagRollExpressionLaneCollapsed,
     tagRollCoachLaneCollapsed,
+    tagRollNoteEntryDockCollapsed,
     tagRollCoachGuidedStep,
     tagRollChordWalkAutoAdvance,
     tagRollVoicingRangesOpen,
@@ -730,6 +737,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
     isTagRollSoundfontFavorite,
     setTagRollExpressionLaneCollapsed,
     setTagRollCoachLaneCollapsed,
+    setTagRollNoteEntryDockCollapsed,
     setTagRollCoachGuidedStep,
     setTagRollChordWalkAutoAdvance,
     setTagRollVoicingRangesOpen,

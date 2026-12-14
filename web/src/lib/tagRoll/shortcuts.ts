@@ -6,13 +6,73 @@ export type TagRollShortcut = {
   id: string
   keys: string
   label: string
-  group: 'modes' | 'transport' | 'edit' | 'duration' | 'parts' | 'harmonize' | 'nav'
+  group: 'modes' | 'entry' | 'transport' | 'edit' | 'duration' | 'parts' | 'harmonize' | 'nav'
 }
 
 export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   { id: 'mode-view', keys: 'V', label: 'View mode', group: 'modes' },
   { id: 'mode-compose', keys: 'E', label: 'Compose mode', group: 'modes' },
   { id: 'mode-lyrics', keys: 'Y', label: 'Toggle Lyrics lane', group: 'modes' },
+  {
+    id: 'note-entry',
+    keys: 'N',
+    label: 'Toggle Note Entry mode (type A–G to place notes at the cursor)',
+    group: 'entry',
+  },
+  {
+    id: 'entry-letter',
+    keys: 'A–G',
+    label: 'Entry: place a note at the cursor (key-signature spelling, nearest octave) and hear it',
+    group: 'entry',
+  },
+  {
+    id: 'entry-accidental',
+    keys: '+ / −',
+    label: 'Entry: raise / lower the note a semitone (or arm a sharp / flat for the next letter)',
+    group: 'entry',
+  },
+  {
+    id: 'entry-advance',
+    keys: 'Tab',
+    label: 'Entry: move to the end of this note · on an empty slot, enter a rest',
+    group: 'entry',
+  },
+  {
+    id: 'entry-back',
+    keys: 'Shift+Tab',
+    label: 'Entry: step back one slot (selects that note)',
+    group: 'entry',
+  },
+  {
+    id: 'entry-scale',
+    keys: '↑ / ↓',
+    label: 'Entry: move the note to the next / previous scale tone (+ hear) · Shift = semitone',
+    group: 'entry',
+  },
+  {
+    id: 'entry-octave',
+    keys: 'PgUp / PgDn',
+    label: 'Entry: note up / down an octave (+ hear) · Ctrl+↑/↓ also works',
+    group: 'entry',
+  },
+  {
+    id: 'entry-slots',
+    keys: '← / →',
+    label: 'Entry: previous / next slot on this part — type a letter to overwrite · Shift = measure',
+    group: 'entry',
+  },
+  {
+    id: 'entry-part',
+    keys: 'Alt+T/L/R/B',
+    label: 'Entry: switch part (plain B is the note B)',
+    group: 'entry',
+  },
+  {
+    id: 'entry-exit',
+    keys: 'N / Esc',
+    label: 'Entry: leave Note Entry mode (Esc clears selection first)',
+    group: 'entry',
+  },
   {
     id: 'sheet-layout-edit',
     keys: 'Format / Esc',

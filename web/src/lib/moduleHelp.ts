@@ -85,7 +85,7 @@ const CORE_HELP: Record<
   'tag-studio': {
     blurb: 'Piano-roll composer for writing and editing original tags.',
     detail:
-      'Compose parts, lyrics, harmony sketch, sheet layout, and tuplets. Export MIDI / MusicXML / audio or save into My Library. Coach, Key change, and Detected Tweaks are enabled by the Tag Studio beta features toggle in Labs.',
+      'Compose parts, lyrics, harmony sketch, sheet layout, and tuplets. Press N for keyboard Note Entry: type A–G to place notes in the key, Tab to advance or rest, arrows and PgUp/PgDn to re-pitch. Export MIDI / MusicXML / audio or save into My Library. Coach, Key change, and Detected Tweaks are enabled by the Tag Studio beta features toggle in Labs.',
   },
   queue: {
     blurb: 'Build a zip of sheet music and learning tracks across several tags.',

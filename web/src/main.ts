@@ -9,7 +9,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { library } from '@fortawesome/fontawesome-svg-core'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faHeart as faHeartSolid, faPause, faPen, faPlay, faStop, faEllipsisVertical, faBackwardStep, faForwardStep, faBackwardFast, faForwardFast, faRotateLeft, faHand, faArrowPointer, faChevronLeft, faChevronRight, faChevronDown, faChevronUp, faEye, faLayerGroup, faFaceSmile, faFaceMeh, faFaceFrown, faMusic, faUserGroup, faFlask, faPodcast, faWifi, faSlash } from '@fortawesome/free-solid-svg-icons'
+import { faHeart as faHeartSolid, faPause, faPen, faPlay, faStop, faEllipsisVertical, faBackwardStep, faForwardStep, faBackwardFast, faForwardFast, faRotateLeft, faHand, faKeyboard, faArrowPointer, faChevronLeft, faChevronRight, faChevronDown, faChevronUp, faEye, faLayerGroup, faFaceSmile, faFaceMeh, faFaceFrown, faMusic, faUserGroup, faFlask, faPodcast, faWifi, faSlash } from '@fortawesome/free-solid-svg-icons'
 import { faHeart as faHeartRegular } from '@fortawesome/free-regular-svg-icons'
 import { FontAwesomeLayers } from '@fortawesome/vue-fontawesome'
 import App from './App.vue'
@@ -46,6 +46,7 @@ library.add(
   faHeartRegular,
   faPen,
   faHand,
+  faKeyboard,
   faArrowPointer,
   faPlay,
   faPause,
