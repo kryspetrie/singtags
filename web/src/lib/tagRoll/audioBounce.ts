@@ -179,7 +179,7 @@ export function planPartBounceEvents(
 
 function scheduleAttack(
   offline: OfflineAudioContext,
-  master: GainNode,
+  overall: GainNode,
   midi: number,
   start: number,
   end: number,
@@ -203,14 +203,14 @@ function scheduleAttack(
   const silenceAt = Math.min(durationCap, stopAt + release)
   g.gain.linearRampToValueAtTime(0, silenceAt)
   osc.connect(g)
-  g.connect(master)
+  g.connect(overall)
   osc.start(start)
   osc.stop(silenceAt + 0.02)
 }
 
 function scheduleGlide(
   offline: OfflineAudioContext,
-  master: GainNode,
+  overall: GainNode,
   fromMidi: number,
   toMidi: number,
   glideStart: number,
@@ -239,7 +239,7 @@ function scheduleGlide(
   const silenceAt = Math.min(durationCap, stopAt + release)
   g.gain.linearRampToValueAtTime(0, silenceAt)
   osc.connect(g)
-  g.connect(master)
+  g.connect(overall)
   osc.start(glideStart)
   osc.stop(silenceAt + 0.02)
 }
@@ -262,9 +262,9 @@ export async function renderNotes(
   )
   const sr = 44100
   const offline = new OfflineAudioContext(2, Math.ceil(duration * sr), sr)
-  const master = offline.createGain()
-  master.gain.value = 0.22
-  master.connect(offline.destination)
+  const overall = offline.createGain()
+  overall.gain.value = 0.22
+  overall.connect(offline.destination)
 
   const env = project.soundEnvelope ?? TAG_ROLL_DEFAULT_SOUND_ENVELOPE
   const byPart = new Map<string, TagRollNote[]>()
@@ -279,7 +279,7 @@ export async function renderNotes(
       if (ev.kind === 'attack') {
         scheduleAttack(
           offline,
-          master,
+          overall,
           ev.midi,
           ev.startSec,
           ev.endSec,
@@ -290,7 +290,7 @@ export async function renderNotes(
       } else {
         scheduleGlide(
           offline,
-          master,
+          overall,
           ev.fromMidi,
           ev.toMidi,
           ev.startSec,

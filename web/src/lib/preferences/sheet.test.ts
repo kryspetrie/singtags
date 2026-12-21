@@ -40,7 +40,10 @@ describe('sheet preferences', () => {
   })
 
   it('loads piano height with normalization', () => {
+    // Heights below the smallest preset (Compact, 280px) clamp up to it.
     localStorage.setItem(SHEET_PIANO_HEIGHT_KEY, '180')
-    expect(loadSheetPianoHeightPx()).toBe(180)
+    expect(loadSheetPianoHeightPx()).toBe(280)
+    localStorage.setItem(SHEET_PIANO_HEIGHT_KEY, '340')
+    expect(loadSheetPianoHeightPx()).toBe(340)
   })
 })

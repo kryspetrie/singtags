@@ -115,7 +115,20 @@ async function main() {
   const { createServer } = requireFromWeb('vite')
   const server = await createServer({
     root: WEB,
-    server: { middlewareMode: true },
+    // One-shot SSR load: nothing needs HMR, and watching build output / deps exhausted
+    // the inotify limit (ENOSPC) on dev machines.
+    server: {
+      middlewareMode: true,
+      hmr: false,
+      watch: {
+        ignored: [
+          '**/node_modules/**',
+          '**/storybook-static/**',
+          '**/dist/**',
+          '**/.git/**',
+        ],
+      },
+    },
     appType: 'custom',
     configFile: resolve(WEB, 'vite.config.ts'),
   })
@@ -136,6 +149,12 @@ async function main() {
     const FIX_DIR = resolve(WEB, 'src/domain/arranging/polecatGold/fixtures')
     const index = JSON.parse(readFileSync(resolve(FIX_DIR, 'index.json'), 'utf8'))
     const ids = [...(index.gold ?? []), ...(index.holdout ?? [])].sort((a, b) => a - b)
+
+    if (!ids.some((id) => findPitchStudio(id))) {
+      throw new Error(
+        'No polecats/*/pitch_studio.json inputs found (auto-seeds were retired; see polecats/stacks_to_tag_studio.py). Nothing to score.',
+      )
+    }
 
     const perTag = []
     for (const id of ids) {

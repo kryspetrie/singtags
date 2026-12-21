@@ -8,7 +8,7 @@ export type VoicingPartId = 'bass' | 'bari' | 'lead' | 'tenor'
 
 export type VoicingPartBand = { min: number; max: number }
 
-export type VoicingPresetId = 'ttbb' | 'satb' | 'ssaa' | 'custom'
+export type VoicingPresetId = 'ttbb' | 'tag' | 'satb' | 'ssaa' | 'custom'
 
 export type VoicingProfile = {
   presetId: VoicingPresetId
@@ -35,6 +35,25 @@ export function voicingProfileTtbb(): VoicingProfile {
     pitchCenter: 60,
     maxOuterSpan: TTBB_CLOSE_SPAN_MAX,
     allowSpread: false,
+  }
+}
+
+/**
+ * TTBB for tags that go way up or way down: bass reaches D2/E2, tenor climbs
+ * into the high ring, wider outer span, spread / register shells allowed.
+ */
+export function voicingProfileTag(): VoicingProfile {
+  return {
+    presetId: 'tag',
+    parts: {
+      bass: { min: 38, max: 62 },
+      bari: { min: 45, max: 72 },
+      lead: { min: 48, max: 72 },
+      tenor: { min: 58, max: 84 },
+    },
+    pitchCenter: 60,
+    maxOuterSpan: 31,
+    allowSpread: true,
   }
 }
 
@@ -75,6 +94,7 @@ export function voicingProfileSsaa(): VoicingProfile {
 
 export const VOICING_PRESETS: Record<Exclude<VoicingPresetId, 'custom'>, () => VoicingProfile> = {
   ttbb: voicingProfileTtbb,
+  tag: voicingProfileTag,
   satb: voicingProfileSatb,
   ssaa: voicingProfileSsaa,
 }
@@ -157,7 +177,7 @@ export function normalizeVoicingProfile(raw: unknown): VoicingProfile {
   if (!raw || typeof raw !== 'object') return base
   const o = raw as Partial<VoicingProfile> & { presetId?: string }
   const presetId =
-    o.presetId === 'ttbb' || o.presetId === 'satb' || o.presetId === 'ssaa' || o.presetId === 'custom'
+    o.presetId === 'ttbb' || o.presetId === 'tag' || o.presetId === 'satb' || o.presetId === 'ssaa' || o.presetId === 'custom'
       ? o.presetId
       : 'ttbb'
   const fromPreset =

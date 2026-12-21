@@ -11,24 +11,10 @@ import { useOfflineLibraryStore } from './stores/offlineLibrary'
 import { useOfflineModeStore } from './stores/offlineMode'
 import { usePreferencesStore } from './stores/preferences'
 import { useSnackbarStore } from './stores/snackbar'
-import CacheTransferDetailsDialog from './components/CacheTransferDetailsDialog.vue'
-import {
-  driveCacheSyncState,
-  driveCacheTransferLabel,
-  isDriveCacheTransferActive,
-} from './lib/google/driveCacheSync'
-import { formatBytes } from './offline/storageEstimate'
 import { goTagBack, tagBackLabel } from './lib/tagReturn'
-import {
-  useReconnectCaches,
-  reconnectMediaPromptVisible,
-  reconnectMediaPlan,
-  reconnectMediaBusy,
-  reconnectMediaPromptMessage,
-  reconnectMediaPromptActionLabel,
-  acceptReconnectMediaPrompt,
-  dismissReconnectMediaPrompt,
-} from './composables/useReconnectCaches'
+import { useReconnectCaches } from './composables/useReconnectCaches'
+import AppShellToasts from './components/appShell/AppShellToasts.vue'
+import AppSideNav from './components/appShell/AppSideNav.vue'
 import { useOfflineBanner } from './composables/useOfflineBanner'
 import {
   startPwaInstallListeners,
@@ -43,7 +29,6 @@ import {
   availablePrimaryNavSlots,
   fitNavPinsToWidth,
   DESKTOP_NAV_MQ,
-  desktopSidebarNavWidthCss,
   estimateInitialNavFitCapacity,
   isPrimaryNavId,
   maxBottomNavPins,
@@ -191,7 +176,7 @@ const preferredPinItems = computed(() => {
 const topnavRef = ref<HTMLElement | null>(null)
 const topnavMeasureRef = ref<HTMLElement | null>(null)
 const bottomNavRef = ref<HTMLElement | null>(null)
-const sideNavRef = ref<HTMLElement | null>(null)
+const sideNavComp = ref<{ sideNavEl: HTMLElement | null } | null>(null)
 let navFitMeasuring = false
 let navFitPending = false
 let navFitRaf = 0
@@ -199,22 +184,6 @@ let navFitRaf = 0
 let lastDesktopAvailPx = 0
 /** Force a full recompute on the next desktop measure (prefs/order changed). */
 let desktopFitReset = true
-
-const sidebarCollapsed = computed(() => prefs.primaryNavDesktopSidebarCollapsed)
-
-function publishSidebarWidth(): void {
-  if (typeof document === 'undefined') return
-  document.documentElement.style.setProperty(
-    '--sidebar-nav-w',
-    useDesktopSidebar.value
-      ? desktopSidebarNavWidthCss(prefs.primaryNavDesktopSidebarCollapsed)
-      : '0px',
-  )
-}
-
-function sideLinkTitle(label: string, desc: string): string {
-  return sidebarCollapsed.value ? label : desc
-}
 
 /**
  * Fit preferred pin buttons + More into the visible topnav width using the
@@ -298,7 +267,7 @@ async function remeasurePrimaryNavFit(): Promise<void> {
 
     if (useDesktopSidebar.value) {
       await nextTick()
-      const el = sideNavRef.value
+      const el = sideNavComp.value?.sideNavEl ?? null
       const height =
         el?.clientHeight ||
         (typeof window !== 'undefined' ? Math.max(0, window.innerHeight - 56) : 0)
@@ -336,7 +305,6 @@ let navFitResizeObserver: ResizeObserver | null = null
 
 function onDesktopNavMq(ev: MediaQueryListEvent): void {
   desktopNav.value = ev.matches
-  publishSidebarWidth()
   schedulePrimaryNavFitMeasure()
 }
 
@@ -345,43 +313,6 @@ const moreNavActive = computed(() => {
   if (!id) return false
   return !pinnedNavIds.value.includes(id)
 })
-
-function toggleSidebarSingMode(): void {
-  const next = !prefs.singMode
-  prefs.setSingMode(next)
-  snackbar.show(
-    next ? 'Tags open in the fullscreen sheet' : 'Tags open on the tag page',
-    {
-      title: next ? 'Sing Mode On' : 'Sing Mode Off',
-      tone: 'ok',
-      ms: 2200,
-      placement: 'center',
-    },
-  )
-}
-
-function toggleSidebarOfflineMode(): void {
-  const next = !offlineMode.manualOffline
-  offlineMode.setManualOffline(next)
-  if (next) {
-    snackbar.show('Using cached content only', {
-      title: 'Offline Mode On',
-      tone: 'ok',
-      ms: 2200,
-      placement: 'center',
-    })
-    return
-  }
-  snackbar.show(
-    offlineMode.offline ? 'Still no network connection' : 'Back to live catalog and downloads',
-    {
-      title: 'Offline Mode Off',
-      tone: 'ok',
-      ms: 2200,
-      placement: 'center',
-    },
-  )
-}
 
 function toggleMore(): void {
   moreOpen.value = !moreOpen.value
@@ -415,83 +346,12 @@ function onBrowseNavClick(e: Event): void {
 
 usePwaAppUpdateRegistration()
 
-const topEl = ref<HTMLElement | null>(null)
-const chromeOverlayEl = ref<HTMLElement | null>(null)
-const chromeClusterEl = ref<HTMLElement | null>(null)
-/** Sidebar: dock account+notifications into a top row when they'd cover main content. */
-const chromeDocked = ref(false)
 let headerResizeObserver: ResizeObserver | null = null
-let chromeOverlayResizeObserver: ResizeObserver | null = null
-let chromeDockRaf = 0
-
-const CHROME_FLOAT_GAP_PX = 12
-const CHROME_UNDOCK_SLACK_PX = 48
-
-function measureFloatingChromeWidthPx(): number {
-  const cluster = chromeClusterEl.value
-  if (!cluster) return 0
-  // Cluster stays content-sized in both modes — never measure the full docked bar width.
-  return cluster.offsetWidth
-}
-
-/** Right edge of the content column (mirrors `.app.desktop-sidebar main` rules). */
-function projectedMainRightPx(): number {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return 0
-  const sidebarRaw = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-nav-w')
-  const sidebarW = Number.parseFloat(sidebarRaw) || 0
-  const avail = Math.max(0, window.innerWidth - sidebarW)
-  const main = document.getElementById('main')
-  if (main?.classList.contains('main-wide')) return window.innerWidth
-  const width = Math.min(960, avail)
-  const marginLeft = sidebarW + Math.max(0, (avail - width) / 2)
-  return marginLeft + width
-}
-
-function updateChromeDock(): void {
-  if (!useDesktopSidebar.value) {
-    if (chromeDocked.value) chromeDocked.value = false
-    publishHeaderHeight()
-    return
-  }
-  const chromeW = measureFloatingChromeWidthPx()
-  if (chromeW <= 0) {
-    if (chromeDocked.value) chromeDocked.value = false
-    publishHeaderHeight()
-    return
-  }
-  const rightInset = 12 // ~0.75rem
-  const floatLeft = window.innerWidth - rightInset - chromeW
-  const mainRight = projectedMainRightPx()
-  const overlaps = mainRight > floatLeft - CHROME_FLOAT_GAP_PX
-  if (chromeDocked.value) {
-    if (mainRight <= floatLeft - CHROME_FLOAT_GAP_PX - CHROME_UNDOCK_SLACK_PX) {
-      chromeDocked.value = false
-    }
-  } else if (overlaps) {
-    chromeDocked.value = true
-  }
-  publishHeaderHeight()
-}
-
-function scheduleChromeDockUpdate(): void {
-  if (typeof window === 'undefined') return
-  if (chromeDockRaf) cancelAnimationFrame(chromeDockRaf)
-  chromeDockRaf = requestAnimationFrame(() => {
-    chromeDockRaf = 0
-    updateChromeDock()
-  })
-}
-
+const topEl = ref<HTMLElement | null>(null)
 function publishHeaderHeight(): void {
   if (typeof document === 'undefined') return
   if (useDesktopSidebar.value) {
-    // Floating chrome does not reserve space; docked chrome becomes the sticky top band.
-    if (chromeDocked.value && chromeOverlayEl.value) {
-      const h = Math.ceil(chromeOverlayEl.value.offsetHeight || 0)
-      document.documentElement.style.setProperty('--header-h', `${h}px`)
-    } else {
-      document.documentElement.style.setProperty('--header-h', '0px')
-    }
+    // AppSideNav owns --header-h while the desktop sidebar chrome is mounted.
     return
   }
   const el = topEl.value
@@ -535,13 +395,8 @@ onMounted(() => {
     // Bottom bar width only (mobile). Do not observe the live topnav — changing
     // pin count would re-trigger fit and flicker. Desktop uses header RO + window resize.
     if (bottomNavRef.value) navFitResizeObserver.observe(bottomNavRef.value)
-    if (sideNavRef.value) navFitResizeObserver.observe(sideNavRef.value)
-    chromeOverlayResizeObserver = new ResizeObserver(() => scheduleChromeDockUpdate())
-    // Observe the control cluster (not the full docked bar) so docking does not
-    // re-enter via a full-width resize notification.
-    if (chromeClusterEl.value) chromeOverlayResizeObserver.observe(chromeClusterEl.value)
-    const mainEl = document.getElementById('main')
-    if (mainEl) chromeOverlayResizeObserver.observe(mainEl)
+    const sideEl = sideNavComp.value?.sideNavEl
+    if (sideEl) navFitResizeObserver.observe(sideEl)
   }
   if (typeof window.matchMedia === 'function') {
     desktopNavMq = window.matchMedia(DESKTOP_NAV_MQ)
@@ -550,28 +405,20 @@ onMounted(() => {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', schedulePrimaryNavFitMeasure)
-    window.addEventListener('resize', scheduleChromeDockUpdate)
   }
-  publishSidebarWidth()
   schedulePrimaryNavFitMeasure()
-  scheduleChromeDockUpdate()
 })
 
 onUnmounted(() => {
   stopPwaInstallListeners()
   document.removeEventListener('pointerdown', blurTextFieldOnOutsidePointer, true)
   window.removeEventListener('resize', schedulePrimaryNavFitMeasure)
-  window.removeEventListener('resize', scheduleChromeDockUpdate)
   headerResizeObserver?.disconnect()
   headerResizeObserver = null
-  chromeOverlayResizeObserver?.disconnect()
-  chromeOverlayResizeObserver = null
   navFitResizeObserver?.disconnect()
   navFitResizeObserver = null
   if (navFitRaf) cancelAnimationFrame(navFitRaf)
   navFitRaf = 0
-  if (chromeDockRaf) cancelAnimationFrame(chromeDockRaf)
-  chromeDockRaf = 0
   desktopNavMq?.removeEventListener('change', onDesktopNavMq)
   desktopNavMq = null
   if (typeof document !== 'undefined') {
@@ -596,27 +443,21 @@ watch(
   ],
   () => {
     desktopFitReset = true
-    publishSidebarWidth()
     schedulePrimaryNavFitMeasure()
-    scheduleChromeDockUpdate()
   },
 )
 
 watch(useDesktopSidebar, async (on) => {
-  publishSidebarWidth()
   await nextTick()
   if (on) {
     headerResizeObserver?.disconnect()
     headerResizeObserver = null
-    if (chromeClusterEl.value && chromeOverlayResizeObserver) {
-      chromeOverlayResizeObserver.observe(chromeClusterEl.value)
-    }
     publishHeaderHeight()
-    if (sideNavRef.value && navFitResizeObserver) {
-      navFitResizeObserver.observe(sideNavRef.value)
+    const sideEl = sideNavComp.value?.sideNavEl
+    if (sideEl && navFitResizeObserver) {
+      navFitResizeObserver.observe(sideEl)
     }
   } else {
-    chromeDocked.value = false
     publishHeaderHeight()
     if (typeof ResizeObserver !== 'undefined' && topEl.value && !headerResizeObserver) {
       headerResizeObserver = new ResizeObserver(() => {
@@ -627,171 +468,11 @@ watch(useDesktopSidebar, async (on) => {
     }
   }
   schedulePrimaryNavFitMeasure()
-  scheduleChromeDockUpdate()
 })
 
-watch(chromeDocked, async () => {
-  await nextTick()
-  publishHeaderHeight()
-})
-
-watch(
-  () => mainWide.value,
-  () => scheduleChromeDockUpdate(),
-)
 
 const bottomNavCols = computed(() => pinnedNavItems.value.length + 1)
 
-/** User hid the pack / Drive transfer progress snack; transfer keeps running. */
-const packProgressSnackHidden = ref(false)
-const transferDetailsOpen = ref(false)
-
-const packDownloadActive = computed(
-  () =>
-    offlineLib.sheetsStatus === 'running' ||
-    offlineLib.audioStatus === 'running' ||
-    offlineLib.packSyncBusy,
-)
-
-const driveCacheTransferActive = computed(() => isDriveCacheTransferActive())
-
-const showPackProgressSnack = computed(
-  () =>
-    (packDownloadActive.value || driveCacheTransferActive.value) &&
-    !packProgressSnackHidden.value,
-)
-
-const packProgressSnackPct = computed(() => {
-  if (driveCacheTransferActive.value) {
-    if (driveCacheSyncState.total <= 0) return 0
-    return Math.min(
-      100,
-      Math.round((driveCacheSyncState.done / driveCacheSyncState.total) * 100),
-    )
-  }
-  const sheetsOn = offlineLib.sheetsStatus === 'running'
-  const audioOn = offlineLib.audioStatus === 'running'
-  const sheetsRatio = offlineLib.sheetsProgress?.ratio ?? 0
-  const audioRatio = offlineLib.audioProgress?.ratio ?? 0
-  if (sheetsOn && audioOn) return Math.round(((sheetsRatio + audioRatio) / 2) * 100)
-  if (sheetsOn) return Math.round(sheetsRatio * 100)
-  if (audioOn) return Math.round(audioRatio * 100)
-  return 0
-})
-
-const packProgressSnackLabel = computed(() => {
-  // Prefer Drive source/destination labels while a Drive transfer is active.
-  if (driveCacheTransferActive.value) {
-    return driveCacheTransferLabel() || 'Google Drive song cache…'
-  }
-  const sheetsOn = offlineLib.sheetsStatus === 'running'
-  const audioOn = offlineLib.audioStatus === 'running'
-  if (offlineLib.packSyncBusy && !sheetsOn && !audioOn) {
-    return 'Syncing offline library from SingTags…'
-  }
-  if (sheetsOn && audioOn) {
-    return `Downloading from SingTags… ${packProgressSnackPct.value}%`
-  }
-  if (sheetsOn) {
-    return (
-      offlineLib.sheetsProgress?.label ||
-      `Downloading sheets from SingTags… ${packProgressSnackPct.value}%`
-    )
-  }
-  if (audioOn) {
-    return (
-      offlineLib.audioProgress?.label ||
-      `Downloading tracks from SingTags… ${packProgressSnackPct.value}%`
-    )
-  }
-  return 'Downloading from SingTags…'
-})
-
-function dismissPackProgressSnack(): void {
-  packProgressSnackHidden.value = true
-}
-
-function revealPackProgressSnack(): void {
-  packProgressSnackHidden.value = false
-}
-
-watch(
-  [
-    () => offlineLib.sheetsStatus,
-    () => offlineLib.audioStatus,
-    () => offlineLib.packSyncBusy,
-    () => driveCacheSyncState.status,
-  ],
-  ([sheets, audio, busy, driveStatus], prev) => {
-    const [prevSheets, prevAudio, prevBusy, prevDrive] = prev ?? [
-      sheets,
-      audio,
-      busy,
-      driveStatus,
-    ]
-    const wasPack = prevSheets === 'running' || prevAudio === 'running' || Boolean(prevBusy)
-    const isPack = sheets === 'running' || audio === 'running' || Boolean(busy)
-    const wasDrive =
-      prevDrive === 'hydrating' || prevDrive === 'uploading' || prevDrive === 'invalidating'
-    const isDrive =
-      driveStatus === 'hydrating' ||
-      driveStatus === 'uploading' ||
-      driveStatus === 'invalidating'
-    if ((isPack && !wasPack) || (isDrive && !wasDrive)) {
-      // New download/sync — show the snack even if the previous run was dismissed.
-      packProgressSnackHidden.value = false
-      return
-    }
-    if (!isPack && wasPack && !isDrive) {
-      packProgressSnackHidden.value = true
-      const finishedOk =
-        (prevSheets === 'running' && sheets === 'done') ||
-        (prevAudio === 'running' && audio === 'done') ||
-        (Boolean(prevBusy) && !busy && (sheets === 'done' || audio === 'done'))
-      if (finishedOk) {
-        snackbar.show('Offline library updated from SingTags — see Settings for details.', {
-          tone: 'ok',
-          ms: 6_000,
-        })
-      }
-    }
-    if (!isDrive && wasDrive && !isPack) {
-      packProgressSnackHidden.value = true
-      const msg = driveCacheSyncState.message
-      if (driveStatus === 'error') {
-        snackbar.show(msg || 'Google Drive song-cache sync failed', {
-          title: 'Google Drive',
-          tone: 'error',
-          ms: 7_000,
-        })
-      } else if (msg && /Uploaded|Restored/i.test(msg)) {
-        snackbar.show(msg, {
-          title: 'Google Drive',
-          tone: 'ok',
-          ms: 5_000,
-        })
-      }
-    }
-  },
-)
-
-async function downloadSheetsFromPrompt(): Promise<void> {
-  revealPackProgressSnack()
-  await offlineLib.dismissSheetsPrompt()
-  await offlineLib.startPack('sheets')
-}
-
-async function syncPacksFromPrompt(): Promise<void> {
-  if (offlineLib.packSyncBusy) return
-  revealPackProgressSnack()
-  await offlineLib.syncMissingPacks()
-}
-
-async function acceptReconnectPrompt(): Promise<void> {
-  if (reconnectMediaBusy.value) return
-  revealPackProgressSnack()
-  await acceptReconnectMediaPrompt()
-}
 </script>
 
 <template>
@@ -901,167 +582,17 @@ async function acceptReconnectPrompt(): Promise<void> {
         <span v-if="prefs.zipExportsEnabled && queue.count" class="n">{{ queue.count }}</span>
       </span>
     </nav>
-    <nav
+    <AppSideNav
       v-if="useDesktopSidebar"
-      ref="sideNavRef"
-      class="side-nav"
-      :class="{ collapsed: sidebarCollapsed }"
-      aria-label="Primary"
-    >
-      <div class="side-brand">
-        <RouterLink
-          v-if="!sidebarCollapsed"
-          class="side-brand-link"
-          to="/"
-          title="SingTags — Barbershop tags… fast."
-          aria-label="SingTags home"
-        >
-          <span class="side-brand-copy">
-            <span class="side-brand-name">SingTags</span>
-            <span class="side-brand-tagline">Barbershop tags… fast.</span>
-          </span>
-        </RouterLink>
-        <button
-          type="button"
-          class="about-btn side-about"
-          aria-label="About SingTags"
-          title="About SingTags"
-          @click="aboutOpen = true"
-        >
-          i
-        </button>
-      </div>
-      <div
-        v-if="offlineMode.manualOffline"
-        class="side-offline"
-        role="status"
-      >
-        <button
-          type="button"
-          class="side-offline-btn"
-          title="Offline mode — using cached content only. Click to go back online."
-          aria-label="Go online"
-          @click="offlineMode.setManualOffline(false)"
-        >
-          <span class="side-offline-label">{{ sidebarCollapsed ? 'Off' : 'Offline' }}</span>
-          <span v-if="!sidebarCollapsed" class="side-offline-x" aria-hidden="true">×</span>
-        </button>
-      </div>
-      <template v-for="slotId in pinnedNavSlots" :key="slotId">
-        <label
-          v-if="slotId === 'sing-mode'"
-          class="side-link side-toggle"
-          :class="{ on: prefs.singMode }"
-          :title="sideLinkTitle(PRIMARY_NAV_ITEMS['sing-mode'].label, PRIMARY_NAV_ITEMS['sing-mode'].desc)"
-        >
-          <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS['sing-mode']" icon-class="side-ico" />
-          <span v-if="!sidebarCollapsed" class="side-label">{{
-            PRIMARY_NAV_ITEMS['sing-mode'].label
-          }}</span>
-          <input
-            type="checkbox"
-            class="side-switch"
-            role="switch"
-            :checked="prefs.singMode"
-            :aria-checked="prefs.singMode"
-            aria-label="Sing mode"
-            @change="toggleSidebarSingMode"
-          />
-          <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
-            PRIMARY_NAV_ITEMS['sing-mode'].label
-          }}</span>
-        </label>
-        <label
-          v-else-if="slotId === 'offline-mode'"
-          class="side-link side-toggle"
-          :class="{ on: offlineMode.manualOffline }"
-          :title="
-            sideLinkTitle(
-              PRIMARY_NAV_ITEMS['offline-mode'].label,
-              PRIMARY_NAV_ITEMS['offline-mode'].desc,
-            )
-          "
-        >
-          <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS['offline-mode']" icon-class="side-ico" />
-          <span v-if="!sidebarCollapsed" class="side-label">{{
-            PRIMARY_NAV_ITEMS['offline-mode'].label
-          }}</span>
-          <input
-            type="checkbox"
-            class="side-switch"
-            role="switch"
-            :checked="offlineMode.manualOffline"
-            :aria-checked="offlineMode.manualOffline"
-            aria-label="Offline mode"
-            @change="toggleSidebarOfflineMode"
-          />
-          <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
-            PRIMARY_NAV_ITEMS['offline-mode'].label
-          }}</span>
-        </label>
-        <RouterLink
-          v-else
-          class="side-link"
-          :class="{
-            'router-link-active': isPinnedNavActive(slotId),
-            'side-link-wrap': slotId === 'queue',
-          }"
-          :to="PRIMARY_NAV_ITEMS[slotId].path"
-          :title="sideLinkTitle(PRIMARY_NAV_ITEMS[slotId].label, PRIMARY_NAV_ITEMS[slotId].desc)"
-          :aria-label="PRIMARY_NAV_ITEMS[slotId].label"
-          @click="onPinnedNavClick(slotId, $event)"
-        >
-          <PrimaryNavIcon :item="PRIMARY_NAV_ITEMS[slotId]" icon-class="side-ico" />
-          <span
-            v-if="!sidebarCollapsed"
-            class="side-label"
-            :class="{ wrap: slotId === 'queue' }"
-            >{{ PRIMARY_NAV_ITEMS[slotId].label }}</span
-          >
-          <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">{{
-            PRIMARY_NAV_ITEMS[slotId].label
-          }}</span>
-        </RouterLink>
-      </template>
-      <button
-        type="button"
-        class="side-link more-btn"
-        :class="{ on: moreOpen || moreNavActive }"
-        aria-haspopup="menu"
-        :aria-expanded="moreOpen"
-        aria-label="More"
-        :title="sideLinkTitle('More', 'More')"
-        @click="toggleMore"
-      >
-        <span class="side-ico" aria-hidden="true">☰</span>
-        <span v-if="!sidebarCollapsed" class="side-label">More</span>
-        <span v-if="prefs.zipExportsEnabled && queue.count" class="n">{{ queue.count }}</span>
-        <span v-if="sidebarCollapsed" class="side-tip" aria-hidden="true">More</span>
-      </button>
-    </nav>
-    <!-- Sidebar: float upper-right when there's room; otherwise dock as a top row above content. -->
-    <div
-      v-if="useDesktopSidebar"
-      ref="chromeOverlayEl"
-      class="chrome-overlay"
-      :class="{ docked: chromeDocked }"
-    >
-      <div ref="chromeClusterEl" class="chrome-overlay-cluster">
-        <AppAccountControl />
-        <AppNotifications />
-      </div>
-    </div>
-    <button
-      v-if="useDesktopSidebar"
-      type="button"
-      class="side-collapse"
-      :aria-expanded="!sidebarCollapsed"
-      :aria-label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-      :title="sidebarCollapsed ? 'Show sidebar' : 'Collapse sidebar'"
-      @click="prefs.togglePrimaryNavDesktopSidebarCollapsed()"
-    >
-      <span aria-hidden="true">{{ sidebarCollapsed ? '»' : '«' }}</span>
-    </button>
+      ref="sideNavComp"
+      :pinned-nav-slots="pinnedNavSlots"
+      :more-open="moreOpen"
+      :more-nav-active="moreNavActive"
+      :main-wide="mainWide"
+      @about="aboutOpen = true"
+      @toggle-more="toggleMore"
+      @pinned-nav-click="onPinnedNavClick"
+    />
     <div v-if="!offlineMode.manualOffline && offlineBannerMessage" class="offline-banner" role="status">
       <div class="offline-banner-copy">
         <span>{{ offlineBannerMessage }}</span>
@@ -1125,202 +656,11 @@ async function acceptReconnectPrompt(): Promise<void> {
         <span v-if="prefs.zipExportsEnabled && queue.count" class="n tab-n">{{ queue.count }}</span>
       </button>
     </nav>
-    <div
-      v-if="reconnectMediaPromptVisible && reconnectMediaPlan && !offlineMode.offline && prefs.browseWelcomeDismissed"
-      class="toast toast-wide"
-      role="status"
-    >
-      <span>{{ reconnectMediaPromptMessage(reconnectMediaPlan) }}</span>
-      <button
-        type="button"
-        class="btn btn-primary"
-        :disabled="reconnectMediaBusy"
-        :aria-busy="reconnectMediaBusy"
-        @click="acceptReconnectPrompt"
-      >
-        {{ reconnectMediaBusy ? 'Downloading…' : reconnectMediaPromptActionLabel }}
-      </button>
-      <RouterLink class="btn btn-ghost" to="/settings?tab=offline" @click="dismissReconnectMediaPrompt()">
-        Offline
-      </RouterLink>
-      <button type="button" class="btn btn-ghost" @click="dismissReconnectMediaPrompt()">
-        Not now
-      </button>
-    </div>
-    <div
-      v-else-if="offlineLib.showPackSyncPrompt && !offlineMode.offline && prefs.browseWelcomeDismissed"
-      class="toast toast-wide"
-      role="status"
-    >
-      <span>
-        New tags are available. Sync missing offline files? Already-cached sheets and tracks stay on
-        this device — only what’s missing is downloaded.
-      </span>
-      <button
-        type="button"
-        class="btn btn-primary"
-        :disabled="offlineLib.packSyncBusy || offlineLib.sheetsStatus === 'running' || offlineLib.audioStatus === 'running'"
-        :aria-busy="offlineLib.packSyncBusy"
-        @click="syncPacksFromPrompt"
-      >
-        {{ offlineLib.packSyncBusy ? 'Syncing…' : 'Sync' }}
-      </button>
-      <RouterLink class="btn btn-ghost" to="/settings?tab=offline" @click="offlineLib.dismissPackSyncPrompt()">
-        Settings
-      </RouterLink>
-      <button type="button" class="btn btn-ghost" @click="offlineLib.dismissPackSyncPrompt()">
-        Not now
-      </button>
-    </div>
-    <div
-      v-else-if="offlineLib.showSheetsPrompt && !offlineMode.offline && prefs.browseWelcomeDismissed"
-      class="toast toast-wide"
-      role="status"
-    >
-      <span>
-        Make SingTags work offline? Download songbook sheets
-        ({{ formatBytes(offlineLib.sheetsTotalBytes) }}) and optional lo-fi learning tracks
-        (~{{ offlineLib.audioBallparkLabel }}). Favorite tags for compact offline Mix audio (64 kbps).
-      </span>
-      <button type="button" class="btn btn-primary" @click="downloadSheetsFromPrompt">
-        Download sheets
-      </button>
-      <RouterLink class="btn btn-ghost" to="/settings?tab=offline" @click="offlineLib.dismissSheetsPrompt()">
-        Settings
-      </RouterLink>
-      <button type="button" class="btn btn-ghost" @click="offlineLib.dismissSheetsPrompt()">
-        Not now
-      </button>
-    </div>
-    <div
-      v-if="showPackProgressSnack"
-      class="toast toast-wide toast-progress"
-      :class="{
-        'toast-snack-raised':
-          reconnectMediaPromptVisible ||
-          offlineLib.showPackSyncPrompt ||
-          offlineLib.showSheetsPrompt,
-      }"
-      role="status"
-      aria-live="polite"
-      aria-busy="true"
-    >
-      <div class="toast-progress-main">
-        <span>{{ packProgressSnackLabel }}</span>
-        <div
-          class="toast-progress-bar"
-          role="progressbar"
-          :aria-valuenow="packProgressSnackPct"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          :aria-label="packProgressSnackLabel"
-        >
-          <div class="toast-progress-fill" :style="{ width: `${packProgressSnackPct}%` }" />
-        </div>
-      </div>
-      <button type="button" class="btn btn-ghost" @click="transferDetailsOpen = true">
-        Details
-      </button>
-      <button type="button" class="btn btn-ghost" @click="dismissPackProgressSnack">Dismiss</button>
-    </div>
-    <CacheTransferDetailsDialog
-      :open="transferDetailsOpen"
-      @close="transferDetailsOpen = false"
-    />
-    <Teleport to="body">
-      <Transition name="snack-center">
-        <div
-          v-if="(snackbar.message || snackbar.title) && snackbar.placement === 'center'"
-          class="snack-center-root"
-        >
-          <button
-            type="button"
-            class="snack-center-backdrop"
-            aria-label="Dismiss notification"
-            @click="snackbar.dismiss()"
-          />
-          <div
-            class="toast toast-snack toast-center toast-has-title"
-            :class="`toast-${snackbar.tone}`"
-            :role="snackbar.tone === 'error' ? 'alert' : 'status'"
-          >
-            <div class="snack-stack">
-              <p class="snack-title">{{ snackbar.title }}</p>
-              <p v-if="snackbar.message" class="snack-detail">{{ snackbar.message }}</p>
-            </div>
-            <button
-              v-if="snackbar.actionLabel"
-              type="button"
-              class="btn"
-              @click="snackbar.runAction()"
-            >
-              {{ snackbar.actionLabel }}
-            </button>
-            <button
-              v-if="snackbar.secondaryActionLabel"
-              type="button"
-              class="btn"
-              @click="snackbar.runSecondaryAction()"
-            >
-              {{ snackbar.secondaryActionLabel }}
-            </button>
-            <button type="button" class="btn btn-ghost" @click="snackbar.dismiss()">Dismiss</button>
-            <div
-              v-if="snackbar.autoDismissMs > 0"
-              :key="snackbar.showToken"
-              class="snack-countdown"
-              aria-hidden="true"
-            >
-              <div
-                class="snack-countdown-fill"
-                :style="{ animationDuration: `${snackbar.autoDismissMs}ms` }"
-              />
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
-    <div
-      v-if="(snackbar.message || snackbar.title) && snackbar.placement !== 'center'"
-      class="toast toast-snack"
-      :class="[
-        `toast-${snackbar.tone}`,
-        {
-          'toast-has-title': snackbar.title,
-          'toast-snack-raised':
-            reconnectMediaPromptVisible ||
-            offlineLib.showPackSyncPrompt ||
-            offlineLib.showSheetsPrompt ||
-            showPackProgressSnack,
-        },
-      ]"
-      :role="snackbar.tone === 'error' ? 'alert' : 'status'"
-    >
-      <div v-if="snackbar.title" class="snack-stack">
-        <p class="snack-title">{{ snackbar.title }}</p>
-        <p v-if="snackbar.message" class="snack-detail">{{ snackbar.message }}</p>
-      </div>
-      <span v-else>{{ snackbar.message }}</span>
-      <button
-        v-if="snackbar.actionLabel"
-        type="button"
-        class="btn"
-        @click="snackbar.runAction()"
-      >
-        {{ snackbar.actionLabel }}
-      </button>
-      <button
-        v-if="snackbar.secondaryActionLabel"
-        type="button"
-        class="btn"
-        @click="snackbar.runSecondaryAction()"
-      >
-        {{ snackbar.secondaryActionLabel }}
-      </button>
-      <button type="button" class="btn btn-ghost" @click="snackbar.dismiss()">Dismiss</button>
-    </div>
+    <AppShellToasts />
   </div>
 </template>
+
+
 
 <style scoped>
 .app {
@@ -1647,12 +987,8 @@ async function acceptReconnectPrompt(): Promise<void> {
   color: var(--accent-hover);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
-.side-nav {
-  display: none;
-}
 .more-btn.on,
-.more-tab.on,
-.side-link.on {
+.more-tab.on {
   color: var(--accent);
 }
 .more-btn {
@@ -1752,309 +1088,6 @@ main.main-wide {
   height: 1.1rem;
   font-size: 0.65rem;
 }
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 0.75rem);
-  transform: translateX(-50%);
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.65rem 0.85rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-  max-width: min(96vw, 36rem);
-  width: max-content;
-}
-.toast > span {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.toast-wide {
-  width: min(96vw, 36rem);
-}
-.toast-wide span {
-  flex: 1 1 100%;
-  font-size: 0.9rem;
-  line-height: 1.35;
-}
-.toast-snack {
-  z-index: 50;
-  width: min(96vw, 36rem);
-}
-.snack-stack {
-  display: grid;
-  gap: 0.25rem;
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: left;
-}
-.snack-title {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--text);
-}
-.snack-detail {
-  margin: 0;
-  font-size: 0.88rem;
-  font-weight: 500;
-  line-height: 1.35;
-  color: var(--muted);
-}
-.toast-progress {
-  z-index: 45;
-  align-items: flex-end;
-}
-.toast-progress.toast-wide > .toast-progress-main > span {
-  flex: none;
-  font-size: 0.9rem;
-  line-height: 1.35;
-}
-.toast-progress-main {
-  flex: 1 1 12rem;
-  min-width: 0;
-  display: grid;
-  gap: 0.4rem;
-}
-.toast-progress-bar {
-  height: 0.4rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--border) 80%, var(--surface));
-  overflow: hidden;
-}
-.toast-progress-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: width 0.2s ease;
-}
-.toast-snack-raised {
-  bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 5.5rem);
-}
-.toast-error {
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-  color: var(--text);
-}
-.toast-ok {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-}
-.toast-info {
-  /* default toast surface */
-}
-.snack-center-root {
-  position: fixed;
-  z-index: 100;
-  pointer-events: none;
-}
-.snack-center-backdrop {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  background: rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-  pointer-events: auto;
-}
-.snack-center-root .toast-snack.toast-center {
-  position: relative;
-  z-index: 1;
-  left: auto;
-  right: auto;
-  top: auto;
-  bottom: auto;
-  transform: none;
-  pointer-events: auto;
-  overflow: hidden;
-}
-.snack-center-enter-active {
-  transition: opacity 0.26s ease;
-}
-.snack-center-leave-active {
-  transition: opacity 0.2s ease;
-}
-.snack-center-enter-from,
-.snack-center-leave-to {
-  opacity: 0;
-}
-.snack-countdown {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 0.28rem;
-  background: color-mix(in srgb, var(--border) 70%, transparent);
-}
-.snack-countdown-fill {
-  height: 100%;
-  width: 100%;
-  background: var(--accent);
-  transform: scaleX(0);
-  transform-origin: left center;
-  animation: snack-countdown-fill linear forwards;
-}
-@keyframes snack-countdown-fill {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-@media (max-width: 767px) {
-  .snack-center-root {
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    padding-bottom: calc(1rem + var(--bottom-nav-h, 3.75rem) + env(safe-area-inset-bottom));
-  }
-  .snack-center-root .toast-snack.toast-center {
-    width: min(82vw, 20rem);
-    max-width: 100%;
-    flex-shrink: 0;
-    aspect-ratio: 1;
-    max-height: min(82vw, 20rem);
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 1.25rem;
-    padding: 1.75rem 1.5rem 1.5rem;
-    border-radius: 10px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.22);
-    text-align: center;
-  }
-  .snack-center-enter-active .toast-snack.toast-center,
-  .snack-center-leave-active .toast-snack.toast-center {
-    transition:
-      opacity 0.26s ease,
-      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .snack-center-leave-active .toast-snack.toast-center {
-    transition-duration: 0.2s;
-  }
-  .snack-center-enter-from .toast-snack.toast-center,
-  .snack-center-leave-to .toast-snack.toast-center {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-  .snack-center-enter-to .toast-snack.toast-center {
-    opacity: 1;
-    transform: none;
-  }
-  .snack-center-root .snack-stack {
-    display: grid;
-    flex: 1 1 auto;
-    align-content: center;
-    justify-items: center;
-    text-align: center;
-    gap: 0.5rem;
-    width: 100%;
-  }
-  .snack-center-root .snack-title {
-    font-size: 1.5rem;
-  }
-  .snack-center-root .snack-detail {
-    font-size: 1.05rem;
-    line-height: 1.45;
-    max-width: 14rem;
-  }
-  .snack-center-root .btn-ghost {
-    align-self: center;
-    min-width: 7.5rem;
-    padding: 0.55rem 1.25rem;
-    font-size: 1rem;
-  }
-}
-@media (min-width: 768px) {
-  .snack-center-root {
-    inset: auto;
-    top: auto;
-    right: auto;
-    left: 50%;
-    bottom: 1.25rem;
-    transform: translateX(-50%);
-    z-index: 50;
-    display: block;
-    width: max-content;
-    max-width: min(96vw, 36rem);
-    padding: 0;
-  }
-  .snack-center-backdrop {
-    display: none;
-  }
-  .snack-center-root .toast-snack.toast-center {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    width: max-content;
-    max-width: min(96vw, 36rem);
-    aspect-ratio: auto;
-    max-height: none;
-    flex-direction: row;
-    gap: 0.5rem;
-    padding: 0.65rem 0.85rem calc(0.65rem + 0.28rem);
-    border-radius: 12px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-    text-align: left;
-  }
-  .snack-center-root .snack-stack {
-    display: grid;
-    flex: 1 1 auto;
-    min-width: 0;
-    text-align: left;
-    gap: 0.25rem;
-  }
-  .snack-center-root .snack-title {
-    font-size: 1.05rem;
-  }
-  .snack-center-root .snack-detail {
-    font-size: 0.88rem;
-    max-width: none;
-  }
-  .snack-center-root .btn-ghost {
-    align-self: center;
-    min-width: 0;
-    padding: 0.35rem 0.65rem;
-    font-size: 0.9rem;
-    flex-shrink: 0;
-  }
-  .snack-center-enter-active .toast-snack.toast-center,
-  .snack-center-leave-active .toast-snack.toast-center {
-    transition: opacity 0.2s ease;
-  }
-  .snack-center-enter-from .toast-snack.toast-center,
-  .snack-center-leave-to .toast-snack.toast-center {
-    opacity: 0;
-    transform: none;
-  }
-  .snack-center-enter-to .toast-snack.toast-center {
-    opacity: 1;
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .snack-center-enter-active,
-  .snack-center-leave-active,
-  .snack-center-enter-active .toast-snack.toast-center,
-  .snack-center-leave-active .toast-snack.toast-center {
-    transition-duration: 0.01ms;
-  }
-  .snack-center-enter-from .toast-snack.toast-center,
-  .snack-center-leave-to .toast-snack.toast-center {
-    transform: none;
-  }
-}
 @media (min-width: 768px) {
   .app {
     padding-bottom: 0;
@@ -2081,139 +1114,6 @@ main.main-wide {
   main {
     padding: 1.25rem;
   }
-  .toast {
-    bottom: 1.25rem;
-  }
-  .toast-snack-raised {
-    bottom: 5.75rem;
-  }
-
-  .app.desktop-sidebar .side-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    position: fixed;
-    z-index: 18;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: var(--sidebar-nav-w, 13rem);
-    overflow: auto;
-    padding: calc(0.45rem + env(safe-area-inset-top)) 0.45rem 2.75rem;
-    border-right: 1px solid var(--border);
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
-    box-sizing: border-box;
-    transition: width 0.18s ease;
-  }
-  .app.desktop-sidebar .side-brand {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.35rem;
-    margin: 0 0 0.35rem;
-    padding: 0.15rem 0.2rem 0.45rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .app.desktop-sidebar .side-brand-link {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    flex: 1 1 auto;
-    color: inherit;
-    text-decoration: none;
-  }
-  .app.desktop-sidebar .side-brand-link:hover {
-    color: var(--accent-hover);
-  }
-  .app.desktop-sidebar .side-brand-copy {
-    display: grid;
-    gap: 0.05rem;
-    min-width: 0;
-  }
-  .app.desktop-sidebar .side-brand-name {
-    font-weight: 800;
-    font-size: 0.98rem;
-    line-height: 1.15;
-  }
-  .app.desktop-sidebar .side-brand-tagline {
-    font-size: 0.72rem;
-    color: var(--muted);
-    line-height: 1.25;
-  }
-  .app.desktop-sidebar .side-about {
-    margin-top: 0.1rem;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-brand {
-    justify-content: center;
-    padding-left: 0;
-    padding-right: 0;
-  }
-  .app.desktop-sidebar .side-offline {
-    margin: 0 0 0.25rem;
-  }
-  .app.desktop-sidebar .side-offline-btn {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.35rem;
-    width: 100%;
-    min-height: 2rem;
-    padding: 0.3rem 0.55rem;
-    border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-    color: var(--danger);
-    font: inherit;
-    font-size: 0.82rem;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-offline-btn {
-    justify-content: center;
-    padding-inline: 0.2rem;
-  }
-  .app.desktop-sidebar .chrome-overlay {
-    position: fixed;
-    z-index: 22;
-    top: calc(0.55rem + env(safe-area-inset-top));
-    right: calc(0.75rem + env(safe-area-inset-right));
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    pointer-events: none;
-  }
-  .app.desktop-sidebar .chrome-overlay-cluster {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.4rem;
-    width: max-content;
-    max-width: 100%;
-    pointer-events: none;
-  }
-  .app.desktop-sidebar .chrome-overlay :deep(.app-notes),
-  .app.desktop-sidebar .chrome-overlay :deep(.account-chrome) {
-    pointer-events: auto;
-  }
-  .app.desktop-sidebar .chrome-overlay :deep(.account-chrome) {
-    margin-left: 0;
-  }
-  /* Tight content column: own sticky row so Search / page chrome sit below, not under.
-   * No width/margin transitions — animating into full-width made the controls slide left. */
-  .app.desktop-sidebar .chrome-overlay.docked {
-    position: sticky;
-    top: 0;
-    left: auto;
-    right: auto;
-    margin-left: var(--sidebar-nav-w, 13rem);
-    width: calc(100% - var(--sidebar-nav-w, 13rem));
-    box-sizing: border-box;
-    padding: 0.45rem 0.75rem;
-    padding-top: calc(0.45rem + env(safe-area-inset-top));
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
-    border-bottom: 1px solid var(--border);
-    pointer-events: auto;
-  }
-  /* Full remaining column under the header (right of the fixed rail). */
   .app.desktop-sidebar .offline-banner {
     margin-left: var(--sidebar-nav-w, 13rem);
     width: calc(100% - var(--sidebar-nav-w, 13rem));
@@ -2244,153 +1144,6 @@ main.main-wide {
   }
   .app.desktop-sidebar .top-end {
     flex: 0 0 auto;
-  }
-  /* Float on the rail’s right edge at the bottom of the window. */
-  .app.desktop-sidebar .side-collapse {
-    position: fixed;
-    z-index: 19;
-    left: calc(var(--sidebar-nav-w, 13rem) - 0.9rem);
-    bottom: 1rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.8rem;
-    height: 1.8rem;
-    padding: 0;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--muted);
-    box-shadow: 0 2px 10px color-mix(in srgb, #000 12%, transparent);
-    font: inherit;
-    font-size: 0.85rem;
-    line-height: 1;
-    cursor: pointer;
-    transition: left 0.18s ease, color 0.12s ease, background 0.12s ease;
-  }
-  .app.desktop-sidebar .side-collapse:hover {
-    color: var(--text);
-    border-color: color-mix(in srgb, var(--text) 22%, var(--border));
-    background: color-mix(in srgb, var(--surface) 88%, var(--accent, #0b6e4f));
-  }
-  .app.desktop-sidebar .side-collapse:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .app.desktop-sidebar .side-link {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    min-height: 2.5rem;
-    padding: 0.4rem 0.6rem;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text);
-    text-decoration: none;
-    font: inherit;
-    font-size: 0.92rem;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-link {
-    justify-content: center;
-    padding: 0.4rem 0.35rem;
-  }
-  .app.desktop-sidebar .side-toggle {
-    cursor: pointer;
-  }
-  .app.desktop-sidebar .side-toggle .side-switch {
-    margin-left: auto;
-    flex: 0 0 auto;
-    width: 2.4rem;
-    height: 1.25rem;
-    accent-color: var(--accent);
-    cursor: pointer;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-toggle .side-switch {
-    position: absolute;
-    opacity: 0;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-  }
-  .app.desktop-sidebar .side-link:hover {
-    background: color-mix(in srgb, var(--border) 35%, transparent);
-    text-decoration: none;
-  }
-  .app.desktop-sidebar .side-link.router-link-active,
-  .app.desktop-sidebar .side-link.on {
-    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-    color: var(--accent-hover);
-    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  }
-  .app.desktop-sidebar .side-ico {
-    flex: 0 0 auto;
-    width: 1.15rem;
-    text-align: center;
-    font-size: 1rem;
-    line-height: 1;
-    opacity: 0.9;
-  }
-  .app.desktop-sidebar .side-label {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* Downloads & Exports — grow the row instead of truncating with … */
-  .app.desktop-sidebar .side-label.wrap {
-    overflow: visible;
-    text-overflow: unset;
-    white-space: normal;
-    line-height: 1.2;
-    hyphens: auto;
-  }
-  .app.desktop-sidebar .side-link-wrap {
-    align-items: flex-start;
-  }
-  .app.desktop-sidebar .side-link-wrap .side-ico {
-    margin-top: 0.15rem;
-  }
-  .app.desktop-sidebar .side-link .n {
-    flex: 0 0 auto;
-    margin-left: auto;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-link .n {
-    position: absolute;
-    top: 0.15rem;
-    right: 0.1rem;
-    margin-left: 0;
-    min-width: 1rem;
-    height: 1rem;
-    font-size: 0.62rem;
-  }
-  .app.desktop-sidebar .side-tip {
-    display: none;
-    position: absolute;
-    left: calc(100% + 0.45rem);
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 30;
-    padding: 0.35rem 0.55rem;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 8px 20px color-mix(in srgb, #000 14%, transparent);
-    font-size: 0.85rem;
-    font-weight: 600;
-    white-space: nowrap;
-    pointer-events: none;
-  }
-  .app.desktop-sidebar .side-nav.collapsed .side-link:hover .side-tip,
-  .app.desktop-sidebar .side-nav.collapsed .side-link:focus-visible .side-tip {
-    display: block;
   }
 }
 @media (max-width: 767px) {

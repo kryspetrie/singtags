@@ -67,7 +67,7 @@ Rewriting the piano feature around that schema avoids a second unrelated preset 
 └─────────────────────────────────────────────────────┘
 ```
 
-Settings (default closed): master volume, voice cap, velocity curve, A440 shared with Pitch Pipe (optional), reset.
+Settings (default closed): overall volume, voice cap, velocity curve, A440 shared with Pitch Pipe (optional), reset.
 
 ---
 
@@ -81,7 +81,7 @@ Canonical type remains `PitchPipeVoiceConfig` in `web/src/audio/pitchPipeVoice.t
 {
   schema: 'singtags.pitchPipeVoice.v1'
   id, label, notes?
-  masterGain, attackSec, releaseSec
+  overallGain, attackSec, releaseSec
   partials: { type, gain, semitones, detuneCents }[]
   filter: null | { type, frequencyHz, Q }
 }
@@ -96,7 +96,7 @@ Canonical type remains `PitchPipeVoiceConfig` in `web/src/audio/pitchPipeVoice.t
   engine: 'synth' | 'samples'
   /** Active synth voice — full PitchPipeVoiceConfig or id into piano library */
   synthVoiceId: string
-  masterGain: number
+  overallGain: number
   octaveOffset: number
   sustain: boolean
   voiceLimit: number  // e.g. 12–16
@@ -148,7 +148,7 @@ interface PianoEngine {
   noteOn(midi: number, velocity: number, voiceId: string): void
   noteOff(voiceId: string): void
   allNotesOff(): void
-  setMasterGain(g: number): void
+  setOverallGain(g: number): void
   dispose(): void
 }
 
@@ -219,7 +219,7 @@ Prefer extracting shared form bits (`VoicePartialsEditor.vue` or similar) rather
 - Route + Labs flag + More/Labs links.
 - `PianoKeyboard` multi-touch + mouse.
 - `PartialsPolyEngine` with built-in Mellow voice.
-- Octave shift, master volume, dispose on leave.
+- Octave shift, overall volume, dispose on leave.
 
 **Exit:** Two fingers, two pitches; no stuck notes; no AudioContext leak after repeated visits.
 

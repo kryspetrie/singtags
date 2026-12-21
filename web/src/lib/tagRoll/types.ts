@@ -286,7 +286,7 @@ export type TagRollSwing = {
 
 export type TagRollPartMix = {
   partId: string
-  /** Linear gain 0…1.5 (1 = unity). */
+  /** Mixer fader 0…2 (1 = unity; above 1 soft-knees toward ~1.4× gain). */
   volume: number
   /** Stereo pan −1…+1. */
   pan: number

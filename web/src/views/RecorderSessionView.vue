@@ -16,7 +16,6 @@ import {
   exportSessionZip,
   exportTakeFile,
   shareTakeFile,
-  RECORDER_DOWNLOAD_FORMAT_OPTIONS,
   type RecorderDownloadFormat,
 } from '../download/recorderExport'
 import { canShareFiles } from '../adapters/system/osShare'
@@ -24,7 +23,8 @@ import { tagOpenLocation } from '../lib/tagOpen'
 import RecorderPlayer from '../components/RecorderPlayer.vue'
 import RecorderLiveMonitor from '../components/RecorderLiveMonitor.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
-import LabelPillsInput from '../components/LabelPillsInput.vue'
+import RecorderSessionDetails from '../components/RecorderSessionDetails.vue'
+import RecorderSessionExport from '../components/RecorderSessionExport.vue'
 import RecorderSettingsModal from '../components/RecorderSettingsModal.vue'
 
 const props = defineProps<{ id: string }>()
@@ -721,91 +721,28 @@ onUnmounted(() => {
         </div>
       </details>
 
-      <details class="section card">
-        <summary class="section-summary">Session details</summary>
-        <div class="section-body">
-          <label>
-            Notes
-            <textarea
-              v-model="sessionNotes"
-              rows="3"
-              maxlength="2000"
-              placeholder="Optional notes for this session"
-              @change="saveMeta"
-            />
-          </label>
-          <label>
-            Labels
-            <LabelPillsInput
-              v-model="sessionLabels"
-              placeholder="e.g. warmup, then Enter"
-              aria-label="Session labels"
-              @change="saveMeta"
-            />
-          </label>
-
-          <div class="link-row">
-            <template v-if="currentSession.linkedTag">
-              <button type="button" class="go linkish" @click="openLinkedTag">
-                Open tag: {{ currentSession.linkedTag.title }} (#{{ currentSession.linkedTag.tagId }})
-              </button>
-              <button type="button" class="btn" @click="clearLinked">Unlink</button>
-            </template>
-            <template v-else-if="currentSession.linkedLibrary">
-              <button type="button" class="go linkish" @click="openLinkedLibrary">
-                Open library: {{ currentSession.linkedLibrary.title }}
-              </button>
-              <button type="button" class="btn" @click="clearLinked">Unlink</button>
-            </template>
-            <template v-else>
-              <button type="button" class="btn" @click="openTagPicker">Link to Tag</button>
-              <button
-                v-if="libraryEnabled"
-                type="button"
-                class="btn"
-                @click="openLibraryPicker"
-              >
-                Link to My Library
-              </button>
-            </template>
-          </div>
-          <div v-if="tagPickerOpen" class="picker">
-            <input
-              v-model="tagQuery"
-              type="search"
-              placeholder="Search title or id…"
-              aria-label="Search tags"
-            />
-            <ul v-if="tagHits.length">
-              <li v-for="hit in tagHits" :key="hit.id">
-                <button type="button" @click="linkTag(hit)">
-                  {{ hit.title || `Tag ${hit.id}` }}
-                  <span class="muted">#{{ hit.id }}</span>
-                </button>
-              </li>
-            </ul>
-            <p v-else-if="tagQuery.trim()" class="muted">No matches</p>
-          </div>
-          <div v-if="libraryPickerOpen" class="picker">
-            <input
-              v-model="libraryQuery"
-              type="search"
-              placeholder="Search My Library…"
-              aria-label="Search My Library"
-            />
-            <ul v-if="libraryHits.length">
-              <li v-for="hit in libraryHits" :key="hit.id">
-                <button type="button" @click="linkLibrary(hit)">
-                  {{ hit.title || 'Untitled' }}
-                  <span v-if="hit.arranger" class="muted">{{ hit.arranger }}</span>
-                </button>
-              </li>
-            </ul>
-            <p v-else-if="libraryQuery.trim()" class="muted">No matches</p>
-            <p v-else-if="!localLib.entries.length" class="muted">My Library is empty</p>
-          </div>
-        </div>
-      </details>
+      <RecorderSessionDetails
+        v-model:session-notes="sessionNotes"
+        v-model:session-labels="sessionLabels"
+        v-model:tag-query="tagQuery"
+        v-model:library-query="libraryQuery"
+        :library-enabled="libraryEnabled"
+        :linked-tag="currentSession.linkedTag"
+        :linked-library="currentSession.linkedLibrary"
+        :tag-picker-open="tagPickerOpen"
+        :library-picker-open="libraryPickerOpen"
+        :tag-hits="tagHits"
+        :library-hits="libraryHits"
+        :library-empty="!localLib.entries.length"
+        @save-meta="saveMeta"
+        @open-linked-tag="openLinkedTag"
+        @open-linked-library="openLinkedLibrary"
+        @clear-linked="clearLinked"
+        @open-tag-picker="openTagPicker"
+        @open-library-picker="openLibraryPicker"
+        @link-tag="linkTag"
+        @link-library="linkLibrary"
+      />
 
       <details class="section card" open>
         <summary class="section-summary">Takes</summary>
@@ -870,52 +807,16 @@ onUnmounted(() => {
         </div>
       </details>
 
-      <details class="section card">
-        <summary class="section-summary">Export</summary>
-        <div class="section-body">
-          <p class="hint muted">
-            Original keeps the capture container when there are no edits; otherwise pitch, speed,
-            normalize, and compression from Edit take are baked in. MP3 and M4A always re-encode.
-            Share take opens the phone share sheet when the browser supports it (no download first).
-          </p>
-          <label>
-            Format
-            <select v-model="exportFormat">
-              <option v-for="f in RECORDER_DOWNLOAD_FORMAT_OPTIONS" :key="f.value" :value="f.value">
-                {{ f.label }}
-              </option>
-            </select>
-          </label>
-          <div class="rec-actions">
-            <button
-              v-if="shareTakeAvailable"
-              type="button"
-              class="go"
-              :disabled="!activeTake || busyExport"
-              @click="shareActiveTake"
-            >
-              Share take
-            </button>
-            <button
-              type="button"
-              class="go"
-              :class="{ secondary: shareTakeAvailable }"
-              :disabled="!activeTake || busyExport"
-              @click="exportActiveTake"
-            >
-              Download take
-            </button>
-            <button
-              type="button"
-              class="go secondary"
-              :disabled="!takes.length || busyExport"
-              @click="exportSession"
-            >
-              Download session zip
-            </button>
-          </div>
-        </div>
-      </details>
+      <RecorderSessionExport
+        v-model:export-format="exportFormat"
+        :share-take-available="shareTakeAvailable"
+        :has-active-take="!!activeTake"
+        :has-takes="!!takes.length"
+        :busy-export="busyExport"
+        @share-active-take="shareActiveTake"
+        @export-active-take="exportActiveTake"
+        @export-session="exportSession"
+      />
     </template>
 
     <p v-if="err" class="error" role="alert">{{ err }}</p>

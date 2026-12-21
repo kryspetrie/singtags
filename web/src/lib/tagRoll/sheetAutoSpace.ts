@@ -13,6 +13,7 @@ import {
   SHEET_RAMP_BAND_SCALE_MAX,
   type SheetMeasureLayoutPatch,
 } from './sheetMarkLayout'
+import { sheetTroubleIsWidespread } from './sheetDirtyMeasures'
 import {
   SHEET_SYSTEM_GAP_MAX,
   SHEET_SYSTEM_GAP_MIN,
@@ -52,6 +53,17 @@ function ignoreOverlapPair(a: SheetOverlapBox, b: SheetOverlapBox): boolean {
   if (a.kind === 'chord' && b.kind === 'chord') return true
   // Lyric↔lyric lanes are engraved separately.
   if (a.kind === 'lyric' && b.kind === 'lyric') return true
+  // The solver can only lift chord/expr marks, never lyrics, so pairs it cannot
+  // act on must not count as residual trouble (they made Lilly Marlene's bake
+  // unsatisfiable once lyric boxes joined the collector in b2f0940):
+  //  - lyric↔staff: above-staff syllables sit inside the reserved clearance band
+  //    by design (baseline ≈ staff top − lane clearance, so only the descender
+  //    pokes into the band box).
+  //  - expr↔lyric: the straight-lyric lane lifts syllables above fermata/tempo
+  //    ink (sheetLyricLanes `avoidAboveStaff`); the fermata overlay box is the
+  //    full 48px CSS em, larger than the optical ink the lane dodges.
+  const kinds = new Set([a.kind, b.kind])
+  if (kinds.has('lyric') && (kinds.has('staff') || kinds.has('expr'))) return true
   return false
 }
 
@@ -371,9 +383,8 @@ export function proposeSheetGlobalBaselineFromPressure(
     averageLiftPx?: number
   },
 ): Partial<TagRollViewPrefs> | null {
-  const n = Math.max(1, opts.measureCount)
   // Slightly easier trigger than before: ≥2 bars or ≥15% of the chart.
-  if (opts.troubleCount < Math.max(2, Math.ceil(n * 0.15))) return null
+  if (!sheetTroubleIsWidespread(opts.troubleCount, opts.measureCount)) return null
   if ((opts.averageLiftPx ?? 8) < 4) return null
   const next = nudgeSheetMarkSpacingTowardRecommended(view, { strength: 'mild' })
   const changed =

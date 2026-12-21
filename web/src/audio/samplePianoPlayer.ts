@@ -49,11 +49,11 @@ const VOICE_LIMIT = 16
 
 export class SamplePianoPlayer {
   private ctx: AudioContext | null = null
-  private master: GainNode | null = null
+  private overall: GainNode | null = null
   private keepalive: AudioKeepalive | null = null
   private voices = new Map<string, SampleVoice>()
   private lastDetuneCents = 0
-  private masterGain = 0.85
+  private overallGain = 0.85
   private envelope: TagRollSoundEnvelope = { ...PIANO_PLAY_ENVELOPE }
   private loadError: string | null = null
 
@@ -77,9 +77,9 @@ export class SamplePianoPlayer {
   private ensure(): AudioContext {
     if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = createInteractiveAudioContext()
-      this.master = this.ctx.createGain()
-      this.master.gain.value = this.masterGain
-      this.master.connect(this.ctx.destination)
+      this.overall = this.ctx.createGain()
+      this.overall.gain.value = this.overallGain
+      this.overall.connect(this.ctx.destination)
     }
     return this.ctx
   }
@@ -183,9 +183,9 @@ export class SamplePianoPlayer {
       panner = ctx.createStereoPanner()
       ;(panner as StereoPannerNode).pan.value = clampPan(pan)
       g.connect(panner)
-      panner.connect(this.master!)
+      panner.connect(this.overall!)
     } else {
-      g.connect(this.master!)
+      g.connect(this.overall!)
     }
     const now = ctx.currentTime
     // Skip file pre-roll (~50ms silence in Leethring samples).
@@ -312,7 +312,7 @@ export class SamplePianoPlayer {
     this.keepalive = null
     const ctx = this.ctx
     this.ctx = null
-    this.master = null
+    this.overall = null
     if (ctx) {
       void ctx.close().catch(() => undefined)
     }

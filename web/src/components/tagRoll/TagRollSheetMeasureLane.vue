@@ -18,9 +18,6 @@ import { sheetEngraveLengthTicks } from '../../lib/tagRoll/sheetScore/engraveLen
 import { drawLaneTimeGrid } from '../../lib/tagRoll/laneTimeGrid'
 import {
   cloneSheetMeasureLayoutPatch,
-  measureIndexRange,
-  moveSheetMeasureLayoutBlock,
-  stretchSheetMeasureLayoutMap,
   type SheetMeasureLayoutPatch,
   type SheetMeasureLayoutSection,
 } from '../../lib/tagRoll/sheetMarkLayout'
@@ -45,10 +42,9 @@ import {
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import { useTagRollStore } from '../../stores/tagRoll'
 import TagRollBottomLaneShell from './TagRollBottomLaneShell.vue'
+import { useSheetMeasureLaneGestures } from './useSheetMeasureLaneGestures'
 
 const TRACK_H = 44
-const PLACE_SLOP_PX = 4
-const EDGE_PX = 8
 
 const props = defineProps<{
   project: TagRollProject
@@ -126,38 +122,6 @@ const autoPatchedSet = computed(
 
 const overrideCount = computed(() => sections.value.length)
 
-type PlaceGesture = {
-  kind: 'place'
-  anchor: number
-  start: number
-  end: number
-  pointerId: number
-  originX: number
-  moved: boolean
-}
-type ResizeGesture = {
-  kind: 'resize'
-  edge: 'start' | 'end'
-  fixed: number
-  start: number
-  end: number
-  originStart: number
-  originEnd: number
-  seed: SheetMeasureLayoutPatch
-  pointerId: number
-}
-type MoveGesture = {
-  kind: 'move'
-  grabOffset: number
-  start: number
-  end: number
-  sources: number[]
-  pointerId: number
-}
-
-const liveGesture = ref<PlaceGesture | ResizeGesture | MoveGesture | null>(null)
-const hoverEdge = ref<'start' | 'end' | null>(null)
-
 function setSelected(indices: number[]): void {
   emit(
     'update:selectedIndices',
@@ -176,26 +140,11 @@ function sectionStyle(sec: { start: number; end: number }): Record<string, strin
   }
 }
 
-function measureIndexFromClientX(clientX: number): number {
-  const track = trackEl.value
-  if (!track) return 0
-  const rect = track.getBoundingClientRect()
-  const x = clientX - rect.left + scrollX.value
-  return Math.max(0, Math.min(measureCount.value - 1, Math.floor(x / measureW.value)))
-}
-
-function hitSection(mi: number): SheetMeasureLayoutSection | null {
-  return sections.value.find((s) => mi >= s.start && mi <= s.end) ?? null
-}
-
-function sectionIsSelected(sec: SheetMeasureLayoutSection): boolean {
-  const s = selectedSorted.value
-  if (!s.length) return false
-  return (
-    s[0] === sec.start &&
-    s[s.length - 1] === sec.end &&
-    s.length === sec.end - sec.start + 1
-  )
+function sectionHasTrouble(sec: SheetMeasureLayoutSection): boolean {
+  for (let i = sec.start; i <= sec.end; i++) {
+    if (troubleSet.value.has(i)) return true
+  }
+  return false
 }
 
 function sectionIsAuto(sec: SheetMeasureLayoutSection): boolean {
@@ -206,20 +155,9 @@ function sectionIsAuto(sec: SheetMeasureLayoutSection): boolean {
   return false
 }
 
-function sectionHasTrouble(sec: SheetMeasureLayoutSection): boolean {
-  for (let i = sec.start; i <= sec.end; i++) {
-    if (troubleSet.value.has(i)) return true
-  }
-  return false
-}
-
 function sectionLabel(sec: { start: number; end: number }): string {
   if (sec.start === sec.end) return `m${sec.start + 1}`
   return `m${sec.start + 1}–${sec.end + 1}`
-}
-
-function defaultPlaceSeed(): SheetMeasureLayoutPatch {
-  return { chordOffsetY: 0, exprOffsetY: 0 }
 }
 
 function selectTrouble(): void {
@@ -233,222 +171,35 @@ function autoFixTrouble(): void {
   emit('autoFix', targets.length ? targets : undefined)
 }
 
-function commitPlace(start: number, end: number): void {
-  const lo = Math.min(start, end)
-  const hi = Math.max(start, end)
-  const seed = defaultPlaceSeed()
-  const next = stretchSheetMeasureLayoutMap(
-    props.project.view.sheetMeasureLayout,
-    seed,
-    lo,
-    hi,
-    lo,
-    hi,
-    measureCount.value,
-  )
-  store.replaceSheetMeasureLayout(next)
-  setSelected(measureIndexRange(lo, hi))
-}
+const sheetMeasureLayout = computed(() => props.project.view.sheetMeasureLayout)
 
-function commitResizeFixed(g: ResizeGesture): void {
-  const map = stretchSheetMeasureLayoutMap(
-    props.project.view.sheetMeasureLayout,
-    g.seed,
-    g.originStart,
-    g.originEnd,
-    g.start,
-    g.end,
-    measureCount.value,
-  )
-  store.replaceSheetMeasureLayout(map)
-  setSelected(measureIndexRange(g.start, g.end))
-}
-
-function commitMove(g: MoveGesture): void {
-  const { map, destIndices } = moveSheetMeasureLayoutBlock(
-    props.project.view.sheetMeasureLayout,
-    g.sources,
-    g.start,
-    measureCount.value,
-  )
-  store.replaceSheetMeasureLayout(map)
-  if (destIndices.length) setSelected(destIndices)
-}
-
-function onTrackPointerDown(e: PointerEvent): void {
-  if (e.button !== 0) return
-  const track = trackEl.value
-  if (!track) return
-  e.preventDefault()
-  track.setPointerCapture?.(e.pointerId)
-  focusLane()
-  const mi = measureIndexFromClientX(e.clientX)
-  const hit = hitSection(mi)
-
-  if (hit && sectionIsSelected(hit)) {
-    const x = e.clientX - track.getBoundingClientRect().left + scrollX.value
-    const left = hit.start * measureW.value
-    const right = (hit.end + 1) * measureW.value
-    const edge: 'start' | 'end' | null =
-      x - left <= EDGE_PX ? 'start' : right - x <= EDGE_PX ? 'end' : null
-    if (edge) {
-      store.beginFormatGesture()
-      liveGesture.value = {
-        kind: 'resize',
-        edge,
-        fixed: edge === 'start' ? hit.end : hit.start,
-        start: hit.start,
-        end: hit.end,
-        originStart: hit.start,
-        originEnd: hit.end,
-        seed: { ...hit.patch },
-        pointerId: e.pointerId,
-      }
-      return
-    }
-    store.beginFormatGesture()
-    liveGesture.value = {
-      kind: 'move',
-      grabOffset: mi - hit.start,
-      start: hit.start,
-      end: hit.end,
-      sources: measureIndexRange(hit.start, hit.end),
-      pointerId: e.pointerId,
-    }
-    return
-  }
-
-  if (hit) {
-    setSelected(measureIndexRange(hit.start, hit.end))
-    return
-  }
-
-  store.beginFormatGesture()
-  liveGesture.value = {
-    kind: 'place',
-    anchor: mi,
-    start: mi,
-    end: mi,
-    pointerId: e.pointerId,
-    originX: e.clientX,
-    moved: false,
-  }
-}
-
-function onTrackPointerMove(e: PointerEvent): void {
-  const g = liveGesture.value
-  if (!g || e.pointerId !== g.pointerId) {
-    const mi = measureIndexFromClientX(e.clientX)
-    const hit = hitSection(mi)
-    if (hit && sectionIsSelected(hit) && trackEl.value) {
-      const x = e.clientX - trackEl.value.getBoundingClientRect().left + scrollX.value
-      const left = hit.start * measureW.value
-      const right = (hit.end + 1) * measureW.value
-      hoverEdge.value =
-        x - left <= EDGE_PX ? 'start' : right - x <= EDGE_PX ? 'end' : null
-    } else {
-      hoverEdge.value = null
-    }
-    return
-  }
-
-  const mi = measureIndexFromClientX(e.clientX)
-  if (g.kind === 'place') {
-    if (!g.moved && Math.abs(e.clientX - g.originX) >= PLACE_SLOP_PX) {
-      g.moved = true
-    }
-    g.start = Math.min(g.anchor, mi)
-    g.end = Math.max(g.anchor, mi)
-    liveGesture.value = { ...g }
-    return
-  }
-  if (g.kind === 'resize') {
-    if (g.edge === 'start') {
-      g.start = Math.min(mi, g.fixed)
-      g.end = g.fixed
-    } else {
-      g.end = Math.max(mi, g.fixed)
-      g.start = g.fixed
-    }
-    liveGesture.value = { ...g }
-    setSelected(measureIndexRange(g.start, g.end))
-    return
-  }
-  if (g.kind === 'move') {
-    const span = g.sources.length
-    const destStart = Math.max(
-      0,
-      Math.min(measureCount.value - span, mi - g.grabOffset),
-    )
-    g.start = destStart
-    g.end = destStart + span - 1
-    liveGesture.value = { ...g }
-    setSelected(measureIndexRange(g.start, g.end))
-  }
-}
-
-function onTrackPointerUp(e: PointerEvent): void {
-  const g = liveGesture.value
-  if (!g || e.pointerId !== g.pointerId) return
-  try {
-    if (g.kind === 'place') {
-      commitPlace(g.moved || g.start !== g.end ? g.start : g.anchor, g.moved || g.start !== g.end ? g.end : g.anchor)
-    } else if (g.kind === 'resize') {
-      commitResizeFixed(g)
-    } else if (g.kind === 'move') {
-      commitMove(g)
-    }
-  } finally {
-    liveGesture.value = null
-    hoverEdge.value = null
-    store.endFormatGesture()
-  }
-}
-
-function onTrackPointerCancel(e: PointerEvent): void {
-  const g = liveGesture.value
-  if (!g || g.pointerId !== e.pointerId) return
-  if (g.kind === 'resize') {
-    setSelected(measureIndexRange(g.originStart, g.originEnd))
-  } else if (g.kind === 'move') {
-    const src0 = g.sources[0]
-    const srcN = g.sources[g.sources.length - 1]
-    if (src0 != null && srcN != null) setSelected(measureIndexRange(src0, srcN))
-  } else {
-    setSelected([])
-  }
-  liveGesture.value = null
-  hoverEdge.value = null
-  store.endFormatGesture()
-}
+const {
+  liveGesture,
+  hoverEdge,
+  placePreview,
+  stretchPreview,
+  sectionIsSelected,
+  sectionIsDragging,
+  onTrackPointerDown,
+  onTrackPointerMove,
+  onTrackPointerUp,
+  onTrackPointerCancel,
+} = useSheetMeasureLaneGestures({
+  store,
+  trackEl,
+  scrollX,
+  measureW,
+  measureCount,
+  sheetMeasureLayout,
+  sections,
+  selectedSorted,
+  setSelected,
+  focusLane,
+})
 
 function onTrackScroll(): void {
   scrollX.value = trackEl.value?.scrollLeft ?? 0
   drawGrid()
-}
-
-const placePreview = computed(() => {
-  const g = liveGesture.value
-  if (!g || g.kind !== 'place') return null
-  return { start: g.start, end: g.end }
-})
-
-const stretchPreview = computed(() => {
-  const g = liveGesture.value
-  if (!g || (g.kind !== 'resize' && g.kind !== 'move')) return null
-  return { start: g.start, end: g.end }
-})
-
-function sectionIsDragging(sec: SheetMeasureLayoutSection): boolean {
-  const g = liveGesture.value
-  if (!g) return false
-  if (g.kind === 'resize') {
-    return sec.start === g.originStart && sec.end === g.originEnd
-  }
-  if (g.kind === 'move') {
-    return sec.start === g.sources[0] && sec.end === g.sources[g.sources.length - 1]
-  }
-  return false
 }
 
 function drawGrid(): void {

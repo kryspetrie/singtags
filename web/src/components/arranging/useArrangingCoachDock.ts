@@ -18,7 +18,6 @@ import { cadenceHintForCoachMoment } from '../../domain/arranging/cadenceCoachTi
 import { pcName } from '../../domain/arranging/chords/chords'
 import type { HarmonizeCandidate } from '../../domain/arranging/harmonize'
 import { midiFitsPartBands } from '../../domain/arranging/voicingProfile'
-import { voicingDisplayLabel } from '../../lib/tagRoll/harmonizer/inversionLabel'
 import {
   buildHarmonicMoments,
   momentToMelodyEvent,
@@ -31,15 +30,12 @@ import {
 } from '../../domain/arranging/nextCoachAction'
 import { melodyGapsOutsidePillars } from '../../domain/arranging/pillars'
 import type { ArrangementLint } from '../../domain/arranging/qa'
-import { canApplyFix } from '../../application/arranging/ApplyFix'
-import { whyViewForCandidate } from '../../application/arranging/CandidateWhy'
 import {
   altChipsForMoment,
   candFilterLabels,
   counterpartForMoment,
   filterCandidates,
   groupCandidatesByChord,
-  layerHintForCandidate,
   pickCandidateForAltChip,
   type AltChipDto,
   type CandFilterId,
@@ -48,11 +44,7 @@ import {
 import { makeCoachInsightHear } from '../../application/arranging/coachInsightHear'
 import { createCoachStackHear } from '../../application/arranging/CoachStackHear'
 import {
-  planFillEmptyWithBest,
-} from '../../application/arranging/CoachFillEmpty'
-import {
   countPassingUnderSoftSketch,
-  planResolvePassingUnderSketch,
 } from '../../application/arranging/CoachResolvePassing'
 import { groupIssues } from '../../application/arranging/IssueBoard'
 import { explanationForLint } from '../../application/arranging/ExplainCoach'
@@ -73,13 +65,8 @@ import {
   type SuggestHomeRootSource,
 } from '../../application/arranging/suggestHomeRoot'
 import {
-  absoluteChordLabel,
   type ChordAnalysisSegment,
 } from '../../domain/arranging/chordAnalysisBar'
-import {
-  formatRomanWithAlt,
-  romanForChordDetailed,
-} from '../../domain/arranging/secondaryDominant'
 import { useChordPickLabelMode } from '../../composables/useChordPickLabelMode'
 import {
   coachGhostsForVoicing,
@@ -97,7 +84,6 @@ import {
   filterLintsInRange,
   formatLintMeasureBeatRow,
   lintRowParts,
-  lintStartTick,
   type LintRowParts,
   type TickRange,
 } from '../../lib/arranging/lintsInRange'
@@ -108,6 +94,8 @@ import { TAG_ROLL_DEFAULT_TIME_SIGNATURE, TAG_ROLL_PPQ } from '../../lib/tagRoll
 import { getArrangingServices } from '../../composition/arranging'
 import { useTagRollAudio } from '../../composables/useTagRollAudio'
 import { useCoachCadencePlans } from './useCoachCadencePlans'
+import { createCoachDockCandLabels } from './coachDockCandLabels'
+import { createCoachDockSketchOps } from './coachDockSketchOps'
 import type { CadenceSuggestion } from '../../domain/arranging/cadences'
 import { useArrangementStore } from '../../stores/arrangement'
 import { usePreferencesStore } from '../../stores/preferences'
@@ -1179,179 +1167,44 @@ export function useArrangingCoachDock(
     syncCoachChordPreview()
   }
 
-  function fillEmptyWithBest(): void {
-    const soft = buildSoftSuggestContext()
-    arrStore.setSoftSuggestContext(soft)
-    const cur = arrStore.current
-    if (!cur) return
-    const pathPrefs = prefs.tagRollPathOptimizePrefs
-    const ops = planFillEmptyWithBest({
-      project: cur,
-      moments: moments.value,
-      soft,
-      rankerDeps: services.rankerDeps,
-      idGen: services.idGen,
-      pathWeights: {
-        risk: pathPrefs.risk,
-        cadenceBias: pathPrefs.cadenceBias,
-        taste: pathPrefs.taste ?? 'classic',
-      },
-    })
-    for (const op of ops) {
-      arrStore.setCandidateTarget(op.note)
-      arrStore.applyCandidate(op.candidate)
-    }
-    arrStore.runQa()
-    pushToRoll()
-    if (selectedMoment.value) selectMoment(selectedMoment.value)
-  }
+  const {
+    fillEmptyWithBest,
+    resolvePassingUnderSketch,
+    fixAllSafe,
+    fixItem,
+    cancelPendingKeySuggestion,
+    confirmPendingKeySuggestion,
+    canFix,
+    jumpToLint,
+    learnLint,
+    clearLintDetail,
+  } = createCoachDockSketchOps({
+    arrStore,
+    tagStore,
+    prefs,
+    services,
+    moments,
+    selectedMoment,
+    selectedMel,
+    phase,
+    focusTab,
+    expandedLintId,
+    lintDetail,
+    learnHint,
+    pendingKeySuggestionLint,
+    buildSoftSuggestContext,
+    pushToRoll,
+    selectMoment,
+    emitReleaseInspect: () => emit('releaseInspect'),
+  })
 
-  /** Carve Sketch + realize stacks for Lead that doesn’t fit covering Sketch. */
-  function resolvePassingUnderSketch(): void {
-    const soft = buildSoftSuggestContext()
-    arrStore.setSoftSuggestContext(soft)
-    const cur = arrStore.current
-    if (!cur) return
-    const ops = planResolvePassingUnderSketch({
-      project: cur,
-      soft,
-      rankerDeps: services.rankerDeps,
-      idGen: services.idGen,
-    })
-    for (const op of ops) {
-      arrStore.setCandidateTarget(op.note)
-      arrStore.applyCandidate(op.candidate)
-    }
-    // Carve Tag Studio Sketch (stacks sync via pushToRoll).
-    if (ops.length && tagStore.current) {
-      tagStore.carvePassingSketchSpans(
-        ops.map((op) => ({
-          startTick: op.note.startTick,
-          endTick: op.note.startTick + Math.max(1, op.note.durationTicks),
-          rootPc: op.candidate.rootPc,
-          natureId: op.candidate.natureId,
-        })),
-      )
-    }
-    arrStore.runQa()
-    pushToRoll()
-    if (selectedMoment.value) selectMoment(selectedMoment.value)
-  }
-
-  function fixAllSafe(): void {
-    arrStore.fixAllSafe()
-    pushToRoll()
-  }
-
-  function fixItem(lint: ArrangementLint): void {
-    if (!arrStore.current) return
-    if (lint.ruleId === 'key-suggestion') {
-      pendingKeySuggestionLint.value = lint
-      return
-    }
-    arrStore.fixLint(lint)
-    pushToRoll()
-  }
-
-  function cancelPendingKeySuggestion(): void {
-    pendingKeySuggestionLint.value = null
-  }
-
-  function confirmPendingKeySuggestion(): void {
-    const lint = pendingKeySuggestionLint.value
-    pendingKeySuggestionLint.value = null
-    if (!lint || !arrStore.current) return
-    arrStore.fixLint(lint, { confirmDestructive: true })
-    pushToRoll()
-  }
-
-  function canFix(lint: ArrangementLint): boolean {
-    const p = arrStore.current
-    if (!p) return false
-    return canApplyFix(p, lint, services.fixRegistry)
-  }
-
-  function learnLint(lint: ArrangementLint): void {
-    jumpToLint(lint)
-  }
-
-  function jumpToLint(lint: ArrangementLint): void {
-    const p = arrStore.current
-    if (!p) return
-    arrStore.selectLintTarget(lint)
-    phase.value = 'walk'
-    // Stay on Chords so the moment + ranked suggestions are visible.
-    focusTab.value = 'choose'
-    expandedLintId.value = lint.id
-    lintDetail.value = explanationForLint(lint)
-    learnHint.value = null
-
-    const tick =
-      selectedMel.value?.startTick ??
-      (lint.stackId ? p.stacks.find((s) => s.id === lint.stackId)?.startTick : undefined) ??
-      lintStartTick(lint, p)
-    if (tick == null || !Number.isFinite(tick)) return
-
-    const moment = moments.value.find((m) => m.startTick === tick)
-    if (moment) selectMoment(moment, { syncRoll: false })
-    else emit('releaseInspect')
-    setCoachHighlight({
-      tick,
-      kind: 'issue',
-      projectId: tagStore.current?.id,
-      lintId: lint.id,
-    })
-  }
-
-  function clearLintDetail(): void {
-    expandedLintId.value = null
-    lintDetail.value = null
-  }
-
-  function candNameLabel(c: HarmonizeCandidate): string {
-    const p = arrStore.current
-    return absoluteChordLabel(c.rootPc, c.natureId, preferFlats.value, {
-      tonality: p?.tonality,
-      tonalityMode: p?.tonalityMode ?? 'major',
-    })
-  }
-
-  function candRomanLabel(c: HarmonizeCandidate): string {
-    const p = arrStore.current
-    if (!p) return candNameLabel(c)
-    const detailed = romanForChordDetailed({
-      rootPc: c.rootPc,
-      natureId: c.natureId,
-      tonality: p.tonality,
-      mode: p.tonalityMode ?? 'major',
-      resolvesToRoot: c.nextPillarRoot ?? null,
-    })
-    return formatRomanWithAlt(detailed.roman, detailed.altRoman)
-  }
-
-  function candLabel(c: HarmonizeCandidate): string {
-    return chordLabelMode.value === 'roman' ? candRomanLabel(c) : candNameLabel(c)
-  }
-
-  function candAltLabel(c: HarmonizeCandidate): string {
-    return chordLabelMode.value === 'roman' ? candNameLabel(c) : candRomanLabel(c)
-  }
-
-  function candIdentity(c: HarmonizeCandidate): string {
-    const v = c.voicing?.trim()
-    const bits = [candLabel(c), candAltLabel(c)]
-    if (v) bits.push(voicingDisplayLabel(v))
-    if (c.spread) bits.push('spread')
-    return bits.join(' · ')
-  }
-
-  function whyFor(i: number) {
-    return whyViewForCandidate(filteredCandidates.value[i] ?? candidates.value[i]!)
-  }
-
-  function layerHint(c: HarmonizeCandidate): string {
-    return layerHintForCandidate(c)
-  }
+  const { candLabel, candAltLabel, candIdentity, layerHint, whyFor } = createCoachDockCandLabels({
+    getProject: () => arrStore.current,
+    preferFlats,
+    chordLabelMode,
+    filteredCandidates,
+    candidates,
+  })
 
   function openSketchForPillars(): void {
     // Keep Sketch collapsed — Coach lane + Detect Lock already surface homes.

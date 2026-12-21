@@ -34,41 +34,15 @@ export const BARBERSHOP_CHORDS: BarbershopChordNature[] = [
   { id: 'madd6', name: 'minor with added sixth', notation: 'madd6', offsets: { 1: 0, 3: 3, 5: 7, 6: 9 } },
 ]
 
-/** Voicing strings: bass | bari | lead | tenor chord-tone roles. */
-export const VOICINGS_BY_CHORD: Record<string, string[]> = {
-  major: ['1513', '1531', '1153', '1351', '1355', '3515', '3151', '3155', '5135', '5153', '5351'],
-  seventh: [
-    '5317',
-    '5713',
-    '1537',
-    '1735',
-    '5137',
-    '5731',
-    '1357',
-    '1753',
-    '1375',
-    '1573',
-    '5173',
-    '5371',
-  ],
-  'half-dim': ['5317', '5713', '1537', '1735', '1357', '1753'],
-  aug: ['1153', '1351'],
-  /**
-   * Dom9: omit-root (bass=5) first — Prietto/BAM preference; omit-5 (bass=1) also legal (Rylander).
-   * Include lead-on-5 / lead-on-3 shells so melody on ^5 or ^3 of V7(9) can place without
-   * corrupting chord tones (Bonnie m14 V7(9)/V with Lead on the 5th).
-   */
-  ninth: ['5793', '5397', '1793', '1379', '1759', '5973', '1973', '3759'],
-  sixth: ['1361', '1163', '1365'],
-  maj7: ['1573', '1375'],
-  // Same triad shells as major / MuseScore Barbershop Harmonizer (incl. 3155, 5351).
-  minor: ['1513', '1531', '1153', '1351', '1355', '3515', '3151', '3155', '5135', '5153', '5351'],
-  m7: ['5317', '5713', '1537', '1735', '1357', '1753'],
-  dim7: ['1375', '1735', '3715', '5713'],
-  dim: ['1351'],
-  add9: ['1593', '1395'],
-  madd6: ['1563', '1356', '1653', '1635'],
-}
+/**
+ * Voicing strings: bass | bari | lead | tenor chord-tone roles (see voicingTables.ts).
+ * `VOICINGS_BY_CHORD` is the original (core) set arranging search is tuned on; UI-facing
+ * pickers use `VOICINGS_EXTENDED_BY_CHORD`.
+ */
+export {
+  VOICINGS_CORE_BY_CHORD as VOICINGS_BY_CHORD,
+  VOICINGS_EXTENDED_BY_CHORD,
+} from './voicingTables'
 
 /** Dom9 omit strategy from bass role in the voicing string. */
 export type Dom9Omit = 'omit5' | 'omitRoot' | 'unknown'

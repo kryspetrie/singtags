@@ -25,7 +25,7 @@ export type PitchPipeWaveform = OscillatorType
 export type PitchPipePartial = {
   /** Oscillator waveform. */
   type: PitchPipeWaveform
-  /** Relative mix level before master (0–1 typical). */
+  /** Relative mix level before overall (0–1 typical). */
   gain: number
   /** Offset from the played note in semitones (0 = fundamental). */
   semitones: number
@@ -48,7 +48,7 @@ export type PitchPipeVoiceConfig = {
   label: string
   /** Optional note for whoever wires this into the app. */
   notes?: string
-  masterGain: number
+  overallGain: number
   attackSec: number
   releaseSec: number
   partials: PitchPipePartial[]
@@ -110,8 +110,8 @@ export const MELLOW_PITCH_PIPE_VOICE: PitchPipeVoiceConfig = {
   schema: PITCH_PIPE_VOICE_SCHEMA,
   id: 'mellow',
   label: 'Mellow',
-  notes: 'Built-in default: 40% sawtooth + 60% sine, master 0.3, instant attack, 1s release.',
-  masterGain: 0.3,
+  notes: 'Built-in default: 40% sawtooth + 60% sine, overall 0.3, instant attack, 1s release.',
+  overallGain: 0.3,
   attackSec: 0,
   releaseSec: 1,
   partials: [
@@ -126,8 +126,8 @@ export const BRIGHT_PITCH_PIPE_VOICE: PitchPipeVoiceConfig = {
   schema: PITCH_PIPE_VOICE_SCHEMA,
   id: 'bright',
   label: 'Bright',
-  notes: 'Built-in alternate: 40% square + 60% sine, master 0.3, instant attack, 1s release.',
-  masterGain: 0.3,
+  notes: 'Built-in alternate: 40% square + 60% sine, overall 0.3, instant attack, 1s release.',
+  overallGain: 0.3,
   attackSec: 0,
   releaseSec: 1,
   partials: [
@@ -248,6 +248,13 @@ export function clonePitchPipeVoice(v: PitchPipeVoiceConfig): PitchPipeVoiceConf
   }
 }
 
+/** Read overall gain from a voice export (supports an older export field name). */
+function parseOverallGain(o: Record<string, unknown>): number {
+  if (typeof o.overallGain === 'number') return o.overallGain
+  const legacy = o['masterGain']
+  return typeof legacy === 'number' ? legacy : 0.3
+}
+
 /** Slug id from a display label (lab saves / exports). */
 export function slugifyPitchPipeVoiceLabel(label: string): string {
   const slug = label
@@ -288,7 +295,7 @@ export function parsePitchPipeVoice(raw: unknown): PitchPipeVoiceConfig | null {
     id,
     label,
     notes: typeof o.notes === 'string' && o.notes.trim() ? o.notes.trim().slice(0, 500) : undefined,
-    masterGain: clamp(typeof o.masterGain === 'number' ? o.masterGain : 0.3, 0.01, 1),
+    overallGain: clamp(parseOverallGain(o), 0.01, 1),
     attackSec: clamp(typeof o.attackSec === 'number' ? o.attackSec : 0, 0, 2),
     releaseSec: clamp(typeof o.releaseSec === 'number' ? o.releaseSec : 1, 0.02, 4),
     partials,

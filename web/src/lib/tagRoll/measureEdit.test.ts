@@ -113,7 +113,7 @@ describe('measureEdit', () => {
     expect(n.durationTicks).toBe(100 + m)
   })
 
-  it('deletes before/after the cursor measure and shifts later content', () => {
+  it('deletes the bar before or after the cursor bar and keeps the cursor bar', () => {
     let p = createEmptyTagRollProject({ title: 't' })
     const m = TAG_ROLL_PPQ * 4
     const partId = p.parts[0]!.id
@@ -130,9 +130,10 @@ describe('measureEdit', () => {
 
     const delBefore = deleteProjectMeasure(p, m + 10, 'before')
     expect(delBefore.lengthTicks).toBe(m * 2)
-    expect(delBefore.notes.map((n) => n.id)).toEqual(['a', 'c'])
+    expect(delBefore.notes.map((n) => n.id)).toEqual(['b', 'c'])
+    expect(delBefore.notes.find((n) => n.id === 'b')!.startTick).toBe(0)
     expect(delBefore.notes.find((n) => n.id === 'c')!.startTick).toBe(m)
-    expect(delBefore.view.playheadTick).toBe(m)
+    expect(delBefore.view.playheadTick).toBe(10)
 
     const delAfter = deleteProjectMeasure(p, m + 10, 'after')
     expect(delAfter.lengthTicks).toBe(m * 2)
@@ -140,13 +141,52 @@ describe('measureEdit', () => {
     expect(delAfter.view.playheadTick).toBe(m + 10)
   })
 
-  it('refuses delete when it would leave zero measures or past the end', () => {
-    const p = {
+  it('refuses delete before the first bar, after the last bar, or with one measure', () => {
+    const one = {
       ...createEmptyTagRollProject({ title: 't' }),
       lengthTicks: TAG_ROLL_PPQ * 4,
     }
-    expect(canDeleteProjectMeasure(p, 0, 'before')).toBe(false)
-    expect(canDeleteProjectMeasure(p, 0, 'after')).toBe(false)
-    expect(deleteProjectMeasure(p, 0, 'before')).toBe(p)
+    expect(canDeleteProjectMeasure(one, 0, 'before')).toBe(false)
+    expect(canDeleteProjectMeasure(one, 0, 'after')).toBe(false)
+    expect(deleteProjectMeasure(one, 0, 'before')).toBe(one)
+
+    const m = TAG_ROLL_PPQ * 4
+    const three = {
+      ...createEmptyTagRollProject({ title: 't' }),
+      lengthTicks: m * 3,
+    }
+    expect(canDeleteProjectMeasure(three, 10, 'before')).toBe(false)
+    expect(canDeleteProjectMeasure(three, 10, 'after')).toBe(true)
+    expect(canDeleteProjectMeasure(three, m * 2 + 10, 'before')).toBe(true)
+    expect(canDeleteProjectMeasure(three, m * 2 + 10, 'after')).toBe(false)
+    expect(canDeleteProjectMeasure(three, 0, 'before')).toBe(false)
+    expect(canDeleteProjectMeasure(three, 0, 'after')).toBe(true)
+    expect(canDeleteProjectMeasure(three, m * 2, 'after')).toBe(true)
+  })
+
+  it('on a barline, deletes the prior measure or the measure that starts there', () => {
+    let p = createEmptyTagRollProject({ title: 't' })
+    const m = TAG_ROLL_PPQ * 4
+    const partId = p.parts[0]!.id
+    p = {
+      ...p,
+      lengthTicks: m * 3,
+      notes: [
+        { id: 'a', partId, midi: 60, startTick: 0, durationTicks: 100 },
+        { id: 'b', partId, midi: 62, startTick: m, durationTicks: 100 },
+        { id: 'c', partId, midi: 64, startTick: m * 2, durationTicks: 100 },
+      ],
+      view: { ...p.view, playheadTick: m },
+    }
+
+    const delBefore = deleteProjectMeasure(p, m, 'before')
+    expect(delBefore.notes.map((n) => n.id)).toEqual(['b', 'c'])
+    expect(delBefore.notes.find((n) => n.id === 'b')!.startTick).toBe(0)
+    expect(delBefore.view.playheadTick).toBe(0)
+
+    const delAfter = deleteProjectMeasure(p, m, 'after')
+    expect(delAfter.notes.map((n) => n.id)).toEqual(['a', 'c'])
+    expect(delAfter.notes.find((n) => n.id === 'c')!.startTick).toBe(m)
+    expect(delAfter.view.playheadTick).toBe(m)
   })
 })

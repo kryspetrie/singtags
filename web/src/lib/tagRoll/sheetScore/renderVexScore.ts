@@ -2,16 +2,6 @@
  * Render Tag Studio sheet via VexFlow (Bravura) — continuous horizontal systems.
  */
 import {
-  BarlineType,
-  Factory,
-  StaveModifierPosition,
-  StaveNote,
-  StaveText,
-  Voice,
-  VexFlow,
-  type Stave,
-} from 'vexflow'
-import {
   normalizeSheetMusicFont,
   normalizeSheetTextFont,
   vexMusicFontName,
@@ -39,7 +29,7 @@ import {
   sheetPageWidthPx,
 } from '../sheetPage'
 import { isRampStickyMarker, measureTicks } from '../tempoMap'
-import { melodyPartAtTick, resolveMelodyPasses } from '../melodyPass'
+import { melodyPartAtTick } from '../melodyPass'
 import type {
   TagRollProject,
   TagRollSheetLayout,
@@ -67,172 +57,36 @@ import {
   contentSizedMeasureBodyPx,
   scaledEqualMeasureBodyPx,
 } from './measureWidth'
+import { buildSheetRhythm } from './rhythmLayout'
+import { estimatePartNameGutterPx } from './sheetPartNames'
 import {
-  noteOccupantsFromEvents,
-  type RestOccupant,
-} from './restPlacement'
-import { buildSheetRhythm, type SheetRhythmEvent } from './rhythmLayout'
-import { staffCrossoverNoteIds } from './sheetCrossover'
-import {
-  estimatePartNameGutterPx,
-  partNameLineStepPx,
-  partNameStackShiftYs,
-} from './sheetPartNames'
-import {
-  applyAnnotationLyricWeightStyle,
-  drawStraightLyricLanes,
   sheetLyricSystemPads,
   staveGapSpaces,
   straightLyricStaveGapExtra,
-  type StraightLyricLaidOut,
 } from './sheetLyricLanes'
-import {
-  SHEET_FERMATA_ABOVE_STAFF_PX,
-  SHEET_FERMATA_AVOID_INK_EM,
-  SHEET_FERMATA_MARK_HEIGHT_PX,
-  type SheetFermataAnchor,
-} from '../sheetChordMarks'
-import {
-  collectFermataAnchorsUnit,
-  fermataAvoidBoxUnit,
-  scaleFermataAnchors,
-} from './sheetFermataAnchors'
 import type { SheetMarkLayoutOffset } from '../sheetMarkLayout'
-import {
-  collectRestLaidOut,
-  type RestLaidOut,
-  type SheetRestLayout,
-} from '../sheetRestMarks'
-import { beamNotes, clefSpec, eventsInMeasure } from './vexScoreEngrave'
+import type { SheetRestLayout } from '../sheetRestMarks'
+import { eventsInMeasure } from './vexScoreEngrave'
 import {
   resolveSheetPickupStartTick,
   sheetMeasureTickRange,
 } from '../sheetPickup'
-import { finishVexScoreGeometry } from './vexScoreGeometry'
-import {
-  type SheetTieAnchor,
-  type SheetTieCreated,
-} from './sheetRhythmMarks'
-import { withMultiVoiceRestsKeptVisible } from './sheetMultiVoiceRests'
 import { clampSheetStemLength } from './sheetStemLength'
-import {
-  applySvgSizeScale,
-  drawCrossoverMarks,
-  drawMelodyHandoffLines,
-  stampSheetPartIdsOnNotes,
-} from './sheetScoreOverlays'
 import { SHEET_RAMP_BAND } from './types'
+import { ensureVexFonts } from './vexScoreFonts'
 import {
-  buildVoiceNotes,
-  fillMeasureIfEmpty,
-  vexNoteClef,
-  type PlacedTickable,
-} from './sheetVoiceNotes'
-import {
-  applySheetAccidentals,
-  preferFlatsAtTick,
-  sheetKeySpecAtTick,
-} from './sheetAccidentals'
-import { applyOpposingVoiceOffsets } from './sheetNoteCollision'
-import { spellWrittenMidi } from './sheetPitchSpelling'
-import { attachSheetTuplets } from './sheetTuplets'
+  engraveVexScoreSystems,
+  type VexScorePlace,
+} from './engraveVexScoreSystems'
+import type { VexScoreLayoutResult, VexScorePageGeom } from './vexScoreLayoutTypes'
 
-export type VexScoreMeasureGeom = {
-  measureIndex: number
-  startTick: number
-  endTick: number
-  /** Left edge of the measure system (includes clef gutter on m0). */
-  x: number
-  /** Top of this measure's system (0 for single-system layouts). */
-  y: number
-  width: number
-  systemIndex: number
-  /** Left edge of the engraved note area (after clef / time / key). */
-  noteStartX: number
-  /** Right edge of the engraved note area (before barline padding). */
-  noteEndX: number
-}
+export type {
+  VexScoreMeasureGeom,
+  VexScorePageGeom,
+  VexScoreLayoutResult,
+} from './vexScoreLayoutTypes'
 
-export type VexScorePageGeom = {
-  /** 0-based page index. */
-  index: number
-  /** Top Y of this page frame in the canvas. */
-  y: number
-  /** Page frame width (px). */
-  width: number
-  /** Page frame height (px). */
-  height: number
-}
-
-export type VexScoreLayoutResult = {
-  width: number
-  height: number
-  /** Y offset where the top staff begins (below expression band). */
-  contentOriginY: number
-  /** Content x of tick 0 (after left padding). */
-  contentOriginX: number
-  /** Approximate height of one system row (for page playhead). */
-  systemBodyHeight: number
-  /**
-   * Unified Size factor applied as true SVG scale (notes, stems, barlines, clefs…).
-   * HTML overlays (title, expressions) should use the same factor.
-   */
-  sizeScale: number
-  /** Applied page/strip margins in px (authoritative inch→dpi conversion). */
-  marginsPx: {
-    left: number
-    right: number
-    top: number
-    bottom: number
-  }
-  measures: VexScoreMeasureGeom[]
-  /** Screen px above each system's staff top used by chord marks (rit. / accel. stack above). */
-  chordClearanceBySystem: number[]
-  /** Page frames (empty when continuous). */
-  pages: VexScorePageGeom[]
-  /** Map musical tick → x in the rendered SVG content. */
-  tickToX: (tick: number) => number
-  /** Map musical tick → content point (page layout uses y). */
-  tickToPoint: (tick: number) => { x: number; y: number }
-  /**
-   * Straight-lane syllables in unit space (pre–size scale), for Edit-layout
-   * hit targets. Empty when lyrics off or annotation mode.
-   */
-  lyricLaidOut: StraightLyricLaidOut[]
-  /** Rests in unit space (pre–SVG size scale) for Edit-layout hit targets. */
-  restLaidOut: RestLaidOut[]
-  /**
-   * Fermata stem tip anchors in paint space (matches tickToPoint scale).
-   * Overlay top = stemTopY − hairline; x centers on the note.
-   */
-  fermataAnchors: SheetFermataAnchor[]
-  /** Inverse hit-test for playhead scrub. */
-  pointToTick: (x: number, y: number) => number
-}
-
-let fontsKey: string | null = null
-let fontsReady: Promise<void> | null = null
-
-export function ensureVexFonts(music = 'Bravura', text = 'Academico'): Promise<void> {
-  const key = `${music}|${text}`
-  if (fontsReady && fontsKey === key) return fontsReady
-  fontsKey = key
-  fontsReady = (async () => {
-    const { configureSheetFontHost, ensureSheetTextCssFontFaces } = await import(
-      '../sheetFontAssets'
-    )
-    const { sheetTextFontIdFromVexName } = await import('../sheetFonts')
-    configureSheetFontHost()
-    // happy-dom / some test envs lack FontFace — still set module fonts.
-    if (typeof FontFace !== 'undefined') {
-      await VexFlow.loadFonts(music, text)
-      // HTML overlays + lyric weight need Format text faces as CSS FontFaces.
-      await ensureSheetTextCssFontFaces(sheetTextFontIdFromVexName(text))
-    }
-    VexFlow.setFonts(music, text)
-  })()
-  return fontsReady
-}
+export { ensureVexFonts } from './vexScoreFonts'
 
 /**
  * Extra air between packed systems at System rows = 100%.
@@ -568,15 +422,7 @@ export async function renderVexSheetScore(opts: {
     measureBodies.push(body)
   }
 
-  type Place = {
-    mi: number
-    x: number
-    y: number
-    systemIndex: number
-    pageIndex: number
-    width: number
-  }
-  const places: Place[] = []
+  const places: VexScorePlace[] = []
   const pageMode = sheetLayout === 'page'
   const contentWidth = pageMode
     ? Math.max(
@@ -700,325 +546,55 @@ export async function renderVexSheetScore(opts: {
     ? Math.ceil(pages[pageCount - 1]!.y + pageH)
     : Math.ceil(yCursor + systemBodyHeight + bottomPad)
 
-  if (!host.id) host.id = `vex-sheet-${Math.random().toString(36).slice(2, 10)}`
-  const factory = new Factory({
-    renderer: { elementId: host.id, width: totalWidth, height: totalHeight },
-    stave: { space: linePx },
+  return engraveVexScoreSystems({
+    host,
+    project,
+    places,
+    pages,
+    assignment,
+    events,
+    mLen,
+    lengthTicks,
+    pickupStartTick,
+    leftPad,
+    rightPad,
+    topPad,
+    bottomPad,
+    staveGap,
+    ppq,
+    linePx,
+    ts,
+    measureCount,
+    totalWidth,
+    totalHeight,
+    sizeScale,
+    pageMode,
+    headerBandPx,
+    scoreTopPad,
+    systemBodyHeight,
+    chordClearance,
+    systemCount,
+    showPartNames,
+    partNameFontPx,
+    partNameGapEm,
+    partNameOffsetY,
+    textId,
+    staffLineWidth,
+    showLyrics,
+    straightLyrics,
+    noteColors,
+    showCrossoverMarks,
+    lyricFontPx,
+    lyricOffsets,
+    lyricPartOn,
+    stemLength,
+    lyricWeightAnn,
+    lyricWeightCss,
+    lyricWeightStroke,
+    lyricDodgeGap: opts.lyricDodgeGap,
+    lyricBackshift: opts.lyricBackshift,
+    lyricMarkLayouts: opts.lyricMarkLayouts,
+    restLayouts: opts.restLayouts,
+    chordDetectSegments: opts.chordDetectSegments,
   })
-
-  const measures: VexScoreMeasureGeom[] = []
-  /** Top stave per measure — used after draw for note-area bounds. */
-  const topStaves: Stave[] = []
-  /** Engraved tickables with musical start ticks (for playhead anchoring). */
-  const placedByMeasure: PlacedTickable[][] = []
-  /** Open tie starts awaiting a stop (across measures). */
-  const openTies = new Map<string, SheetTieAnchor>()
-  /** Lyric melisma "_" across barline-tied continuations (keyed like openTies). */
-  const lyricTieMelisma = new Map<string, boolean>()
-  /** Drawn ties — stamped with part id after SVG paint for mute greying. */
-  const createdTies: SheetTieCreated[] = []
-  /** Last key signature drawn on each system (accidentals follow the printed key). */
-  const printedKeyBySystem = new Map<number, string>()
-
-  for (const pl of places) {
-    const mi = pl.mi
-    const { startTick, endTick } = sheetMeasureTickRange(
-      mi,
-      mLen,
-      lengthTicks,
-      pickupStartTick,
-    )
-    const inMeas = eventsInMeasure(events, startTick, endTick)
-    const thisWidth = pl.width
-    const musicalKey = sheetKeySpecAtTick(project, startTick)
-    const prevPrinted = printedKeyBySystem.get(pl.systemIndex)
-    const systemStart = pl.x === leftPad
-    const keyChangedMidSystem = !systemStart && prevPrinted != null && prevPrinted !== musicalKey
-    // Print key at system start, or mid-system when the marker changes.
-    if (systemStart || keyChangedMidSystem || prevPrinted == null) {
-      printedKeyBySystem.set(pl.systemIndex, musicalKey)
-    }
-    const printedKey = printedKeyBySystem.get(pl.systemIndex) ?? musicalKey
-    const drawKeySig = systemStart || keyChangedMidSystem
-    const system = factory.System({
-      x: pl.x,
-      y: pl.y,
-      width: thisWidth,
-      spaceBetweenStaves: staveGap,
-    })
-
-    const staveRefs: Stave[] = []
-    const placedHere: PlacedTickable[] = []
-    const measureBeats = Math.max(
-      1,
-      Math.round(((endTick - startTick) / ppq) * (project.timeSignature.denominator / 4)),
-    )
-    for (const staff of assignment.staves) {
-      const noteClef = vexNoteClef(staff.clef)
-      const voices = []
-      const staffPartIds = new Set(staff.voices.map((v) => v.partId))
-      const staffEvents = inMeas.filter((e) => staffPartIds.has(e.partId))
-      /** Rests placed so far on this staff (later voices dodge earlier ones). */
-      const placedRests: RestOccupant[] = []
-      const flatsAt = (tick: number) => preferFlatsAtTick(project, tick)
-      const spellAt = (writtenMidi: number, tick: number) =>
-        spellWrittenMidi(writtenMidi, project, tick, opts.chordDetectSegments)
-      const voiceBuilt: {
-        slotEvents: SheetRhythmEvent[]
-        notes: StaveNote[]
-        voiceNum: 1 | 2
-      }[] = []
-      for (const slot of staff.voices) {
-        const slotEvents = staffEvents.filter((e) => e.partId === slot.partId)
-        const exclude = new Set([slot.partId])
-        const noteOcc = noteOccupantsFromEvents(
-          staffEvents, exclude, project.clefFamily, staff.kind, flatsAt(startTick),
-        )
-        const restOccupants = [...noteOcc, ...placedRests]
-        let notes = buildVoiceNotes(
-          factory,
-          slotEvents,
-          staff,
-          project.clefFamily,
-          flatsAt,
-          slot.voice === 1,
-          showLyrics,
-          straightLyrics,
-          restOccupants,
-          placedRests,
-          placedHere,
-          noteColors,
-          lyricFontPx,
-          lyricOffsets,
-          lyricPartOn,
-          stemLength,
-          slot.voice,
-          openTies,
-          spellAt,
-          pl.systemIndex,
-          lyricWeightAnn,
-          opts.restLayouts,
-          createdTies,
-          lyricTieMelisma,
-        )
-        notes = fillMeasureIfEmpty(
-          factory,
-          notes,
-          endTick - startTick,
-          startTick,
-          ppq,
-          noteClef,
-          slot.voice === 1,
-          [...noteOcc, ...placedRests],
-          placedRests,
-          placedHere,
-          { partId: slot.partId, restLayouts: opts.restLayouts },
-        )
-        voiceBuilt.push({ slotEvents, notes, voiceNum: slot.voice })
-      }
-      const v1 = voiceBuilt.find((v) => v.voiceNum === 1)
-      const v2 = voiceBuilt.find((v) => v.voiceNum === 2)
-      if (v1 && v2 && v1.slotEvents.length && v2.slotEvents.length) {
-        applyOpposingVoiceOffsets({
-          v1Events: v1.slotEvents,
-          v1Notes: v1.notes,
-          v2Events: v2.slotEvents,
-          v2Notes: v2.notes,
-          clefFamily: project.clefFamily,
-          staffKind: staff.kind,
-          preferFlats: flatsAt(startTick),
-        })
-      }
-      for (const built of voiceBuilt) {
-        beamNotes(factory, built.notes, built.slotEvents)
-        attachSheetTuplets(factory, built.notes, built.slotEvents)
-        const voice = factory
-          .Voice({
-            time: {
-              numBeats: measureBeats,
-              beatValue: project.timeSignature.denominator,
-            },
-          })
-          // SOFT only as fallback when tick sum drifts; prefer exact fill from rhythmLayout.
-          .setMode(Voice.Mode.SOFT)
-          .addTickables(built.notes)
-        voices.push(voice)
-      }
-      if (!voices.length) {
-        const notes = fillMeasureIfEmpty(
-          factory, [], endTick - startTick, startTick, ppq, noteClef, true, [], placedRests, placedHere,
-          { restLayouts: opts.restLayouts },
-        )
-        voices.push(
-          factory
-            .Voice({
-              time: {
-                numBeats: measureBeats,
-                beatValue: project.timeSignature.denominator,
-              },
-            })
-            .setMode(Voice.Mode.SOFT)
-            .addTickables(notes),
-        )
-      }
-      applySheetAccidentals(voices, printedKey)
-
-      // Lyric / stem room lives in `spaceBetweenStaves` (staveGap). Do not also
-      // set spaceBelow — toggling lyrics used to zero it and collapse the grand staff.
-      const stave = system.addStave({ voices })
-      stave.setStyle({ ...stave.getStyle(), lineWidth: staffLineWidth, strokeStyle: '#000000' })
-      // Part names once, on the first system only — one StaveText per voice,
-      // stacked with a font-based line step (VexFlow has no newline).
-      // LEFT already sits at staveX − width − 24; keep a small positive shiftX
-      // so long labels never push past the SVG’s left edge.
-      if (showPartNames && pl.systemIndex === 0 && systemStart) {
-        const names = staff.labels.map((s) => s.trim()).filter(Boolean)
-        if (names.length) {
-          const lineStep = partNameLineStepPx(partNameFontPx, partNameGapEm)
-          const shifts = partNameStackShiftYs(
-            names.length,
-            lineStep,
-            partNameOffsetY,
-          )
-          const family = vexTextFontName(textId)
-          names.forEach((name, i) => {
-            const st = new StaveText(name, StaveModifierPosition.LEFT, {
-              shiftX: 4,
-              shiftY: shifts[i] ?? 0,
-            })
-            st.setFont(family, `${Math.max(8, Math.round(partNameFontPx))}px`)
-            stave.addModifier(st)
-          })
-        }
-      }
-      staveRefs.push(stave)
-      if (systemStart) {
-        const c = clefSpec(staff.clef)
-        if (c.annotation) stave.addClef(c.clef, undefined, c.annotation)
-        else stave.addClef(c.clef)
-        stave.addKeySignature(printedKey)
-        if (mi === 0) stave.addTimeSignature(ts)
-      } else if (drawKeySig) {
-        stave.addKeySignature(printedKey)
-      }
-      // Final measure: terminal (thin + thick) barline.
-      if (mi === measureCount - 1) {
-        stave.setEndBarType(BarlineType.END)
-      }
-    }
-
-    // System bracket + left bar at each system start.
-    if (
-      pl.x === leftPad &&
-      staveRefs.length >= 2 &&
-      assignment.staves[0]?.kind === 'upper'
-    ) {
-      factory.StaveConnector({
-        topStave: staveRefs[0]!,
-        bottomStave: staveRefs[1]!,
-        type: 'bracket',
-      })
-      factory.StaveConnector({
-        topStave: staveRefs[0]!,
-        bottomStave: staveRefs[1]!,
-        type: 'singleLeft',
-      })
-    }
-
-    topStaves.push(staveRefs[0]!)
-    placedByMeasure.push(placedHere)
-    measures.push({
-      measureIndex: mi,
-      startTick,
-      endTick,
-      x: pl.x,
-      y: pl.y,
-      systemIndex: pl.systemIndex,
-      width: thisWidth,
-      // Filled after draw() once VexFlow has laid out the note area.
-      noteStartX: pl.x,
-      noteEndX: pl.x + thisWidth,
-    })
-  }
-
-  // Keep both same-staff rests visible (VexFlow otherwise hides the lower one).
-  withMultiVoiceRestsKeptVisible(() => {
-    factory.draw()
-  })
-  const placedFlat = placedByMeasure.flat()
-  // Straight lyric lanes under notes; HTML chord/expr overlays stay on top.
-  // Fermatas hug stem tips — lift colliding above-staff syllables over them.
-  const fermataTicks = (project.expressions ?? [])
-    .filter((ex) => ex.kind === 'fermata')
-    .map((ex) => ex.tick)
-  const fermataAnchorsUnit = collectFermataAnchorsUnit(placedFlat, fermataTicks)
-  const anchoredTicks = new Set(fermataAnchorsUnit.map((a) => a.tick))
-  const avoidInkUnit = SHEET_FERMATA_MARK_HEIGHT_PX * SHEET_FERMATA_AVOID_INK_EM
-  const fermataAvoid = [
-    ...fermataAnchorsUnit.map((a) => fermataAvoidBoxUnit(a, avoidInkUnit)),
-    ...fermataTicks
-      .filter((tick) => !anchoredTicks.has(tick))
-      .map((tick) => {
-        const m =
-          measures.find((g) => tick >= g.startTick && tick < g.endTick) ??
-          measures.find((g) => tick === g.endTick) ??
-          measures[measures.length - 1]
-        if (!m) return null
-        const span = Math.max(1, m.endTick - m.startTick)
-        const u = (tick - m.startTick) / span
-        const x = m.noteStartX + u * Math.max(1, m.noteEndX - m.noteStartX)
-        const top = m.y - SHEET_FERMATA_ABOVE_STAFF_PX
-        const halfW = 24
-        return {
-          left: x - halfW,
-          right: x + halfW,
-          top,
-          bottom: top + avoidInkUnit,
-        }
-      })
-      .filter((b): b is NonNullable<typeof b> => b != null),
-  ]
-  let lyricLaidOut: StraightLyricLaidOut[] = []
-  if (straightLyrics) {
-    lyricLaidOut = drawStraightLyricLanes(host, placedFlat, {
-      fontPx: lyricFontPx,
-      linePx,
-      stemLength,
-      fontFamily: vexTextFontName(textId),
-      fontWeight: lyricWeightCss,
-      weightStrokePx: lyricWeightStroke,
-      offsets: lyricOffsets,
-      partVisible: lyricPartOn,
-      dodgeGapEm: opts.lyricDodgeGap ?? 1,
-      maxBackshiftEm: opts.lyricBackshift ?? 1,
-      markLayouts: opts.lyricMarkLayouts,
-      sizeScale,
-      avoidAboveStaff: fermataAvoid,
-    })
-  } else if (showLyrics) {
-    applyAnnotationLyricWeightStyle(host, {
-      fontPx: lyricFontPx,
-      fontWeight: lyricWeightCss,
-      weightStrokePx: lyricWeightStroke,
-    })
-  }
-  const restLaidOut = collectRestLaidOut(placedFlat)
-  drawMelodyHandoffLines(host, placedFlat, resolveMelodyPasses(project))
-  if (showCrossoverMarks) {
-    drawCrossoverMarks(host, placedFlat, staffCrossoverNoteIds(project.notes, project.parts))
-  }
-  stampSheetPartIdsOnNotes(placedFlat, createdTies)
-  applySvgSizeScale(host, totalWidth, totalHeight, sizeScale)
-
-  return {
-    ...finishVexScoreGeometry({
-      measures, pages, topStaves, placedByMeasure, sizeScale, totalWidth, totalHeight,
-      pageMode, headerBandPx, scoreTopPad, leftPad, rightPad, topPad, bottomPad,
-      systemBodyHeight, chordClearance, lengthTicks, systemCount,
-    }),
-    lyricLaidOut,
-    restLaidOut,
-    fermataAnchors: scaleFermataAnchors(fermataAnchorsUnit, sizeScale),
-  }
-
 }

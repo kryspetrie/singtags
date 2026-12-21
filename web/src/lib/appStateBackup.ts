@@ -45,7 +45,7 @@ export const APP_STATE_LOCAL_KEYS = [
   'singtags.labs.audioRecorder.enabled.v1',
   'singtags.labs.singTogether.enabled.v1',
   'singtags.labs.arranging.enabled.v1',
-  /** Labs Google Drive sync master switch (Phase 2+). */
+  /** Labs Google Drive sync enable switch (Phase 2+). */
   'singtags.labs.driveSync.enabled.v1',
   // Song-cache prefs (`singtags.drive.cache.{sheets,audio}.enabled.v1`) stay device-local —
   // each browser chooses whether to download sheets/tracks (from Drive or S3). Do not sync.
@@ -86,13 +86,17 @@ export const APP_STATE_LOCAL_KEYS = [
   'singtags.labs.tagStudio.cellH.v1',
   'singtags.labs.tagRoll.metronomeSound.v1',
   'singtags.labs.tagRoll.metronomeVolume.v1',
+  'singtags.labs.tagRoll.overallVolume.v1',
+  'singtags.labs.tagRoll.mixNormalize.v1',
   'singtags.labs.tagRoll.soundfontFavorites.v1',
   'singtags.labs.tagRoll.expressionLaneCollapsed.v1',
   'singtags.labs.tagRoll.coachLaneCollapsed.v1',
   'singtags.labs.tagRoll.betaFeatures.v1',
   'singtags.labs.tagRoll.noteEntryDockCollapsed.v1',
+  'singtags.labs.tagRoll.chordWalkDockCollapsed.v1',
   'singtags.labs.tagRoll.coachGuidedStep.v1',
   'singtags.labs.tagRoll.chordWalkAutoAdvance.v1',
+  'singtags.labs.tagRoll.chordWalkHear.v1',
   'singtags.labs.tagRoll.voicingRangesOpen.v1',
   'singtags.labs.tagRoll.voicingRangeFilter.v1',
   'singtags.labs.tagRoll.pathOptimize.v1',

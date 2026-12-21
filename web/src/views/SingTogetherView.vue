@@ -38,10 +38,16 @@ import {
   type RepertoireSong,
   type Voicing,
 } from '../lib/singTogether/types'
+import { localLibraryKeyLabel } from '../types/localLibrary'
 import {
-  LOCAL_LIBRARY_KEY_OPTIONS,
-  localLibraryKeyLabel,
-} from '../types/localLibrary'
+  keyOptionsFor,
+  songAkaLabel,
+  songCanPitch,
+  songKeyLabel,
+  songNeedsDetails,
+  songPartMetaItems,
+  songVoicingLabel,
+} from '../lib/singTogether/songRowLabels'
 import type { QrDecodeResult } from '../lib/qrDecode'
 import { tagOpenLocation } from '../lib/tagOpen'
 import { navigateToLocalEntry } from '../lib/localDocOpen'
@@ -57,8 +63,7 @@ import PitchControls from '../components/PitchControls.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import InfoTips from '../components/InfoTips.vue'
 import CustomCollectionMark from '../components/CustomCollectionMark.vue'
-import { readIsNarrowViewport, syncNarrowViewportDataset } from '../lib/narrowViewport'
-import { visualPxToLayoutPx } from '../lib/uiScale'
+import { useLongPressSelect } from '../composables/useLongPressSelect'
 import { useSortableListDrag } from '../composables/useSortableListDrag'
 import { useTwoRowStripPaging } from '../composables/useTwoRowStripPaging'
 import { useSingTogetherStore } from '../stores/singTogether'
@@ -105,88 +110,19 @@ const displayNameEl = ref<HTMLInputElement | null>(null)
 const quickAddOpen = ref(false)
 
 /** Multi-select (Local Library / Recent pattern). */
-const selectedIds = ref<Set<string>>(new Set())
-const selectMode = ref(false)
-const isNarrow = ref(readIsNarrowViewport())
-const NARROW_SELECT_MQ = '(max-width: 639px)'
-const LONG_PRESS_MS = 450
-const LONG_PRESS_MOVE_PX = 10
-let narrowMq: MediaQueryList | null = null
-let longPressTimer: ReturnType<typeof setTimeout> | null = null
-let longPressId: string | null = null
-let longPressX = 0
-let longPressY = 0
-let suppressRowClick = false
+const {
+  selectedIds,
+  selectMode,
+  showRowSelect,
+  clearSelection,
+  toggleSelect,
+  onRowPointerDown,
+  onRowPointerMove,
+  onRowPointerEnd,
+  onRowClickCapture,
+  pruneSelection,
+} = useLongPressSelect<string>()
 
-const showRowSelect = computed(
-  () => selectMode.value || selectedIds.value.size > 0 || !isNarrow.value,
-)
-
-function syncNarrowSelect(): void {
-  isNarrow.value = syncNarrowViewportDataset(narrowMq?.matches ?? readIsNarrowViewport()) === '1'
-}
-
-function clearSelection(): void {
-  selectedIds.value = new Set()
-  selectMode.value = false
-}
-
-function toggleSelect(id: string): void {
-  const next = new Set(selectedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  selectedIds.value = next
-}
-
-function onRowPointerDown(e: PointerEvent, id: string): void {
-  if (!isNarrow.value || showRowSelect.value) return
-  const t = e.target as HTMLElement | null
-  if (t?.closest('.sel-btn, .row-remove, .row-open, .song-edit, .drag-handle, a, input, select, textarea, button')) {
-    return
-  }
-  longPressId = id
-  longPressX = e.clientX
-  longPressY = e.clientY
-  if (longPressTimer != null) clearTimeout(longPressTimer)
-  longPressTimer = setTimeout(() => {
-    longPressTimer = null
-    if (longPressId !== id) return
-    selectMode.value = true
-    toggleSelect(id)
-    suppressRowClick = true
-    try {
-      navigator.vibrate?.(10)
-    } catch {
-      /* ignore */
-    }
-  }, LONG_PRESS_MS)
-}
-
-function onRowPointerMove(e: PointerEvent): void {
-  if (longPressTimer == null) return
-  const dx = visualPxToLayoutPx(e.clientX - longPressX)
-  const dy = visualPxToLayoutPx(e.clientY - longPressY)
-  if (dx * dx + dy * dy > LONG_PRESS_MOVE_PX * LONG_PRESS_MOVE_PX) {
-    clearTimeout(longPressTimer)
-    longPressTimer = null
-    longPressId = null
-  }
-}
-
-function onRowPointerEnd(): void {
-  if (longPressTimer != null) {
-    clearTimeout(longPressTimer)
-    longPressTimer = null
-  }
-  longPressId = null
-}
-
-function onRowClickCapture(e: MouseEvent): void {
-  if (!suppressRowClick) return
-  e.preventDefault()
-  e.stopPropagation()
-  suppressRowClick = false
-}
 /**
  * QR nudge: persist after the user has seen it; keep visible for the current
  * show cycle via latch. Cleared when the repertoire is emptied.
@@ -416,9 +352,6 @@ onMounted(() => {
   if (libraryEnabled.value) void localLib.ensureLoaded()
   void catalog.load()
   void favorites.ensureLoaded()
-  narrowMq = window.matchMedia(NARROW_SELECT_MQ)
-  syncNarrowSelect()
-  narrowMq.addEventListener('change', syncNarrowSelect)
 })
 
 watch(libraryEnabled, (on) => {
@@ -591,9 +524,6 @@ function lockQuickTitleDraft(): boolean {
   quickTitlePills.value = [...quickTitlePills.value, t]
   quickTitleDraft.value = ''
   syncQuickTitleFromTokens()
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro5',hypothesisId:'T',location:'SingTogetherView.vue:lockQuickTitleDraft',message:'locked title pill',data:{pillCount:quickTitlePills.value.length,last:quickTitlePills.value.at(-1)??null},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return true
 }
 
@@ -604,9 +534,6 @@ function unlockLastTitlePill(): boolean {
   quickTitlePills.value = pills
   quickTitleDraft.value = last
   syncQuickTitleFromTokens()
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro5',hypothesisId:'T',location:'SingTogetherView.vue:unlockLastTitlePill',message:'unlocked title pill',data:{pillCount:quickTitlePills.value.length,draftLen:quickTitleDraft.value.length},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return true
 }
 
@@ -707,9 +634,6 @@ function retreatQuickStep(): void {
 function advanceQuickStep(): void {
   const seq = quickSequence()
   const idx = seq.findIndex((c) => sameCursor(c, quickCursor.value))
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro2',hypothesisId:'C',location:'SingTogetherView.vue:advanceQuickStep',message:'advanceQuickStep',data:{cursor:cursorKey(quickCursor.value),idx,seqLen:seq.length,partCount:Object.keys(quickParts.value).length,parts:Object.keys(quickParts.value)},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   if (idx < 0) return
   if (quickCursor.value.kind === 'title' && !parseTitleField(quickTitle.value).title) return
   if (idx >= seq.length - 1) {
@@ -778,9 +702,6 @@ function toggleQuickKnow(partId: string): void {
     parts[partId] = 0
     quickParts.value = parts
   }
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro3',hypothesisId:'B',location:'SingTogetherView.vue:toggleQuickKnow',message:'toggleQuickKnow',data:{partId,knows:knowsQuickPart(partId),partCount:Object.keys(quickParts.value).length,cursor:cursorKey(quickCursor.value)},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
 }
 
 function setQuickPartConf(partId: string, conf: number): void {
@@ -788,9 +709,6 @@ function setQuickPartConf(partId: string, conf: number): void {
   const next = Math.max(0, Math.min(5, conf)) as Confidence
   quickParts.value = { ...quickParts.value, [partId]: next }
   quickRateHover.value = null
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro4',hypothesisId:'B',location:'SingTogetherView.vue:setQuickPartConf',message:'setQuickPartConf',data:{partId,conf:next},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
 }
 
 function nudgeQuickPartConf(delta: number): void {
@@ -905,21 +823,8 @@ function onQuickLinkQueryInput(): void {
   quickLinkHighlight.value = quickLinkHits.value.length ? 0 : -1
 }
 
-function songNeedsDetails(song: RepertoireSong): boolean {
-  /** Bare title (+ AKAs) only — any arranger/key/voicing/parts means not “title only”. */
-  return (
-    !song.arranger?.trim() &&
-    !song.key?.trim() &&
-    !song.voicing &&
-    Object.keys(song.parts).length === 0
-  )
-}
-
 const needsDetailsCount = computed(() => {
   const flagged = store.profile.songs.filter(songNeedsDetails)
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro6',hypothesisId:'H1',location:'SingTogetherView.vue:needsDetailsCount',message:'title-only filter recount',data:{count:flagged.length,titles:flagged.map((s)=>s.title),all:store.profile.songs.map((s)=>({t:s.title,arr:!!s.arranger?.trim(),key:!!s.key?.trim(),voi:!!s.voicing,parts:Object.keys(s.parts).length}))},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return flagged.length
 })
 
@@ -1086,10 +991,7 @@ function onManageCollectionDeleted(id: string): void {
 watch(
   () => store.profile.songs.map((s) => s.id).join(','),
   () => {
-    const alive = new Set(store.profile.songs.map((s) => s.id))
-    const next = new Set([...selectedIds.value].filter((id) => alive.has(id)))
-    if (next.size !== selectedIds.value.size) selectedIds.value = next
-    if (next.size === 0) selectMode.value = false
+    pruneSelection(store.profile.songs.map((s) => s.id))
   },
 )
 
@@ -1106,29 +1008,7 @@ watch(needsDetailsCount, (n) => {
   if (n === 0 && listFilter.value === 'needs-details') listFilter.value = 'all'
 })
 
-function keyOptionsFor(currentKey?: string): string[] {
-  const current = currentKey?.trim() ?? ''
-  if (current && !(LOCAL_LIBRARY_KEY_OPTIONS as readonly string[]).includes(current)) {
-    return [current, ...LOCAL_LIBRARY_KEY_OPTIONS]
-  }
-  return [...LOCAL_LIBRARY_KEY_OPTIONS]
-}
-
 const quickKeyOptions = computed(() => keyOptionsFor(quickKey.value))
-
-/** Collapsed row meta labels (Browse-style separate spans, not middots). */
-function songVoicingLabel(song: Pick<RepertoireSong, 'voicing'>): string {
-  return song.voicing || ''
-}
-
-function songKeyLabel(song: Pick<RepertoireSong, 'key'>): string {
-  const key = song.key?.trim()
-  return key ? localLibraryKeyLabel(key) || key : ''
-}
-
-function songCanPitch(song: Pick<RepertoireSong, 'key'>): boolean {
-  return !!keyToTonicNote(song.key)
-}
 
 /** Session-only pitch shift per song (semitones); not persisted. */
 const songPitchShift = ref<Record<string, number>>({})
@@ -1174,22 +1054,6 @@ async function paySongPitchDown(song: RepertoireSong, ev?: Event): Promise<void>
 function paySongPitchUp(ev?: Event): void {
   ev?.stopPropagation()
   payKey.stop(true)
-}
-
-function songAkaLabel(song: RepertoireSong): string {
-  return song.altTitles?.length ? song.altTitles.join(', ') : ''
-}
-
-function songPartMetaItems(song: RepertoireSong): string[] {
-  const ids = Object.keys(song.parts)
-  if (!ids.length) {
-    return songNeedsDetails(song) ? [] : ['Parts later']
-  }
-  return ids.map((p) => {
-    const conf = song.parts[p] ?? 0
-    const label = partLabel(p)
-    return conf > 0 ? `${label} ${conf}★` : label
-  })
 }
 
 function matchSongMetaItems(song: MatchedSong): string[] {
@@ -1253,9 +1117,6 @@ function toggleExpand(id: string): void {
 
 function commitQuickAdd(): void {
   const parsed = parseTitleField(quickTitle.value)
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro2',hypothesisId:'A',location:'SingTogetherView.vue:commitQuickAdd',message:'commitQuickAdd called',data:{titleLen:parsed.title.length,hasTitle:!!parsed.title,altCount:parsed.altTitles?.length??0,partCount:Object.keys(quickParts.value).length,parts:Object.fromEntries(Object.entries(quickParts.value)),songCountBefore:store.songCount,cursor:cursorKey(quickCursor.value)},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   if (!parsed.title) {
     setQuickCursor({ kind: 'title' })
     return
@@ -1278,18 +1139,10 @@ function commitQuickAdd(): void {
     tagId: quickLinkTagId.value ?? undefined,
     localEntryId: quickLinkEntryId.value ?? undefined,
   })
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro2',hypothesisId:'C',location:'SingTogetherView.vue:commitQuickAdd:after',message:'upsertSong done',data:{songCountAfter:store.songCount,lastTitle:store.profile.songs.at(-1)?.title??null,lastAlts:store.profile.songs.at(-1)?.altTitles??null,lastParts:store.profile.songs.at(-1)?.parts??null},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   resetQuickAdd()
 }
 
 function onQuickKeydown(ev: KeyboardEvent): void {
-  // #region agent log
-  if (ev.key === 'Enter' || ev.key === 'Tab' || ev.key === ' ' || ev.key.startsWith('Arrow')) {
-    fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro3',hypothesisId:'A',location:'SingTogetherView.vue:onQuickKeydown',message:'quick-add key',data:{key:ev.key,shift:ev.shiftKey,cursor:cursorKey(quickCursor.value),targetTag:(ev.target as HTMLElement)?.tagName??null,titleLen:quickTitle.value.length},timestamp:Date.now()})}).catch(()=>{});
-  }
-  // #endregion
   if (quickCursor.value.kind === 'tag' && ev.key === ' ') {
     ev.preventDefault()
     toggleQuickIsTag()
@@ -1335,9 +1188,6 @@ function onQuickKeydown(ev: KeyboardEvent): void {
   if (quickCursor.value.kind === 'part-rate') {
     if (ev.key >= '0' && ev.key <= '5') {
       ev.preventDefault()
-      // #region agent log
-      fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro4',hypothesisId:'H',location:'SingTogetherView.vue:onQuickKeydown',message:'digit rating',data:{key:ev.key,partId:quickCursor.value.partId},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       setQuickPartConf(quickCursor.value.partId, Number(ev.key))
       return
     }
@@ -1506,9 +1356,6 @@ function onCsvImport(text: string): void {
 }
 
 function onPasteSongs(text: string, columns: RepertoireCsvColumn[]): void {
-  // #region agent log
-  fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro8',hypothesisId:'P',location:'SingTogetherView.vue:onPasteSongs',message:'paste songs',data:{cols:columns,textLen:text.length},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   const result = store.importPaste(text, columns)
   if (!result.added && !result.duplicates) {
     snackbar.show('No songs to add', { tone: 'info', ms: 2500, title: 'Paste songs' })
@@ -1699,9 +1546,6 @@ watch(mode, (m) => {
 })
 
 onUnmounted(() => {
-  narrowMq?.removeEventListener('change', syncNarrowSelect)
-  narrowMq = null
-  if (longPressTimer != null) clearTimeout(longPressTimer)
   closeHostScan()
   if (scanFlashTimer != null) window.clearTimeout(scanFlashTimer)
 })
@@ -1721,16 +1565,10 @@ async function refreshQr(): Promise<void> {
   qrBusy.value = true
   qrError.value = null
   try {
-    // #region agent log
-    fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro1',hypothesisId:'E',location:'SingTogetherView.vue:refreshQr',message:'refreshQr start',data:{gen,nameLen:store.profile.displayName.length,songCount:store.songCount,usedBytes:cap.value.usedBytes,fitVersion:cap.value.fit?.version??null,fitEcc:cap.value.fit?.ecc??null,critical:cap.value.critical,hasFit:!!cap.value.fit},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     if (cap.value.critical && !cap.value.fit) {
       if (gen !== qrRefreshGen) return
       qrSrc.value = ''
       qrError.value = `Too large for one QR (${cap.value.usedBytes} / ${absMax} B). Remove songs.`
-      // #region agent log
-      fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro1',hypothesisId:'E',location:'SingTogetherView.vue:refreshQr:critical',message:'blocked as critical no fit',data:{usedBytes:cap.value.usedBytes,absMax},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       return
     }
     const { dataUrl } = await encodeProfileQr(store.profile, 512)
@@ -1741,9 +1579,6 @@ async function refreshQr(): Promise<void> {
     if (gen !== qrRefreshGen) return
     qrSrc.value = ''
     qrError.value = e instanceof Error ? e.message : 'Could not build QR'
-    // #region agent log
-    fetch('http://127.0.0.1:7329/ingest/3e818d75-7333-4f02-b4aa-7062f01b9151',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'eb58db'},body:JSON.stringify({sessionId:'eb58db',runId:'repro1',hypothesisId:'E',location:'SingTogetherView.vue:refreshQr:catch',message:'encode failed',data:{err:e instanceof Error?e.message:String(e)},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
   } finally {
     if (gen === qrRefreshGen) qrBusy.value = false
   }

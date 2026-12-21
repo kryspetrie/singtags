@@ -146,13 +146,22 @@ export function insertMeasureAtTick(
   return side === 'before' ? start : start + m
 }
 
-/** Start tick of the measure removed by delete before/after at the cursor. */
+/**
+ * Start tick of the measure removed by delete before/after the cursor.
+ * Before → the bar to the left of the cursor.
+ * After → on a barline, the bar that starts there; inside a bar, the next bar.
+ * Returns a negative tick when there is no previous bar.
+ */
 export function deleteMeasureAtTick(
   p: TagRollProject,
   cursorTick: number,
   side: MeasureInsertSide,
 ): number {
-  return insertMeasureAtTick(p, cursorTick, side)
+  const m = barLen(p)
+  const t = Math.max(0, Math.round(cursorTick))
+  const start = measureStartTick(t, p.timeSignature, p.ppq || TAG_ROLL_PPQ)
+  if (side === 'before') return start - m
+  return t === start ? start : start + m
 }
 
 function pruneNotesInMeasure(notes: readonly TagRollNote[], from: number, span: number): TagRollNote[] {
@@ -270,7 +279,7 @@ function pruneExpressionsInMeasure(
   return out
 }
 
-/** True when delete before/after would leave at least one measure. */
+/** True when a neighboring bar exists on that side of the cursor. */
 export function canDeleteProjectMeasure(
   p: TagRollProject,
   cursorTick: number,
@@ -283,8 +292,8 @@ export function canDeleteProjectMeasure(
 }
 
 /**
- * Delete one measure before or after the cursor measure
- * (same boundary as insert before/after).
+ * Delete the measure before or after the cursor.
+ * On a barline, after removes the measure that starts at the cursor.
  */
 export function deleteProjectMeasure(
   p: TagRollProject,

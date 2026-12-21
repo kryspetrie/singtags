@@ -45,16 +45,21 @@ import {
   TAG_ROLL_CELL_W_KEY,
   TAG_ROLL_CHORDS_LANE_COLLAPSED_KEY,
   TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY,
+  TAG_ROLL_CHORD_WALK_HEAR_KEY,
   TAG_ROLL_COACH_GUIDED_STEP_KEY,
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
   TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY,
+  TAG_ROLL_CHORD_WALK_DOCK_COLLAPSED_KEY,
   TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY,
   TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY,
   TAG_ROLL_BETA_FEATURES_KEY,
   TAG_ROLL_LYRICS_LANE_COLLAPSED_KEY,
+  TAG_ROLL_OVERALL_VOLUME_KEY,
+  TAG_ROLL_OVERALL_VOLUME_MAX,
   TAG_ROLL_METRONOME_SOUND_KEY,
   TAG_ROLL_METRONOME_VOLUME_KEY,
   TAG_ROLL_METRONOME_VOLUME_MAX,
+  TAG_ROLL_MIX_NORMALIZE_KEY,
   TAG_ROLL_PATH_OPTIMIZE_PREFS_KEY,
   TAG_ROLL_SOUNDFONT_FAVORITES_KEY,
   TAG_ROLL_VOICING_RANGES_OPEN_KEY,
@@ -76,16 +81,20 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   const tagRollCellH = deps.tagRollCellH
   const tagRollCellW = deps.tagRollCellW
   const tagRollChordWalkAutoAdvance = deps.tagRollChordWalkAutoAdvance
+  const tagRollChordWalkHear = deps.tagRollChordWalkHear
   const tagRollChordsLaneCollapsed = deps.tagRollChordsLaneCollapsed
   const tagRollCoachGuidedStep = deps.tagRollCoachGuidedStep
   const tagRollCoachLaneCollapsed = deps.tagRollCoachLaneCollapsed
   const tagRollNoteEntryDockCollapsed = deps.tagRollNoteEntryDockCollapsed
+  const tagRollChordWalkDockCollapsed = deps.tagRollChordWalkDockCollapsed
   const tagRollDetectedLaneCollapsed = deps.tagRollDetectedLaneCollapsed
   const tagRollDetectedLockLeadVoicing = deps.tagRollDetectedLockLeadVoicing
   const tagRollExpressionLaneCollapsed = deps.tagRollExpressionLaneCollapsed
   const tagRollLyricsLaneCollapsed = deps.tagRollLyricsLaneCollapsed
   const tagRollMetronomeSound = deps.tagRollMetronomeSound
   const tagRollMetronomeVolume = deps.tagRollMetronomeVolume
+  const tagRollOverallVolume = deps.tagRollOverallVolume
+  const tagRollMixNormalize = deps.tagRollMixNormalize
   const tagRollPathOptimizePrefs = deps.tagRollPathOptimizePrefs
   const tagRollSketchLockLeadVoicing = deps.tagRollSketchLockLeadVoicing
   const tagRollSoundfontFavorites = deps.tagRollSoundfontFavorites
@@ -108,13 +117,24 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     tagRollMetronomeSound.value = isMetronomeSoundId(id) ? id : DEFAULT_METRONOME_SOUND_ID
   }
 
-  /** Tag Studio metronome click volume (0–1.5, persists across projects). */
+  /** Tag Studio metronome click volume (0–2, persists across projects). */
   function setTagRollMetronomeVolume(v: number): void {
     if (!Number.isFinite(v)) return
     tagRollMetronomeVolume.value = Math.min(
       TAG_ROLL_METRONOME_VOLUME_MAX,
       Math.max(0, v),
     )
+  }
+
+  /** Mixer Overall Volume fader (0–2, persists across projects). */
+  function setTagRollOverallVolume(v: number): void {
+    if (!Number.isFinite(v)) return
+    tagRollOverallVolume.value = Math.min(TAG_ROLL_OVERALL_VOLUME_MAX, Math.max(0, v))
+  }
+
+  /** When on, strip faders are relative — loudest audible music strip hits 100% before Overall Volume. */
+  function setTagRollMixNormalize(on: boolean): void {
+    tagRollMixNormalize.value = !!on
   }
 
   /** Toggle a SoundFont instrument favorite key (`soundfontId|msb:lsb:program`). */
@@ -149,6 +169,11 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     localStorage.setItem(TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY, on ? '1' : '0')
   }
 
+  function setTagRollChordWalkDockCollapsed(on: boolean): void {
+    tagRollChordWalkDockCollapsed.value = !!on
+    localStorage.setItem(TAG_ROLL_CHORD_WALK_DOCK_COLLAPSED_KEY, on ? '1' : '0')
+  }
+
   /** Remember the last Coach step rail page across sessions. */
   function setTagRollCoachGuidedStep(step: string): void {
     const id = String(step || 'home')
@@ -159,6 +184,11 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   function setTagRollChordWalkAutoAdvance(on: boolean): void {
     tagRollChordWalkAutoAdvance.value = !!on
     localStorage.setItem(TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY, on ? '1' : '0')
+  }
+
+  function setTagRollChordWalkHear(on: boolean): void {
+    tagRollChordWalkHear.value = !!on
+    localStorage.setItem(TAG_ROLL_CHORD_WALK_HEAR_KEY, on ? '1' : '0')
   }
 
   function setTagRollVoicingRangesOpen(on: boolean): void {
@@ -436,13 +466,17 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     setTagRollCellSize,
     setTagRollMetronomeSound,
     setTagRollMetronomeVolume,
+    setTagRollOverallVolume,
+    setTagRollMixNormalize,
     toggleTagRollSoundfontFavorite,
     isTagRollSoundfontFavorite,
     setTagRollExpressionLaneCollapsed,
     setTagRollCoachLaneCollapsed,
     setTagRollNoteEntryDockCollapsed,
+    setTagRollChordWalkDockCollapsed,
     setTagRollCoachGuidedStep,
     setTagRollChordWalkAutoAdvance,
+    setTagRollChordWalkHear,
     setTagRollVoicingRangesOpen,
     toggleTagRollVoicingRangesOpen,
     setTagRollVoicingRangeFilter,
@@ -529,6 +563,30 @@ export function createTagRollChromeActions(deps: StoreDeps) {
       (v) => {
         try {
           localStorage.setItem(TAG_ROLL_METRONOME_VOLUME_KEY, String(v))
+        } catch {
+          /* ignore */
+        }
+      },
+      { flush: 'sync' },
+    )
+
+    watch(
+      tagRollOverallVolume,
+      (v) => {
+        try {
+          localStorage.setItem(TAG_ROLL_OVERALL_VOLUME_KEY, String(v))
+        } catch {
+          /* ignore */
+        }
+      },
+      { flush: 'sync' },
+    )
+
+    watch(
+      tagRollMixNormalize,
+      (v) => {
+        try {
+          localStorage.setItem(TAG_ROLL_MIX_NORMALIZE_KEY, v ? '1' : '0')
         } catch {
           /* ignore */
         }

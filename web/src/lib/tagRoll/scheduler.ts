@@ -11,7 +11,14 @@ import {
   shouldSkipFermataOnPlay,
   ticksToSecondsAtBpm,
 } from './tempoMap'
-import { isPartAudible, mixForPart, sketchMixGain, detectedMixGain } from './mix'
+import {
+  isPartAudible,
+  mixForPart,
+  partMixGain,
+  sketchMixGain,
+  detectedMixGain,
+  type MixGainOpts,
+} from './mix'
 import {
   isTieContinuation,
   tieChainEndTick,
@@ -83,6 +90,8 @@ export function createTagRollScheduler(opts: {
   getExpressions?: () => readonly TagRollExpression[]
   getLengthTicks: () => number
   getMix?: () => readonly TagRollPartMix[]
+  /** Normalize + Overall Volume applied to part / Sketch / Detected gains. */
+  getMixGainOpts?: () => MixGainOpts
   getSoundEnvelope?: () => TagRollSoundEnvelope
   getTimeSignature?: () => TagRollTimeSignature
   getSwing?: () => TagRollSwing
@@ -231,6 +240,10 @@ export function createTagRollScheduler(opts: {
     return opts.getMix?.() ?? []
   }
 
+  function mixGainOpts(): MixGainOpts {
+    return opts.getMixGainOpts?.() ?? {}
+  }
+
   function envelope(): TagRollSoundEnvelope {
     return opts.getSoundEnvelope?.() ?? TAG_ROLL_DEFAULT_SOUND_ENVELOPE
   }
@@ -312,7 +325,7 @@ export function createTagRollScheduler(opts: {
     scheduled.add(n.id)
 
     const voiceKey = partVoiceKey(n.partId)
-    const { volume, pan } = mixForPart(n.partId, mix)
+    const { pan } = mixForPart(n.partId, mix)
     const notes = opts.getNotes()
     const pred = findOverlappingPredecessor(notes, n)
     const win = pred ? overlapWindow(pred, n) : null
@@ -339,7 +352,11 @@ export function createTagRollScheduler(opts: {
 
     active.set(n.id, voiceKey)
     activeByPart.set(n.partId, n.id)
-    void opts.player.noteOn(midiToNote(n.midi), 0, { voiceKey, gain: volume, pan })
+    void opts.player.noteOn(midiToNote(n.midi), 0, {
+      voiceKey,
+      gain: partMixGain(n.partId, mix, mixGainOpts()),
+      pan,
+    })
   }
 
   function releaseDroppedNote(id: string): void {
@@ -373,7 +390,7 @@ export function createTagRollScheduler(opts: {
 
   function startSketchSpan(span: SchedulerHarmonySketchSpan): void {
     if (!span.locked) return
-    const gain = sketchMixGain(mixRows())
+    const gain = sketchMixGain(mixRows(), mixGainOpts())
     if (!(gain > 0)) {
       // Stay eligible so unmute/solo mid-span can start sound.
       if (sketchActive.has(span.id)) endSketchSpan(span.id)
@@ -407,7 +424,7 @@ export function createTagRollScheduler(opts: {
     for (let i = 0; i < midis.length; i++) {
       void opts.player.noteOn(midiToNote(midis[i]!), 0, {
         voiceKey: keys[i]!,
-        gain: 0.55 * gain,
+        gain,
         pan: 0,
       })
     }
@@ -451,7 +468,7 @@ export function createTagRollScheduler(opts: {
   }
 
   function startDetectedSpan(span: SchedulerDetectedSpan): void {
-    const gain = detectedMixGain(mixRows())
+    const gain = detectedMixGain(mixRows(), mixGainOpts())
     if (!(gain > 0)) {
       // Do not mark scheduled while silent — Solo/unmute mid-play must still start.
       if (detectActive.has(span.id)) endDetectedSpan(span.id)
@@ -485,7 +502,7 @@ export function createTagRollScheduler(opts: {
     for (let i = 0; i < midis.length; i++) {
       void opts.player.noteOn(midiToNote(midis[i]!), 0, {
         voiceKey: keys[i]!,
-        gain: 0.5 * gain,
+        gain,
         pan: 0,
       })
     }

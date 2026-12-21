@@ -5,7 +5,7 @@
 
 ## Decision
 
-Pitch pipe and pay-the-key tones use a **serializable voice preset** (`singtags.pitchPipeVoice.v1`): master gain, attack/release, oscillator partials (waveform, gain, semitone/cent offsets), optional biquad filter.
+Pitch pipe and pay-the-key tones use a **serializable voice preset** (`singtags.pitchPipeVoice.v1`): overall gain, attack/release, oscillator partials (waveform, gain, semitone/cent offsets), optional biquad filter.
 
 - **Production default:** classic 40% sawtooth + 60% sine (`classic-saw-sine`).
 - **User default:** optional full JSON in `singtags.pitchPipeActiveVoice.v1`; change event `singtags:pitch-pipe-voice` syncs live players.

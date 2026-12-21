@@ -11,6 +11,13 @@ import {
   type BarbershopChordNature as DomainChordNature,
   type VoicingPitches as DomainVoicingPitches,
 } from '../../../domain/arranging/chords/chords'
+import {
+  isShiftRegister,
+  shiftRegister,
+  type VoicingRegister,
+} from '../../../domain/arranging/chords/register'
+
+export type { VoicingRegister } from '../../../domain/arranging/chords/register'
 
 export type ChordToneRole = 1 | 3 | 5 | 6 | 7 | 9
 
@@ -43,40 +50,11 @@ export const BARBERSHOP_CHORDS: BarbershopChordNature[] = [
   { id: 'madd6', name: 'minor with added sixth', notation: 'madd6', offsets: { 1: 0, 3: 3, 5: 7, 6: 9 } },
 ]
 
-/** Voicing strings: bass | bari | lead | tenor chord-tone roles (chars '1','3','5','6','7','9'). */
-export const VOICINGS_BY_CHORD: Record<string, string[]> = {
-  major: ['1513', '1531', '1153', '1351', '1355', '3515', '3151', '3155', '5135', '5153', '5351'],
-  seventh: [
-    '5317',
-    '5713',
-    '1537',
-    '1735',
-    '5137',
-    '5731',
-    '1357',
-    '1753',
-    '1375',
-    '1573',
-    '5173',
-    '5371',
-  ],
-  'half-dim': ['5317', '5713', '1537', '1735', '1357', '1753'],
-  aug: ['1153', '1351'],
-  /**
-   * Dom9: omit-root (bass=5) first — Prietto/BAM; omit-5 (bass=1) also legal.
-   * Keep in sync with domain/arranging/chords/chords.ts.
-   */
-  ninth: ['5793', '5397', '1793', '1379', '1759', '5973', '1973', '3759'],
-  sixth: ['1361', '1163', '1365'],
-  maj7: ['1573', '1375'],
-  // Same triad shells as major / MuseScore plugin (incl. 3155, 5351).
-  minor: ['1513', '1531', '1153', '1351', '1355', '3515', '3151', '3155', '5135', '5153', '5351'],
-  m7: ['5317', '5713', '1537', '1735', '1357', '1753'],
-  dim7: ['1375', '1735', '3715', '5713'],
-  dim: ['1351'],
-  add9: ['1593', '1395'],
-  madd6: ['1563', '1356', '1653', '1635'],
-}
+/**
+ * Voicing strings: bass | bari | lead | tenor chord-tone roles. Harmonize / Chords dock use the
+ * extended table (every melody tone has an inversion); domain table stays the tuned core set.
+ */
+export { VOICINGS_EXTENDED_BY_CHORD as VOICINGS_BY_CHORD } from '../../../domain/arranging/chords/voicingTables'
 
 export const ROOT_OFFSETS = [
   { name: 'I', offset: 0 },
@@ -166,8 +144,27 @@ export function placeVoicingConcert(opts: {
   leadMidi: number
   voicing: string
   spread?: boolean
+  /** Register variant (spread / low bass / low pair / high tenor); `spread: true` still implies spread. */
+  register?: VoicingRegister
   clefFamily?: TagRollClefFamily
   /** Staff of the melody part. Default upper (Lead/Tenor). */
+  melodyStaff?: TagRollMidiGroup
+}): VoicingPitches | null {
+  const { register } = opts
+  if (isShiftRegister(register)) {
+    const base = placeVoicingConcertBase({ ...opts, spread: false })
+    return base ? shiftRegister(base, register) : null
+  }
+  return placeVoicingConcertBase({ ...opts, spread: opts.spread || register === 'spread' })
+}
+
+function placeVoicingConcertBase(opts: {
+  chord: BarbershopChordNature
+  rootPc: number
+  leadMidi: number
+  voicing: string
+  spread?: boolean
+  clefFamily?: TagRollClefFamily
   melodyStaff?: TagRollMidiGroup
 }): VoicingPitches | null {
   const clefFamily = opts.clefFamily ?? 'ttbb'

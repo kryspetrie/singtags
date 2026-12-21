@@ -6,17 +6,21 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  mixAudiblePeakVolume,
   syncProjectMix,
   TAG_ROLL_DETECTED_MIX_ID,
   TAG_ROLL_METRONOME_MIX_ID,
   TAG_ROLL_SKETCH_MIX_ID,
+  TAG_ROLL_VOLUME_MAX,
 } from '../../lib/tagRoll/mix'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import {
+  TAG_ROLL_OVERALL_VOLUME_MAX,
   TAG_ROLL_METRONOME_VOLUME_MAX,
   usePreferencesStore,
 } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
+import UiSwitch from '../UiSwitch.vue'
 
 const props = defineProps<{
   open: boolean
@@ -222,6 +226,22 @@ function onVolume(partId: string, e: Event): void {
   store.patchPartMix(partId, { volume: v }, { history: false })
 }
 
+function onOverallVolume(e: Event): void {
+  const v = Number((e.target as HTMLInputElement).value)
+  if (!Number.isFinite(v)) return
+  prefs.setTagRollOverallVolume(v)
+}
+
+/** Effective % after Normalize (for the readout hint under each strip). */
+function normalizedPct(volume: number): number | null {
+  if (!prefs.tagRollMixNormalize) return null
+  const p = project.value
+  if (!p) return null
+  const peak = mixAudiblePeakVolume(syncProjectMix(p.parts, p.mix))
+  if (!(peak > 0)) return null
+  return Math.round((volume / peak) * 100)
+}
+
 function onPan(partId: string, e: Event): void {
   const v = Number((e.target as HTMLInputElement).value)
   if (!Number.isFinite(v)) return
@@ -278,7 +298,40 @@ function panLabel(pan: number): string {
 
       <p class="hint">
         Expand a row for pan. Mute / solo on parts, Sketch, and Detected; Metronome has mute only.
+        Past 100% is soft overdrive (compressed, not a hard clip).
       </p>
+
+      <div class="overall" aria-label="Overall mix">
+        <div
+          class="opt"
+          :class="{ on: prefs.tagRollMixNormalize }"
+          title="Keep strip fader ratios, but scale so the loudest audible part/Sketch/Detected strip hits 100% before Overall Volume"
+        >
+          <span>Normalize</span>
+          <UiSwitch
+            :model-value="prefs.tagRollMixNormalize"
+            aria-label="Normalize mix to 100%"
+            @update:model-value="prefs.setTagRollMixNormalize($event)"
+          />
+        </div>
+        <label class="slider vol overall-vol" :title="tagRollTip('Overall volume')">
+          <span class="lbl">Overall Volume</span>
+          <input
+            type="range"
+            min="0"
+            :max="TAG_ROLL_OVERALL_VOLUME_MAX"
+            step="0.01"
+            :value="prefs.tagRollOverallVolume"
+            aria-label="Overall volume"
+            @input="onOverallVolume"
+          />
+          <span class="val" :class="{ od: prefs.tagRollOverallVolume > 1 }">
+            {{ Math.round(prefs.tagRollOverallVolume * 100) }}%{{
+              prefs.tagRollOverallVolume > 1 ? ' OD' : ''
+            }}
+          </span>
+        </label>
+      </div>
 
       <ul class="list" role="list">
         <li
@@ -344,13 +397,23 @@ function panLabel(pan: number): string {
             <input
               type="range"
               min="0"
-              :max="row.metronome ? TAG_ROLL_METRONOME_VOLUME_MAX : 1.5"
+              :max="row.metronome ? TAG_ROLL_METRONOME_VOLUME_MAX : TAG_ROLL_VOLUME_MAX"
               step="0.01"
               :value="row.mix.volume"
               :aria-label="`${row.name} volume`"
               @input="onVolume(row.id, $event)"
             />
-            <span class="val">{{ Math.round(row.mix.volume * 100) }}%</span>
+            <span
+              class="val"
+              :class="{ od: row.mix.volume > 1 }"
+              :title="
+                !row.metronome && normalizedPct(row.mix.volume) != null
+                  ? `Plays at ${normalizedPct(row.mix.volume)}% after Normalize`
+                  : undefined
+              "
+            >
+              {{ Math.round(row.mix.volume * 100) }}%{{ row.mix.volume > 1 ? ' OD' : '' }}
+            </span>
           </label>
           <label
             v-if="!row.metronome && isExpanded(row.id)"
@@ -427,6 +490,31 @@ function panLabel(pan: number): string {
   font-size: 0.72rem;
   color: var(--muted);
   line-height: 1.3;
+}
+.overall {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.4rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 55%, transparent);
+}
+.overall .opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.overall .opt.on {
+  color: var(--text);
+}
+.overall-vol .lbl {
+  width: auto;
+  min-width: 2.6rem;
+  white-space: nowrap;
 }
 .list {
   list-style: none;
@@ -569,9 +657,15 @@ function panLabel(pan: number): string {
 .val {
   font-size: 0.62rem;
   color: var(--muted);
-  width: 2.2rem;
+  min-width: 2.2rem;
+  width: auto;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.val.od {
+  color: var(--accent);
+  font-weight: 700;
 }
 .btn {
   border: 1px solid var(--border);

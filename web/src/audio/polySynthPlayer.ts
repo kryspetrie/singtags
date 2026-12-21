@@ -42,7 +42,7 @@ const VOICE_LIMIT = 16
 
 export class PolySynthPlayer {
   private ctx: AudioContext | null = null
-  private master: GainNode | null = null
+  private overall: GainNode | null = null
   private filter: BiquadFilterNode | null = null
   private keepalive: AudioKeepalive | null = null
   private voices = new Map<string, SynthVoice>()
@@ -61,7 +61,7 @@ export class PolySynthPlayer {
 
   setVoice(voice: PitchPipeVoiceConfig): void {
     this.voice = clonePitchPipeVoice(voice)
-    if (this.master) this.master.gain.value = this.voice.masterGain
+    if (this.overall) this.overall.gain.value = this.voice.overallGain
   }
 
   /** Project-level attack / note-off decay (overrides pitch-pipe voice AR while set). */
@@ -89,9 +89,9 @@ export class PolySynthPlayer {
   private ensure(): AudioContext {
     if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = createInteractiveAudioContext()
-      this.master = this.ctx.createGain()
-      this.master.gain.value = this.voice.masterGain
-      this.master.connect(this.ctx.destination)
+      this.overall = this.ctx.createGain()
+      this.overall.gain.value = this.voice.overallGain
+      this.overall.connect(this.ctx.destination)
       this.filter = null
     }
     return this.ctx
@@ -115,11 +115,11 @@ export class PolySynthPlayer {
         }
         this.filter = null
       }
-      return this.master!
+      return this.overall!
     }
     if (!this.filter) {
       this.filter = ctx.createBiquadFilter()
-      this.filter.connect(this.master!)
+      this.filter.connect(this.overall!)
     }
     this.filter.type = cfg.type
     this.filter.frequency.value = cfg.frequencyHz
@@ -140,7 +140,7 @@ export class PolySynthPlayer {
     const key = mix?.voiceKey ?? note
     this.noteOff(key, false)
     this.stealIfNeeded()
-    if (this.master) this.master.gain.value = this.voice.masterGain
+    if (this.overall) this.overall.gain.value = this.voice.overallGain
 
     const mixBus = this.mixBus(ctx)
     const voiceGain = ctx.createGain()
@@ -315,7 +315,7 @@ export class PolySynthPlayer {
     }
     void this.ctx?.close()
     this.ctx = null
-    this.master = null
+    this.overall = null
   }
 }
 

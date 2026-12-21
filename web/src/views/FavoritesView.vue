@@ -15,8 +15,7 @@ import CustomCollectionMark from '../components/CustomCollectionMark.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import TagListRowContent from '../components/TagListRowContent.vue'
 import TagSelectionBar from '../components/TagSelectionBar.vue'
-import { readIsNarrowViewport, syncNarrowViewportDataset } from '../lib/narrowViewport'
-import { visualPxToLayoutPx } from '../lib/uiScale'
+import { useLongPressSelect } from '../composables/useLongPressSelect'
 import type { TagSummary } from '../types/tag'
 import { useFavoritesStore } from '../stores/favorites'
 import { useCatalogStore } from '../stores/catalog'
@@ -88,18 +87,32 @@ const sortMode = ref<FavoritesSortMode>('custom')
 const sortOptions = FAVORITES_SORT_OPTIONS
 
 /** Browse-like multi-select for adding favorites to collections. */
-const selectedIds = ref<Set<number>>(new Set())
-const selectMode = ref(false)
-const NARROW_SELECT_MQ = '(max-width: 639px)'
-const LONG_PRESS_MS = 450
-const LONG_PRESS_MOVE_PX = 10
-const isNarrow = ref(readIsNarrowViewport())
-let narrowMq: MediaQueryList | null = null
-let longPressTimer: ReturnType<typeof setTimeout> | null = null
-let longPressId: number | null = null
-let longPressX = 0
-let longPressY = 0
-let suppressRowClick = false
+const {
+  selectedIds,
+  selectMode,
+  showRowSelect,
+  clearSelection,
+  toggleSelect: toggleSelectId,
+  onRowPointerDown: onRowPointerDownSelect,
+  onRowPointerMove,
+  onRowPointerEnd,
+  onRowClickCapture,
+  pruneSelection,
+  cancelLongPress,
+} = useLongPressSelect<number>({
+  ignoreSelector: '.sel-btn, .row-fav, .drag-handle, .row-remove',
+  toggleOnLongPress: false,
+})
+
+function toggleSelect(id: number): void {
+  toggleSelectId(id)
+  if (selectedIds.value.size) selectMode.value = true
+}
+
+function onRowPointerDown(e: PointerEvent, id: number): void {
+  if (e.button !== 0) return
+  onRowPointerDownSelect(e, id)
+}
 
 const orderedRecords = computed(() => {
   const byId = new Map(favorites.records.map((r) => [r.tagId, r]))
@@ -173,10 +186,6 @@ const activeCollection = computed(() =>
 
 const selectedTagIds = computed(() => [...selectedIds.value])
 
-const showRowSelect = computed(
-  () => selectMode.value || selectedIds.value.size > 0 || !isNarrow.value,
-)
-
 const canApplySort = computed(() => favorites.count > 0 && sortMode.value !== 'custom')
 
 /** Collections that include this tag (for at-a-glance membership). */
@@ -184,82 +193,11 @@ function collectionsForTag(tagId: number) {
   return collectionChips.value.filter((c) => c.tagIds.includes(tagId))
 }
 
-function syncNarrowSelect(): void {
-  isNarrow.value = syncNarrowViewportDataset(narrowMq?.matches ?? readIsNarrowViewport()) === '1'
-}
-
-function toggleSelect(id: number): void {
-  const next = new Set(selectedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  selectedIds.value = next
-  if (next.size) selectMode.value = true
-}
-
-function clearSelection(): void {
-  selectedIds.value = new Set()
-  selectMode.value = false
-}
-
 function selectRowTip(title: string, tagId: number): string {
   const name = title || `tag #${tagId}`
   return selectedIds.value.has(tagId)
     ? `Deselect ${name}`
     : `Select ${name} for bulk collection or zip`
-}
-
-function clearLongPressTimer(): void {
-  if (longPressTimer != null) {
-    clearTimeout(longPressTimer)
-    longPressTimer = null
-  }
-  longPressId = null
-}
-
-function onRowPointerDown(e: PointerEvent, id: number): void {
-  if (!isNarrow.value || showRowSelect.value) return
-  if (e.button !== 0) return
-  const t = e.target as HTMLElement | null
-  if (t?.closest('.sel-btn, .row-fav, .drag-handle, .row-remove')) return
-  clearLongPressTimer()
-  longPressX = e.clientX
-  longPressY = e.clientY
-  longPressId = id
-  longPressTimer = setTimeout(() => {
-    longPressTimer = null
-    const tagId = longPressId
-    longPressId = null
-    if (tagId == null) return
-    selectMode.value = true
-    if (!selectedIds.value.has(tagId)) toggleSelect(tagId)
-    suppressRowClick = true
-    try {
-      navigator.vibrate?.(10)
-    } catch {
-      /* ignore */
-    }
-  }, LONG_PRESS_MS)
-}
-
-function onRowPointerMove(e: PointerEvent): void {
-  if (longPressTimer == null) return
-  if (
-    Math.abs(visualPxToLayoutPx(e.clientX - longPressX)) > LONG_PRESS_MOVE_PX ||
-    Math.abs(visualPxToLayoutPx(e.clientY - longPressY)) > LONG_PRESS_MOVE_PX
-  ) {
-    clearLongPressTimer()
-  }
-}
-
-function onRowPointerEnd(): void {
-  clearLongPressTimer()
-}
-
-function onRowClickCapture(e: MouseEvent): void {
-  if (!suppressRowClick) return
-  e.preventDefault()
-  e.stopPropagation()
-  suppressRowClick = false
 }
 
 /** Prefer in-memory favorite detail, then the shared cache/pack/IDB ladder. */
@@ -314,9 +252,7 @@ watch(
 watch(
   () => favorites.records.map((r) => r.tagId).join(','),
   () => {
-    const alive = new Set(favorites.records.map((r) => r.tagId))
-    const next = new Set([...selectedIds.value].filter((id) => alive.has(id)))
-    if (next.size !== selectedIds.value.size) selectedIds.value = next
+    pruneSelection(favorites.records.map((r) => r.tagId))
   },
 )
 
@@ -355,9 +291,6 @@ async function clearCollectionQuery(): Promise<void> {
 }
 
 onMounted(async () => {
-  narrowMq = window.matchMedia(NARROW_SELECT_MQ)
-  syncNarrowSelect()
-  narrowMq.addEventListener('change', syncNarrowSelect)
   void offlineLibrary.refreshCacheReady().catch(() => undefined)
   await favorites.ensureLoaded()
   // Collections live in localStorage; favorites in IDB. If IDB was cleared/lost,
@@ -392,10 +325,8 @@ async function recoverOrphanCollectionFavorites(): Promise<void> {
 }
 
 onUnmounted(() => {
-  clearLongPressTimer()
+  cancelLongPress()
   document.removeEventListener('pointerdown', onMoreMenuDocPointer)
-  narrowMq?.removeEventListener('change', syncNarrowSelect)
-  narrowMq = null
 })
 
 watch(
@@ -839,7 +770,7 @@ async function confirmImport(): Promise<void> {
           <RouterLink
             :to="tagOpenLocation(r!.tagId, { fullscreen: prefs.singMode })"
             class="row-link"
-            @click="(dragActive || suppressRowClick) && $event.preventDefault()"
+            @click="dragActive && $event.preventDefault()"
           >
             <TagListRowContent :tag="rowTag(r!.tagId, r!.summary)" />
           </RouterLink>

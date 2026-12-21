@@ -3,11 +3,11 @@
  */
 import {
   BARBERSHOP_CHORDS,
-  VOICINGS_BY_CHORD,
-  placeVoicingConcert,
+  VOICINGS_EXTENDED_BY_CHORD,
   ttbbPartsDistinct,
   type VoicingPitches,
 } from './chords/chords'
+import { placeVoicingConcertRegister, VOICING_REGISTERS, type VoicingRegister } from './chords/register'
 import { ringTier } from './contestProfile'
 import { voiceLeadScore } from './theoryScores'
 import { partJumpCost } from './pathOptimize/partLeaps'
@@ -24,6 +24,8 @@ export type RevoiceAlternative = {
   midi: VoicingPitches
   voicing: string
   spread: boolean
+  /** Register variant (closed / spread / low bass / low pair / high tenor). */
+  register: VoicingRegister
   score: number
 }
 
@@ -82,7 +84,7 @@ function listAltsForStack(
   const chord =
     BARBERSHOP_CHORDS.find((c) => c.id === stack.natureId) ??
     BARBERSHOP_CHORDS.find((c) => c.id === 'major')!
-  const strings = VOICINGS_BY_CHORD[stack.natureId] ?? VOICINGS_BY_CHORD.major ?? []
+  const strings = VOICINGS_EXTENDED_BY_CHORD[stack.natureId] ?? VOICINGS_EXTENDED_BY_CHORD.major ?? []
   const prev =
     [...project.stacks]
       .filter((s) => s.startTick < stack.startTick && s.midi)
@@ -90,28 +92,29 @@ function listAltsForStack(
 
   const alts: RevoiceAlternative[] = []
   const seen = new Set<string>()
-  // Always offer closed + open when they fit the visual max span / bands.
-  const spreads = [false, true]
+  // Closed, spread and the octave registers — each kept only when it fits the bands.
   for (const voicing of strings) {
-    for (const spread of spreads) {
-      const placed = placeVoicingConcert({
+    for (const register of VOICING_REGISTERS) {
+      const placed = placeVoicingConcertRegister({
         chord,
         rootPc: stack.rootPc,
         leadMidi,
         voicing,
-        spread,
+        register,
       })
       if (!placed) continue
       const midi: VoicingPitches = { ...placed, lead: leadMidi }
       if (!ttbbPartsDistinct(midi)) continue
       if (!midiFitsPartBands(midi, profile)) continue
-      const key = `${midi.bass},${midi.bari},${midi.lead},${midi.tenor}:${spread ? 1 : 0}`
+      // Different registers / shells can land on the same four notes — keep the first.
+      const key = `${midi.bass},${midi.bari},${midi.lead},${midi.tenor}`
       if (seen.has(key)) continue
       seen.add(key)
       alts.push({
         midi,
         voicing,
-        spread,
+        spread: register === 'spread',
+        register,
         score: scoreAlt(midi, profile, stack.natureId, prev),
       })
     }

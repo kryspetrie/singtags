@@ -6,7 +6,7 @@ import { toggleMelodyHandoff } from '../../lib/tagRoll/melodyPass'
 
 import { ensureLengthForTick } from '../../lib/tagRoll/snap'
 
-import { syncProjectMix } from '../../lib/tagRoll/mix'
+import { syncProjectMix, TAG_ROLL_VOLUME_MAX } from '../../lib/tagRoll/mix'
 
 import { measureTicks } from '../../lib/tagRoll/tempoMap'
 
@@ -139,7 +139,9 @@ export function createTagRollViewActions(deps: StoreDeps) {
       m.partId === partId
         ? {
             ...m,
-            ...(patch.volume != null ? { volume: Math.max(0, Math.min(1.5, patch.volume)) } : {}),
+            ...(patch.volume != null
+              ? { volume: Math.max(0, Math.min(TAG_ROLL_VOLUME_MAX, patch.volume)) }
+              : {}),
             ...(patch.pan != null ? { pan: Math.max(-1, Math.min(1, patch.pan)) } : {}),
             ...(patch.mute != null ? { mute: patch.mute } : {}),
             ...(patch.solo != null ? { solo: patch.solo } : {}),

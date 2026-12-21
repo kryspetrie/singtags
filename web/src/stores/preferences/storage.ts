@@ -158,13 +158,21 @@ export function migrateLegacyTagStudioLabsKeys(): void {
 
 export const TAG_ROLL_METRONOME_SOUND_KEY = 'singtags.labs.tagRoll.metronomeSound.v1'
 export const TAG_ROLL_METRONOME_VOLUME_KEY = 'singtags.labs.tagRoll.metronomeVolume.v1'
+/** Tag Studio mixer Overall Volume fader (0…max; soft-knee above unity). */
+export const TAG_ROLL_OVERALL_VOLUME_KEY = 'singtags.labs.tagRoll.overallVolume.v1'
+/** Scale part/Sketch/Detected faders so the loudest audible strip hits 100% before Overall Volume. */
+export const TAG_ROLL_MIX_NORMALIZE_KEY = 'singtags.labs.tagRoll.mixNormalize.v1'
 export const TAG_ROLL_SOUNDFONT_FAVORITES_KEY = 'singtags.labs.tagRoll.soundfontFavorites.v1'
 export const TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.expressionLaneCollapsed.v1'
 /** Note Entry dock: collapsed to its badge (default expanded). */
 export const TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY = 'singtags.labs.tagRoll.noteEntryDockCollapsed.v1'
+/** Collapse the Chord Walk key-hint bar under the roll. */
+export const TAG_ROLL_CHORD_WALK_DOCK_COLLAPSED_KEY = 'singtags.labs.tagRoll.chordWalkDockCollapsed.v1'
 export const TAG_ROLL_COACH_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.coachLaneCollapsed.v1'
 export const TAG_ROLL_COACH_GUIDED_STEP_KEY = 'singtags.labs.tagRoll.coachGuidedStep.v1'
 export const TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY = 'singtags.labs.tagRoll.chordWalkAutoAdvance.v1'
+/** Brief hear on arrival while stepping chord moments in the Chords dock (default on). */
+export const TAG_ROLL_CHORD_WALK_HEAR_KEY = 'singtags.labs.tagRoll.chordWalkHear.v1'
 export const TAG_ROLL_VOICING_RANGES_OPEN_KEY = 'singtags.labs.tagRoll.voicingRangesOpen.v1'
 export const TAG_ROLL_VOICING_RANGE_FILTER_KEY = 'singtags.labs.tagRoll.voicingRangeFilter.v1'
 export const TAG_ROLL_PATH_OPTIMIZE_PREFS_KEY = 'singtags.labs.tagRoll.pathOptimize.v1'
@@ -179,7 +187,11 @@ export const TAG_ROLL_BETA_FEATURES_KEY = 'singtags.labs.tagRoll.betaFeatures.v1
 export type TagRollBottomLaneId = 'chords' | 'detected' | 'mods' | 'coach' | 'lyrics'
 /** Default gain for Tag Studio metronome clicks (matches MetronomeClicker). */
 export const TAG_ROLL_METRONOME_VOLUME_DEFAULT = 0.85
-export const TAG_ROLL_METRONOME_VOLUME_MAX = 1.5
+/** Match part fader max so metronome can soft-overdrive the same way. */
+export const TAG_ROLL_METRONOME_VOLUME_MAX = 2
+export const TAG_ROLL_OVERALL_VOLUME_DEFAULT = 1
+/** Overall Volume uses the same throw as part faders (imported as a number to avoid a cycle). */
+export const TAG_ROLL_OVERALL_VOLUME_MAX = 2
 /** Ordered primary-nav destinations; first N available become chrome pins. */
 export const PRIMARY_NAV_ORDER_KEY = 'singtags.primaryNav.order.v1'
 /** Non-lab primary-nav pages hidden from chrome and More. */

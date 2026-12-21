@@ -103,16 +103,21 @@ export function buildHarmonizeChordOptions(opts: {
     return natureRank(a.chordId) - natureRank(b.chordId)
   }
 
-  if (opts.chordOnly || opts.leadMidi == null) {
+  // Full catalog (Melody chords off): SAI-11 on diatonic roots first.
+  if (opts.chordOnly) {
     const diatonic = all.filter((o) => o.diatonicRoot).sort(sortOpts)
     const chromatic = all.filter((o) => !o.diatonicRoot).sort(sortOpts)
-    // Chord-only: SAI-11 on diatonic roots first; dim/ø7 + chromatic in More.
     const primary = diatonic.filter((o) => SKETCH_COMMON_NATURES.has(o.chordId))
     const more = [
       ...diatonic.filter((o) => !SKETCH_COMMON_NATURES.has(o.chordId)),
       ...chromatic,
     ]
     return { primary, more }
+  }
+
+  // Melody filter on, but no melody note yet — do not fall open to the full catalog.
+  if (opts.leadMidi == null) {
+    return { primary: [], more: [] }
   }
 
   // Melody filter: only chords that contain the lead — no greyed “other” flood.

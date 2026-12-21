@@ -141,18 +141,18 @@ export async function renderBlowPitchBufferAsync(
   const { voice, midi, measureSec, holdSec, releaseSec } = plan
   const length = Math.max(1, Math.ceil(measureSec * sampleRate))
   const offline = new OfflineAudioContext(2, length, sampleRate)
-  const master = offline.createGain()
-  master.gain.value = voice.masterGain
+  const overall = offline.createGain()
+  overall.gain.value = voice.overallGain
   // Mono → stereo destination upmixes equally to L and R.
-  master.connect(offline.destination)
+  overall.connect(offline.destination)
 
-  let mixBus: AudioNode = master
+  let mixBus: AudioNode = overall
   if (voice.filter) {
     const f = offline.createBiquadFilter()
     f.type = voice.filter.type
     f.frequency.value = voice.filter.frequencyHz
     f.Q.value = voice.filter.Q
-    f.connect(master)
+    f.connect(overall)
     mixBus = f
   }
 

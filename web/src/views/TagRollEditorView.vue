@@ -3,7 +3,7 @@
  * Tag Studio editor — piano-roll arranger for custom tags.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { createPitchTonePlayer, type PitchTonePlayer } from '../audio/pitchTone'
 import { isTagRollSoundfontId, prefetchSoundfont } from '../audio/soundfonts'
 import { MetronomeClicker } from '../audio/metronomeClicker'
@@ -28,13 +28,17 @@ import {
   coachRollNavToggleSpread,
   coachRollNavState,
 } from '../lib/arranging/coachRollNav'
-import { matchChordWalkKey } from '../lib/arranging/chordWalkKeys'
+import { useChordWalkKeys } from '../composables/useChordWalkKeys'
+import { useTagRollChromePanels } from '../composables/useTagRollChromePanels'
+import { useTagRollEditorKeys } from '../composables/useTagRollEditorKeys'
 import { requestCoachUi, type CoachOpenChooseSeed } from '../lib/arranging/coachUiIntent'
 import TagRollLyricsLane from '../components/tagRoll/TagRollLyricsLane.vue'
 import TagRollPartsPanel from '../components/tagRoll/TagRollPartsPanel.vue'
 import TagRollNoteEntryDock from '../components/tagRoll/TagRollNoteEntryDock.vue'
+import TagRollChordsWalkDock from '../components/tagRoll/TagRollChordsWalkDock.vue'
 import TagRollMediaBar from '../components/tagRoll/TagRollMediaBar.vue'
 import TagRollMixerPanel from '../components/tagRoll/TagRollMixerPanel.vue'
+import TagRollChordPreviewPanel from '../components/tagRoll/TagRollChordPreviewPanel.vue'
 import TagRollShortcutsOverlay from '../components/tagRoll/TagRollShortcutsOverlay.vue'
 import TagRollTupletEditor from '../components/tagRoll/TagRollTupletEditor.vue'
 import SelectionBar from '../components/SelectionBar.vue'
@@ -45,12 +49,8 @@ import TagRollToolbar from '../components/tagRoll/TagRollToolbar.vue'
 import TagRollViewport from '../components/tagRoll/TagRollViewport.vue'
 import TagRollSheetViewport from '../components/tagRoll/TagRollSheetViewport.vue'
 import TagRollSheetMeasureLane from '../components/tagRoll/TagRollSheetMeasureLane.vue'
-import {
-  resolveSheetLayoutHotkey,
-  sheetLayoutHotkeyContextFromEvent,
-  sheetLayoutHotkeyShouldPrevent,
-} from '../lib/tagRoll/sheetLayoutHotkeys'
 import TagRollAssignRolesHud from '../components/tagRoll/TagRollAssignRolesHud.vue'
+import TagRollEditorHeader from '../components/tagRoll/TagRollEditorHeader.vue'
 import TagRollViewFiltersPanel from '../components/tagRoll/TagRollViewFiltersPanel.vue'
 import {
   provideTagRollAudio,
@@ -60,16 +60,19 @@ import { notesForColumnAudition, notesForPreviewTransport } from '../lib/tagRoll
 import { melodyPartAtTick } from '../lib/tagRoll/melodyPass'
 import { tieSelectionState } from '../lib/tagRoll/noteTies'
 import {
+  applyOverallMixGain,
   detectedMixGain,
+  forcedDetectedMixGain,
   isMetronomeAudible,
   isPartAudible,
   isSketchAudible,
   mixForPart,
-  sheetPartVisibilityMixPatch,
+  mixGainOptsFromPrefs,
+  mixVolumeToGain,
+  partMixGain,
   sketchMixGain,
   syncProjectMix,
   TAG_ROLL_DETECTED_MIX_ID,
-  TAG_ROLL_DETECTED_VOLUME,
   TAG_ROLL_SKETCH_MIX_ID,
 } from '../lib/tagRoll/mix'
 import { createTagRollScheduler, type TagRollScheduler } from '../lib/tagRoll/scheduler'
@@ -97,9 +100,8 @@ import {
   stepDurationTicks,
   toggleDottedDurationTicks,
 } from '../lib/tagRoll/snap'
-import { findPartByHotkey } from '../lib/tagRoll/partHotkeys'
 import { useTagRollNoteEntry } from '../composables/useTagRollNoteEntry'
-import { isTypingTarget, matchModKey, tagRollTip, tipByShortcutId } from '../lib/tagRoll/shortcuts'
+import { tagRollTip, tipByShortcutId } from '../lib/tagRoll/shortcuts'
 import type { TupletEditorDraft } from '../lib/tagRoll/tupletEditor'
 import { tupletKindLabel } from '../lib/tagRoll/tupletChrome'
 import {
@@ -181,7 +183,6 @@ function applyEditorQueryFromRoute(): void {
     applyingEditorQuery = false
   })
 }
-
 function syncEditorQueryToRoute(): void {
   const p = store.current
   if (!p || applyingEditorQuery) return
@@ -207,21 +208,21 @@ const stageViewportH = computed(() =>
 const harmonizeRef = ref<InstanceType<typeof TagRollChordsPanel> | null>(null)
 /** Lane cell being edited in the Chords panel (chrome + toggle-same-cell). */
 const laneChordSession = ref<LaneChordSession | null>(null)
-const titleDraft = ref('')
-const subtitleDraft = ref('')
-const composerDraft = ref('')
-const arrangerDraft = ref('')
-const sheetNoteDraft = ref('')
 const titleEditing = ref(false)
-/** Expand Additional details when any credit/footer field already has content. */
-const titleDetailsOpen = ref(false)
-const titleInputRef = ref<HTMLInputElement | null>(null)
+const editorHeaderRef = ref<{ cancelTitleEdit: () => void } | null>(null)
 const importJsonInput = ref<HTMLInputElement | null>(null)
 const importMusicXmlInput = ref<HTMLInputElement | null>(null)
 const importJsonBusy = ref(false)
-const partsOpen = ref(false)
-const marksOpen = ref(false)
-const mixerOpen = ref(false)
+const {
+  partsOpen,
+  marksOpen,
+  mixerOpen,
+  chordPreviewOpen,
+  toggleMarks,
+  toggleParts,
+  onToggleMixer,
+  onToggleChordPreview,
+} = useTagRollChromePanels()
 const harmonizeOpen = ref(false)
 const keyChangeOpen = ref(false)
 const tweaksOpen = ref(false)
@@ -269,7 +270,6 @@ function requestInspectRangeDelete(): boolean {
   pendingInspectDeleteMessage.value = peek.message
   return true
 }
-
 function cancelInspectRangeDelete(): void {
   pendingInspectDeleteMessage.value = null
 }
@@ -611,7 +611,8 @@ function ensureBlowPitchPlayer(): PitchTonePlayer {
 function ensureMetronome(): MetronomeClicker {
   if (!metronome) metronome = new MetronomeClicker(prefs.tagRollMetronomeSound)
   metronome.setSoundId(prefs.tagRollMetronomeSound)
-  metronome.setGain(prefs.tagRollMetronomeVolume)
+  // Metronome stays off the normalize peak; Overall Volume still scales the clicks.
+  metronome.setGain(applyOverallMixGain(mixVolumeToGain(prefs.tagRollMetronomeVolume), prefs.tagRollOverallVolume))
   metronome.setEnabled(!!project.value?.metronomeEnabled)
   return metronome
 }
@@ -652,6 +653,7 @@ function rebuildScheduler(): void {
       if (!cur) return []
       return syncProjectMix(cur.parts, cur.mix)
     },
+    getMixGainOpts: () => mixGainOptsFromPrefs(prefs),
     getSoundEnvelope: () =>
       store.current?.soundEnvelope ?? {
         attackSec: 0.05,
@@ -804,7 +806,6 @@ onMounted(async () => {
     return
   }
   applyEditorQueryFromRoute()
-  syncMetaDraftsFromProject()
   rebuildScheduler()
   unbindInspectHooks = installInspectEditorHooks({
     tryDeleteInspectRangeNotes: requestInspectRangeDelete,
@@ -844,9 +845,7 @@ watch(
       await router.replace({ name: 'tag-studio' })
       return
     }
-    syncMetaDraftsFromProject()
     titleEditing.value = false
-    titleDetailsOpen.value = false
     applyEditorQueryFromRoute()
     rebuildScheduler()
     syncEditorQueryToRoute()
@@ -876,7 +875,6 @@ watch(
   (mode) => {
     if (mode !== 'view') return
     titleEditing.value = false
-    titleDetailsOpen.value = false
     harmonizeOpen.value = false
     keyChangeOpen.value = false
     tweaksOpen.value = false
@@ -947,59 +945,9 @@ watch(
   },
 )
 
-function syncMetaDraftsFromProject(): void {
-  const p = project.value
-  titleDraft.value = p?.title ?? ''
-  subtitleDraft.value = p?.subtitle ?? ''
-  composerDraft.value = p?.composer ?? ''
-  arrangerDraft.value = p?.arranger ?? ''
-  sheetNoteDraft.value = p?.sheetNote ?? ''
-}
-
-function projectHasAdditionalDetails(): boolean {
-  const p = project.value
-  return !!(
-    p?.subtitle?.trim() ||
-    p?.composer?.trim() ||
-    p?.arranger?.trim() ||
-    p?.sheetNote?.trim()
-  )
-}
-
-async function startTitleEdit(): Promise<void> {
-  if (project.value?.view.mode === 'view') return
-  syncMetaDraftsFromProject()
-  titleDetailsOpen.value = projectHasAdditionalDetails()
-  titleEditing.value = true
-  await nextTick()
-  const el = titleInputRef.value
-  el?.focus()
-  el?.select()
-}
-
 function cancelTitleEdit(): void {
-  syncMetaDraftsFromProject()
+  editorHeaderRef.value?.cancelTitleEdit()
   titleEditing.value = false
-  titleDetailsOpen.value = false
-}
-
-function commitTitleEdit(): void {
-  if (!project.value) {
-    titleEditing.value = false
-    titleDetailsOpen.value = false
-    return
-  }
-  const title = (titleDraft.value.trim() || 'Untitled tag').slice(0, 120)
-  titleDraft.value = title
-  store.patchProject({
-    title,
-    subtitle: subtitleDraft.value.trim().slice(0, 120),
-    composer: composerDraft.value.trim().slice(0, 120),
-    arranger: arrangerDraft.value.trim().slice(0, 120),
-    sheetNote: sheetNoteDraft.value.trim().slice(0, 400),
-  })
-  titleEditing.value = false
-  titleDetailsOpen.value = false
 }
 
 function snapPlayheadToGrid(): void {
@@ -1461,6 +1409,8 @@ async function auditionTick(
   const p = project.value
   if (!p) return
   stopSketchHear()
+  // Chords-dock Hear keeps its own voices; cut them so two auditions never overlap.
+  harmonizeRef.value?.stopAudition?.()
   // Cut the previous stack quickly so rapid ←/→ / H doesn't smear chords together.
   stopHearStack(HEAR_STACK_RETRIGGER_FADE_SEC)
   const melodyPartId = melodyPartAtTick(p, tick)
@@ -1477,40 +1427,55 @@ async function auditionTick(
   const batch = ++hearStackSeq
   const voices: AuditionVoice[] = []
 
+  const gainOpts = mixGainOptsFromPrefs(prefs)
   for (const n of sounding) {
-    const { volume, pan } = n.partId
-      ? mixForPart(n.partId, mix)
-      : { volume: 0.9, pan: 0 }
+    const { pan } = n.partId ? mixForPart(n.partId, mix) : { pan: 0 }
     voices.push({
       voiceKey: `hear-${batch}-${n.id}`,
       midi: n.midi,
-      gain: volume,
+      gain: n.partId
+        ? partMixGain(n.partId, mix, gainOpts)
+        : applyOverallMixGain(1, gainOpts.overall),
       pan,
     })
   }
 
-  const skGain = sketchMixGain(mix)
-  if (skGain > 0) {
-    const midis = chordLayerMidisAtTick(tick, 'sketch')
+  // While Chords is previewing here, the preview *is* the chord: don't stack the
+  // existing Sketch / Detected pads on top of it (that is what sounded muddy).
+  const previewDraft = previewOverlapsRange(harmonyPreview.value, tick, tick + 1)
+    ? harmonyPreview.value
+    : null
+  const ghostHere = ghostNotes.value.some(
+    (g) => g.startTick <= tick && tick < g.startTick + Math.max(1, g.durationTicks),
+  )
+  const skGain = sketchMixGain(mix, gainOpts)
+  if (skGain > 0 && !ghostHere) {
+    const midis = previewDraft
+      ? resolveSketchHearMidis({
+          startTick: previewDraft.startTick,
+          rootPc: previewDraft.rootPc,
+          quality: previewDraft.quality,
+          leadMidi: prefs.tagRollSketchLockLeadVoicing ? harmonyLeadMidiAt(tick) : null,
+          mode: 'hold',
+          tonality: p.tonality,
+        })
+      : chordLayerMidisAtTick(tick, 'sketch')
     if (midis?.length) {
       const { pan } = mixForPart(TAG_ROLL_SKETCH_MIX_ID, mix)
       for (let i = 0; i < midis.length; i++) {
         voices.push({
           voiceKey: `hear-${batch}-sk-${i}`,
           midi: midis[i]!,
-          gain: 0.55 * skGain,
+          gain: skGain,
           pan,
         })
       }
     }
   }
 
-  let detGain = detectedMixGain(mix)
-  if (opts?.forceDetected && !(detGain > 0)) {
-    const vol = mixForPart(TAG_ROLL_DETECTED_MIX_ID, mix).volume
-    detGain = vol > 0 ? vol : TAG_ROLL_DETECTED_VOLUME
-  }
-  if (detGain > 0) {
+  let detGain = detectedMixGain(mix, gainOpts)
+  if (opts?.forceDetected && !(detGain > 0)) detGain = forcedDetectedMixGain(mix, gainOpts)
+  if (detGain > 0 && !previewDraft && !ghostHere) {
     const midis = chordLayerMidisAtTick(tick, 'detected')
     if (midis?.length) {
       const { pan } = mixForPart(TAG_ROLL_DETECTED_MIX_ID, mix)
@@ -1518,7 +1483,7 @@ async function auditionTick(
         voices.push({
           voiceKey: `hear-${batch}-hd-${i}`,
           midi: midis[i]!,
-          gain: 0.5 * detGain,
+          gain: detGain,
           pan,
         })
       }
@@ -1819,7 +1784,10 @@ function onLockAllDetected(segId?: string): void {
     return
   }
   const n = store.lockDetectedAsMyChords(holes)
-  if (n > 0) syncSketchToCoachPillars()
+  if (n > 0) {
+    revealSketchLane()
+    syncSketchToCoachPillars()
+  }
 }
 
 function onCompleteFromParts(): void {
@@ -2140,7 +2108,13 @@ function onHarmonizeClose(): void {
   if (harmonyPreview.value?.source === 'harmonize') harmonyPreview.value = null
 }
 
+/** Chords written to Sketch must be visible — expand the Sketch lane if it is collapsed. */
+function revealSketchLane(): void {
+  if (prefs.tagRollChordsLaneCollapsed) prefs.setTagRollChordsLaneCollapsed(false)
+}
+
 function onChordsDeclared(): void {
+  revealSketchLane()
   syncSketchToCoachPillars()
   // Detected promote → treat as Sketch cell for lane chrome.
   const id = store.selectedSketchSpanIds[0]
@@ -2398,34 +2372,6 @@ function toggleRoles(): void {
   }
 }
 
-function toggleMarks(): void {
-  if (marksOpen.value) {
-    marksOpen.value = false
-    return
-  }
-  marksOpen.value = true
-  partsOpen.value = false
-  mixerOpen.value = false
-}
-
-function toggleParts(): void {
-  if (partsOpen.value) {
-    partsOpen.value = false
-    return
-  }
-  partsOpen.value = true
-  marksOpen.value = false
-  mixerOpen.value = false
-}
-
-function onToggleMixer(): void {
-  mixerOpen.value = !mixerOpen.value
-  if (mixerOpen.value) {
-    partsOpen.value = false
-    marksOpen.value = false
-  }
-}
-
 function nudgePlayhead(dir: -1 | 1): void {
   const p = project.value
   if (!p) return
@@ -2507,13 +2453,40 @@ function toggleDottedDuration(): void {
   store.addDurationTicks = toggleDottedDurationTicks(store.addDurationTicks)
 }
 
+const chordWalk = useChordWalkKeys({
+  chordsOpen: () => harmonizeOpen.value,
+  coachShellOpen: () => coachOpen.value || coachDetached.value,
+  coachChordMode: () => coachRollNavState.value.chordMode,
+  rolesAssignActive: () => !!store.assignNoteRolesActive,
+  panel: () => harmonizeRef.value,
+  coach: {
+    stepSuggest: coachRollNavStepSuggest,
+    stepVoicing: coachRollNavStepVoicing,
+    toggleSpread: coachRollNavToggleSpread,
+    apply: coachRollTransportPrimary,
+    hear: coachRollTransportHear,
+    nextEmpty: coachRollTransportSecondary,
+    hearStack: () => onHearStack(),
+  },
+})
+
 /** Chord Walk / dialogs own the keyboard — Note Entry keys step aside. */
+const chordWalkDockStatus = computed(() => {
+  if (!harmonizeOpen.value) return { status: '', chordLabel: '', empty: 0 }
+  // Re-read after each walk step (selection / playhead / Sketch edits).
+  void store.selectedNoteId
+  void store.selectedSketchSpanIds.join(',')
+  void store.current?.view.playheadTick
+  void (store.current?.harmonySketch ?? [])
+    .map((x) => `${x.id}:${x.quality}`)
+    .join('|')
+  return (
+    harmonizeRef.value?.getWalkStatus?.() ?? { status: '', chordLabel: '', empty: 0 }
+  )
+})
+
 const noteEntrySuspended = computed(
-  () =>
-    (((coachOpen.value || coachDetached.value) && coachRollNavState.value.chordMode) ||
-      harmonizeOpen.value) ||
-    shortcutsOpen.value ||
-    tupletEditorOpen.value,
+  () => chordWalk.chordWalkActive.value || shortcutsOpen.value || tupletEditorOpen.value,
 )
 
 const { runNoteEntryAction, handleNoteEntryKey } = useTagRollNoteEntry({
@@ -2539,495 +2512,58 @@ const { runNoteEntryAction, handleNoteEntryKey } = useTagRollNoteEntry({
   onNextMeasure,
 })
 
-function onKeyDown(e: KeyboardEvent): void {
-  if (isTypingTarget(e.target)) return
-  if (!project.value) return
+const { onKeyDown } = useTagRollEditorKeys({
+  store,
+  prefs,
+  project: () => project.value,
+  sheetLayoutEdit,
+  getSheetViewport: () => sheetViewportRef.value,
+  sheetSelectedMeasures,
+  getSheetFormatPanel: () => sheetFormatPanelRef.value,
+  getSheetMeasureLane: () => sheetMeasureLaneRef.value,
+  handleNoteEntryKey,
+  harmonizeOpen,
+  syncSketchToCoachPillars,
+  chordWalk,
+  onSpaceTransport,
+  onEnterTransport,
+  tupletEditorOpen,
+  onTupletEditorClose,
+  shortcutsOpen,
+  titleEditing,
+  cancelTitleEdit,
+  clearRollSelection,
+  exitSheetLayoutEdit,
+  onHarmonizeClose,
+  coachOpen,
+  coachDetached,
+  onCoachClose,
+  partsOpen,
+  marksOpen,
+  mixerOpen,
+  chordPreviewOpen,
+  onReturnToZero,
+  navigateSelectedNote,
+  ensureSelectedNoteInView,
+  nudgePlayhead,
+  nudgeSelectedNotes,
+  onPrevMeasure,
+  onNextMeasure,
+  onSheetStepStack,
+  toggleDottedDuration,
+  nudgeDuration,
+  setDurationPreset,
+  chordDeclaredSegments,
+  chordDetectSegments,
+  clearLaneChordSession,
+  onStop,
+  onAssignMelodyPart,
+  toggleHarmonize,
+  onHearStack,
+  onHearSketchAtPlayhead,
+  onCycleDetectedAltAtPlayhead,
+})
 
-  const mod = matchModKey(e)
-  const key = e.key
-  const readOnly = project.value.view.mode === 'view'
-  const sheetSurface =
-    readOnly && project.value.view.scoreSurface === 'sheet'
-
-  // Format / mark layout undo works on the sheet surface (view mode).
-  if (mod && key.toLowerCase() === 'z' && e.shiftKey) {
-    if (readOnly && !sheetSurface) return
-    e.preventDefault()
-    store.redo()
-    return
-  }
-  if (mod && key.toLowerCase() === 'z') {
-    if (readOnly && !sheetSurface) return
-    e.preventDefault()
-    store.undo()
-    return
-  }
-  if (mod && key.toLowerCase() === 'y') {
-    if (readOnly && !sheetSurface) return
-    e.preventDefault()
-    store.redo()
-    return
-  }
-  if (mod && key === 'Backspace') {
-    if (readOnly) return
-    e.preventDefault()
-    if (harmonizeOpen.value) store.undo()
-    else store.cancelLastEdit()
-    return
-  }
-
-  if (handleNoteEntryKey(e, readOnly)) return
-
-  if (sheetSurface && sheetLayoutEdit.value) {
-    const markSel = sheetViewportRef.value?.getMarkSelection?.() ?? null
-    const ctx = sheetLayoutHotkeyContextFromEvent(e, {
-      markSelected: !!markSel,
-      measuresSelected: sheetSelectedMeasures.value.length > 0,
-    })
-    const action = resolveSheetLayoutHotkey(e, ctx)
-    if (sheetLayoutHotkeyShouldPrevent(action)) {
-      e.preventDefault()
-      if (action.type === 'clearMark') {
-        sheetViewportRef.value?.clearMarkSelection?.()
-        return
-      }
-      if (action.type === 'nudgeMark') {
-        sheetViewportRef.value?.nudgeSelected?.(action.dx, action.dy)
-        return
-      }
-      if (!sheetFormatPanelRef.value?.handleLayoutHotkeyAction?.(action)) {
-        sheetMeasureLaneRef.value?.handleLayoutHotkeyAction?.(action)
-      }
-      return
-    }
-  }
-
-  if (mod && (key.toLowerCase() === 'c' || key.toLowerCase() === 'x')) {
-    if (readOnly) return
-    e.preventDefault()
-    if (store.chordsLaneFocused) {
-      if (key.toLowerCase() === 'x') {
-        if (store.cutSelectedSketchSpans()) syncSketchToCoachPillars()
-      } else store.copySelectedSketchSpans()
-    } else if (key.toLowerCase() === 'x') store.cutSelectedNotes()
-    else store.copySelectedNotes()
-    return
-  }
-  if (mod && key.toLowerCase() === 'v') {
-    if (readOnly) return
-    e.preventDefault()
-    if (store.chordsLaneFocused) {
-      if (store.pasteSketchSpansAtPlayhead()) syncSketchToCoachPillars()
-    } else store.pasteNotesAtPlayhead()
-    return
-  }
-  // Sketch split at playhead (blade) — `|` when one span is selected.
-  if (!readOnly && (key === '|' || (key === '\\' && e.shiftKey))) {
-    if (store.selectedSketchSpanIds.length === 1) {
-      e.preventDefault()
-      if (store.splitSelectedSketchAtPlayhead()) syncSketchToCoachPillars()
-      return
-    }
-  }
-  if (mod && key.toLowerCase() === 'a') {
-    if (readOnly) return
-    e.preventDefault()
-    if (store.chordsLaneFocused) {
-      store.selectSketchSpans((project.value.harmonySketch ?? []).filter((s) => s.locked).map((s) => s.id))
-      return
-    }
-    const p = project.value
-    if (!p) return
-    const focus = p.view.focusActivePart ? p.view.activePartId : null
-    const ids = p.notes
-      .filter((n) => !focus || n.partId === focus)
-      .map((n) => n.id)
-    store.selectNotes(ids)
-    return
-  }
-
-  if (mod) return
-
-  if (key === ' ' || key === 'Spacebar') {
-    e.preventDefault()
-    onSpaceTransport()
-    return
-  }
-  if (key === 'Enter') {
-    // Chords / Coach: Enter = Apply. Else play / pause in place.
-    const chordWalkActive =
-      ((coachOpen.value || coachDetached.value) && coachRollNavState.value.chordMode) ||
-      harmonizeOpen.value
-    if (
-      matchChordWalkKey({
-        chordWalkActive,
-        typingTarget: false,
-        rolesAssignActive: !!store.assignNoteRolesActive,
-        shiftKey: e.shiftKey,
-        key,
-      }) === 'apply'
-    ) {
-      e.preventDefault()
-      if (harmonizeOpen.value) harmonizeRef.value?.applySelectedSuggest?.()
-      else coachRollTransportPrimary()
-      return
-    }
-    if (store.selectedTupletId && !chordWalkActive) {
-      e.preventDefault()
-      tupletEditorOpen.value = true
-      return
-    }
-    e.preventDefault()
-    onEnterTransport()
-    return
-  }
-  if (key === 'Escape') {
-    e.preventDefault()
-    // Roles stays open on Esc — only clear the note selection (exit via Roles toggle or ✕).
-    if (store.assignNoteRolesActive) {
-      store.selectNote(null)
-      return
-    }
-    if (tupletEditorOpen.value) {
-      onTupletEditorClose()
-      return
-    }
-    if (shortcutsOpen.value) {
-      shortcutsOpen.value = false
-      return
-    }
-    if (titleEditing.value) {
-      cancelTitleEdit()
-      return
-    }
-    // Selection first — keep Chords / Coach open until Esc with nothing selected.
-    if (clearRollSelection()) return
-    if (sheetLayoutEdit.value) {
-      exitSheetLayoutEdit()
-      return
-    }
-    if (harmonizeOpen.value) {
-      onHarmonizeClose()
-      return
-    }
-    if (coachOpen.value || coachDetached.value) {
-      onCoachClose()
-      return
-    }
-    if (partsOpen.value) {
-      partsOpen.value = false
-      return
-    }
-    if (marksOpen.value) {
-      marksOpen.value = false
-      return
-    }
-    if (mixerOpen.value) {
-      mixerOpen.value = false
-      return
-    }
-    if (store.expressionTool) {
-      store.setExpressionTool(null)
-      return
-    }
-    if (store.tupletTool) {
-      store.setTupletTool(false)
-      return
-    }
-    if (!prefs.tagRollLyricsLaneCollapsed) {
-      prefs.setTagRollLaneCollapsed('lyrics', true)
-      return
-    }
-    return
-  }
-  if (key === '?' || (key === '/' && e.shiftKey)) {
-    e.preventDefault()
-    shortcutsOpen.value = !shortcutsOpen.value
-    return
-  }
-  if (key === 'Home') {
-    e.preventDefault()
-    onReturnToZero()
-    return
-  }
-
-  // Chord Walk: ↑↓ suggests, [/] inversion, W closed/wide, F/Enter apply,
-  // Tab apply+next Sketch / Shift+Tab previous Sketch, H hear, Q empty.
-  // ←→ move notes on the selected part (like a note click) and sync the edit chord below.
-  {
-    const chordWalkActive =
-      ((coachOpen.value || coachDetached.value) && coachRollNavState.value.chordMode) ||
-      harmonizeOpen.value
-    const walk = matchChordWalkKey({
-      chordWalkActive,
-      typingTarget: isTypingTarget(e.target),
-      rolesAssignActive: !!store.assignNoteRolesActive,
-      shiftKey: e.shiftKey,
-      key,
-    })
-    if (walk) {
-      // Sketch Tab walk is Chords-panel-only — do not steal Tab from Coach / browser focus.
-      if (
-        (walk === 'applyNextSketch' || walk === 'prevSketch') &&
-        !harmonizeOpen.value
-      ) {
-        // fall through
-      } else {
-        e.preventDefault()
-        if (walk === 'prevSuggest' || walk === 'nextSuggest') {
-          const dir = walk === 'prevSuggest' ? -1 : 1
-          if (harmonizeOpen.value) harmonizeRef.value?.stepSuggest?.(dir)
-          else coachRollNavStepSuggest(dir)
-          return
-        }
-        if (walk === 'prevVoicing' || walk === 'nextVoicing') {
-          const dir = walk === 'prevVoicing' ? -1 : 1
-          if (harmonizeOpen.value) harmonizeRef.value?.stepVoicing?.(dir)
-          else coachRollNavStepVoicing(dir)
-          return
-        }
-        if (walk === 'toggleSpread') {
-          if (harmonizeOpen.value) harmonizeRef.value?.toggleSpread?.()
-          else coachRollNavToggleSpread()
-          return
-        }
-        if (walk === 'apply') {
-          if (harmonizeOpen.value) harmonizeRef.value?.applySelectedSuggest?.()
-          else coachRollTransportPrimary()
-          return
-        }
-        if (walk === 'applyNextSketch') {
-          harmonizeRef.value?.applyNextSketch?.()
-          return
-        }
-        if (walk === 'prevSketch') {
-          harmonizeRef.value?.prevSketch?.()
-          return
-        }
-        if (walk === 'hear') {
-          if (coachOpen.value || coachDetached.value) coachRollTransportHear()
-          else if (harmonizeOpen.value) harmonizeRef.value?.hearSelectedSuggest?.()
-          else onHearStack()
-          return
-        }
-        if (walk === 'nextEmpty') {
-          if (harmonizeOpen.value) harmonizeRef.value?.stepNextEmpty?.()
-          else coachRollTransportSecondary()
-          return
-        }
-        return
-      }
-    }
-  }
-
-  if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
-    e.preventDefault()
-    const mode = project.value.view.mode
-    const hasSel = store.selectedNoteIds.length > 0
-    // Sheet view: ←/→ step stacks (+ hear); Shift+←/→ jump measure starts (silent).
-    if (sheetSurface && (key === 'ArrowLeft' || key === 'ArrowRight')) {
-      if (e.shiftKey) {
-        if (key === 'ArrowLeft') onPrevMeasure()
-        else onNextMeasure()
-      } else {
-        onSheetStepStack(key === 'ArrowLeft' ? -1 : 1)
-      }
-      return
-    }
-    if (hasSel && e.shiftKey && mode !== 'view') {
-      const snap = project.value.snapTicks || 120
-      if (key === 'ArrowLeft') nudgeSelectedNotes(0, -snap)
-      else if (key === 'ArrowRight') nudgeSelectedNotes(0, snap)
-      else if (key === 'ArrowUp') nudgeSelectedNotes(1, 0)
-      else nudgeSelectedNotes(-1, 0)
-      return
-    }
-    // Same-part note nav (including while Coach/Harmonize are open). Selection syncs
-    // the edit chord; playhead-only moves below do not.
-    if (hasSel && navigateSelectedNote(key)) {
-      ensureSelectedNoteInView()
-      return
-    }
-    if (key === 'ArrowLeft') nudgePlayhead(-1)
-    else if (key === 'ArrowRight') nudgePlayhead(1)
-    return
-  }
-  if (key === ',') {
-    e.preventDefault()
-    nudgePlayhead(-1)
-    return
-  }
-  if (key === '.') {
-    e.preventDefault()
-    // With notes selected: toggle dotted length. Otherwise nudge the playhead.
-    if (!readOnly && store.selectedNoteIds.length) toggleDottedDuration()
-    else nudgePlayhead(1)
-    return
-  }
-  if (key === 'Delete' || key === 'Backspace') {
-    if (tupletEditorOpen.value) return
-    if (readOnly) return
-    const exprId = store.selectedExpressionId
-    if (exprId) {
-      e.preventDefault()
-      const marker = project.value.tempoMarkers.find((m) => m.id === exprId)
-      if (marker?.tick === 0) return // never delete the start tempo via keyboard
-      if (marker) store.deleteTempoMarker(exprId)
-      else store.deleteExpression(exprId)
-      return
-    }
-    if (store.selectedSketchSpanIds.length) {
-      e.preventDefault()
-      const toNeighbor = (
-        x: (typeof chordDetectSegments.value)[number],
-      ): import('../lib/tagRoll/harmonySketch').HarmonyAbsorbNeighbor | null => {
-        if (x.rootPc == null) return null
-        const q = x.quality ?? 'major'
-        const quality = isHarmonySketchQuality(q) ? q : 'major'
-        return {
-          id: x.id,
-          startTick: x.startTick,
-          endTick: x.endTick,
-          rootPc: x.rootPc,
-          quality,
-        }
-      }
-      const removals: Array<{
-        id: string
-        startTick: number
-        endTick: number
-        left?: import('../lib/tagRoll/harmonySketch').HarmonyAbsorbNeighbor | null
-        right?: import('../lib/tagRoll/harmonySketch').HarmonyAbsorbNeighbor | null
-      }> = []
-      for (const list of [chordDeclaredSegments.value, chordDetectSegments.value]) {
-        for (let i = 0; i < list.length; i++) {
-          const cur = list[i]!
-          if (!store.selectedSketchSpanIds.includes(cur.id)) continue
-          removals.push({
-            id: cur.id,
-            startTick: cur.startTick,
-            endTick: cur.endTick,
-            left: i > 0 ? toNeighbor(list[i - 1]!) : null,
-            right: i < list.length - 1 ? toNeighbor(list[i + 1]!) : null,
-          })
-        }
-      }
-      store.deleteSelectedSketchSpans({ removals })
-      syncSketchToCoachPillars()
-      clearLaneChordSession()
-      return
-    }
-    if (store.selectedNoteIds.length) {
-      e.preventDefault()
-      store.deleteSelectedNotes()
-    }
-    return
-  }
-  // [/] while Chord Walk (Coach/Chords) cycle inversion — handled above.
-  if (key === '[') {
-    if (readOnly) return
-    e.preventDefault()
-    nudgeDuration(-1)
-    return
-  }
-  if (key === ']') {
-    if (readOnly) return
-    e.preventDefault()
-    nudgeDuration(1)
-    return
-  }
-  if (key === '>') {
-    if (readOnly) return
-    e.preventDefault()
-    toggleDottedDuration()
-    return
-  }
-
-  const lower = key.toLowerCase()
-  if (project.value && !mod) {
-    const part = findPartByHotkey(project.value.parts, lower)
-    if (part) {
-      e.preventDefault()
-      const sheet =
-        project.value.view.mode === 'view' &&
-        project.value.view.scoreSurface === 'sheet'
-      if (sheet) {
-        store.patchPartMix(
-          part.id,
-          sheetPartVisibilityMixPatch(part.id, project.value.mix),
-        )
-      } else {
-        store.setActivePart(part.id)
-      }
-      return
-    }
-  }
-  if (lower === 'n' && !e.shiftKey && !e.altKey) {
-    e.preventDefault()
-    store.toggleNoteEntry()
-    return
-  }
-  if (lower === 'v') {
-    e.preventDefault()
-    store.setMode('view')
-    return
-  }
-  if (lower === 'e') {
-    e.preventDefault()
-    store.setMode('compose')
-    return
-  }
-  if (lower === 't') {
-    e.preventDefault()
-    if (e.shiftKey) {
-      store.toggleTieSelectedNotes()
-      return
-    }
-    store.setTupletTool(!store.tupletTool)
-    return
-  }
-  if (lower === 'c') {
-    e.preventDefault()
-    store.cycleActivePart(1)
-    return
-  }
-  if (lower === 'y') {
-    e.preventDefault()
-    prefs.toggleTagRollLane('lyrics')
-    return
-  }
-  if (lower === 's') {
-    e.preventDefault()
-    onStop()
-    return
-  }
-  if (lower === 'm') {
-    e.preventDefault()
-    if (store.assignNoteRolesActive) onAssignMelodyPart()
-    else toggleHarmonize()
-    return
-  }
-  if (lower === 'h') {
-    e.preventDefault()
-    onHearStack()
-    return
-  }
-  if (lower === 'j') {
-    e.preventDefault()
-    onHearSketchAtPlayhead()
-    return
-  }
-  if (lower === 'a') {
-    e.preventDefault()
-    onCycleDetectedAltAtPlayhead()
-    return
-  }
-  if (key >= '1' && key <= '6') {
-    if (readOnly) return
-    e.preventDefault()
-    setDurationPreset(Number(key) - 1)
-  }
-}
 </script>
 
 <template>
@@ -3036,117 +2572,17 @@ function onKeyDown(e: KeyboardEvent): void {
     class="tr-ed"
     aria-label="Tag Roll editor"
   >
-    <header class="top">
-      <RouterLink class="back" to="/tag-studio" :title="tagRollTip('Back to projects')">
-        ← Projects
-      </RouterLink>
-      <div class="title-row" :class="{ editing: titleEditing }">
-        <template v-if="titleEditing">
-          <div class="title-edit-block">
-            <div class="title-edit-main">
-              <input
-                ref="titleInputRef"
-                v-model="titleDraft"
-                class="title-input"
-                maxlength="120"
-                aria-label="Arrangement name"
-                :title="tagRollTip('Arrangement name')"
-                @keydown.enter.prevent="commitTitleEdit"
-                @keydown.escape.prevent="cancelTitleEdit"
-              />
-              <label class="title-confirm" :title="tagRollTip('Apply title and details')">
-                <input
-                  type="checkbox"
-                  class="title-confirm-box"
-                  aria-label="Apply title and details"
-                  @change="commitTitleEdit"
-                />
-                <span class="title-confirm-mark" aria-hidden="true">✓</span>
-              </label>
-            </div>
-            <button
-              type="button"
-              class="title-details-toggle"
-              :aria-expanded="titleDetailsOpen"
-              :title="tagRollTip('Subtitle, composer, arranger, footer')"
-              @click="titleDetailsOpen = !titleDetailsOpen"
-            >
-              Additional details
-              <span class="title-details-chevron" aria-hidden="true">{{
-                titleDetailsOpen ? '▾' : '▸'
-              }}</span>
-            </button>
-            <div v-if="titleDetailsOpen" class="title-details">
-              <label class="title-detail-field">
-                <span>Subtitle</span>
-                <input
-                  v-model="subtitleDraft"
-                  type="text"
-                  maxlength="120"
-                  aria-label="Subtitle"
-                  @keydown.enter.prevent="commitTitleEdit"
-                  @keydown.escape.prevent="cancelTitleEdit"
-                />
-              </label>
-              <label class="title-detail-field">
-                <span>Composer</span>
-                <input
-                  v-model="composerDraft"
-                  type="text"
-                  maxlength="120"
-                  aria-label="Composer"
-                  @keydown.enter.prevent="commitTitleEdit"
-                  @keydown.escape.prevent="cancelTitleEdit"
-                />
-              </label>
-              <label class="title-detail-field">
-                <span>Arranger</span>
-                <input
-                  v-model="arrangerDraft"
-                  type="text"
-                  maxlength="120"
-                  aria-label="Arranger"
-                  @keydown.enter.prevent="commitTitleEdit"
-                  @keydown.escape.prevent="cancelTitleEdit"
-                />
-              </label>
-              <label class="title-detail-field">
-                <span>Footer note</span>
-                <input
-                  v-model="sheetNoteDraft"
-                  type="text"
-                  maxlength="400"
-                  aria-label="Footer note"
-                  @keydown.enter.prevent="commitTitleEdit"
-                  @keydown.escape.prevent="cancelTitleEdit"
-                />
-              </label>
-            </div>
-          </div>
-        </template>
-        <template v-else>
-          <h1 class="title-text" :title="project.title">{{ project.title || 'Untitled tag' }}</h1>
-          <button
-            v-if="project.view.mode !== 'view'"
-            type="button"
-            class="title-edit"
-            :title="tagRollTip('Edit title and details')"
-            aria-label="Edit title and details"
-            @click="startTitleEdit"
-          >
-            ✎
-          </button>
-        </template>
-      </div>
-      <button
-        type="button"
-        class="shortcuts-btn"
-        :title="tipByShortcutId('shortcuts', 'Keyboard shortcuts overview')"
-        @click="shortcutsOpen = true"
-      >
-        Keyboard Shortcuts
-      </button>
-    </header>
+    <TagRollEditorHeader
+      ref="editorHeaderRef"
+      :title="project.title ?? ''"
+      :subtitle="project.subtitle ?? ''"
+      :composer="project.composer ?? ''"
+      :arranger="project.arranger ?? ''"
+      :sheet-note="project.sheetNote ?? ''"
+      :read-only="project.view.mode === 'view'"
+      v-model:editing="titleEditing"
+      @open-shortcuts="shortcutsOpen = true"
+    />
 
     <TagRollToolbar
       :harmonize-open="harmonizeOpen"
@@ -3386,12 +2822,21 @@ function onKeyDown(e: KeyboardEvent): void {
             @action="runNoteEntryAction"
             @shortcuts="shortcutsOpen = true"
           />
+          <TagRollChordsWalkDock
+            v-if="harmonizeOpen && project.view.mode !== 'view'"
+            :status="chordWalkDockStatus.status"
+            :chord-label="chordWalkDockStatus.chordLabel"
+            :empty="chordWalkDockStatus.empty"
+            @action="chordWalk.dispatch"
+            @shortcuts="shortcutsOpen = true"
+            @close="onHarmonizeClose"
+          />
           <TagRollMediaBar
-            :playing="store.transportPlaying" :mixer-open="mixerOpen"
+            :playing="store.transportPlaying" :mixer-open="mixerOpen" :preview-open="chordPreviewOpen"
             @beginning="onReturnToZero" @prev-measure="onPrevMeasure" @next-measure="onNextMeasure"
             @return-origin="onReturnToOrigin" @play-pause="onPlayPause" @stop="onStop"
-            @hear-stack="onHearStack" @mixer="onToggleMixer" @nudge-time="onNudgeCellW"
-            @nudge-pitch="(d) => store.nudgeCellH(d)"
+            @hear-stack="onHearStack" @mixer="onToggleMixer" @preview="onToggleChordPreview"
+            @nudge-time="onNudgeCellW" @nudge-pitch="(d) => store.nudgeCellH(d)"
           />
         </div>
         <ArrangingCoachDock
@@ -3414,7 +2859,7 @@ function onKeyDown(e: KeyboardEvent): void {
           @open-in-coach="onHarmonizeOpenInCoach"
           @preview-ghost="onGhost" @clear-ghost="ghostNotes = []"
           @update:preview="onHarmonyPreview" @declared="onChordsDeclared"
-          @focus-range="(a, b) => relayCoachFocusRange(a, b, 'none')"
+          @release-inspect="releaseInspectRange" @adopt-detected="onLockAllDetected()"
           @remove-sketch="onChordsRemoveSketch"
         />
         <aside
@@ -3455,6 +2900,11 @@ function onKeyDown(e: KeyboardEvent): void {
     <TagRollPartsPanel v-if="project.view.mode !== 'view'" :open="partsOpen" @close="partsOpen = false" />
     <TagRollViewFiltersPanel :open="marksOpen" @close="marksOpen = false" />
     <TagRollMixerPanel :open="mixerOpen" @close="mixerOpen = false" />
+    <TagRollChordPreviewPanel
+      :open="chordPreviewOpen"
+      :detect-segments="chordDetectSegments"
+      @close="chordPreviewOpen = false"
+    />
     <TagRollShortcutsOverlay :open="shortcutsOpen" @close="shortcutsOpen = false" />
     <SelectionBar
       :count="tupletSelectionBarOpen ? 1 : 0"
@@ -3573,190 +3023,6 @@ function onKeyDown(e: KeyboardEvent): void {
   overflow: hidden;
   background: var(--bg, var(--surface));
   min-height: 100dvh;
-}
-.top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.55rem;
-  flex: 0 0 auto;
-}
-.back {
-  color: var(--accent);
-  text-decoration: none;
-  font-weight: 600;
-  font-size: 0.9rem;
-}
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex: 1 1 12rem;
-  min-width: 0;
-  max-width: min(36rem, 70vw);
-}
-.title-row.editing {
-  align-items: flex-start;
-  max-width: min(28rem, 100%);
-  flex: 1 1 18rem;
-  z-index: 5;
-}
-.title-edit-block {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  flex: 1 1 auto;
-  min-width: 0;
-  width: 100%;
-  padding: 0.35rem 0.4rem 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: 0 8px 22px color-mix(in srgb, #000 12%, transparent);
-}
-.title-edit-main {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-width: 0;
-}
-.title-text {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: inherit;
-  font-weight: 700;
-  font-size: 1.05rem;
-  color: var(--text);
-  line-height: 1.25;
-}
-.title-edit {
-  flex: 0 0 auto;
-  width: 2rem;
-  height: 2rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 1rem;
-  cursor: pointer;
-  padding: 0;
-}
-.title-edit:hover {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--text);
-}
-.title-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: 100%;
-  min-height: 40px;
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg, var(--surface));
-  color: var(--text);
-  font: inherit;
-  font-weight: 650;
-  font-size: 1.05rem;
-}
-.title-details-toggle {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0;
-  padding: 0.15rem 0.2rem;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.title-details-toggle:hover {
-  color: var(--text);
-}
-.title-details-chevron {
-  font-size: 0.72rem;
-  line-height: 1;
-}
-.title-details {
-  display: grid;
-  gap: 0.4rem;
-  padding-top: 0.15rem;
-  border-top: 1px solid var(--border);
-}
-.title-detail-field {
-  display: grid;
-  gap: 0.15rem;
-  font-size: 0.72rem;
-  color: var(--muted);
-}
-.title-detail-field input {
-  font: inherit;
-  font-size: 0.88rem;
-  color: var(--text);
-  min-height: 2rem;
-  padding: 0.3rem 0.45rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg, var(--surface));
-}
-.title-confirm {
-  position: relative;
-  flex: 0 0 auto;
-  width: 2.25rem;
-  height: 2.25rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid color-mix(in srgb, #2a8c5a 45%, var(--border));
-  border-radius: 8px;
-  background: color-mix(in srgb, #2a8c5a 14%, var(--surface));
-  cursor: pointer;
-}
-.title-confirm-box {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.title-confirm-mark {
-  font-weight: 800;
-  font-size: 1rem;
-  color: #1f6b45;
-  pointer-events: none;
-}
-.title-confirm:hover {
-  background: color-mix(in srgb, #2a8c5a 22%, var(--surface));
-}
-.shortcuts-btn {
-  margin-left: auto;
-  min-height: 36px;
-  padding: 0.3rem 0.7rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.84rem;
-  font-weight: 650;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.shortcuts-btn:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 .stage {
   position: relative;

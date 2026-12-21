@@ -3,12 +3,6 @@
  * voice 1 above its staff, voice 2 below — fixed Y (no pitch jumps).
  * Also hosts legacy Annotation textLine helpers for non-straight mode.
  */
-import type { StaveNote } from 'vexflow'
-import {
-  SHEET_LYRIC_SIZE_DEFAULT,
-  sheetLyricSizePtToPx,
-} from '../sheetFormat'
-import type { TagRollViewPrefs } from '../types'
 import {
   lyricMarkFallbackKey,
   resolveLyricMarkLayout,
@@ -20,6 +14,20 @@ import {
   parseLyricSyllable,
   type ParsedLyricSyllable,
 } from './sheetLyricSyllabic'
+import {
+  estimateLyricBackdropWidthPx,
+  leftBarlineXForNote,
+  clampStraightLyricCenterPastLeftBarline,
+  resolveStraightLyricLaneOverlaps,
+} from './sheetLyricLanesOverlap'
+import {
+  DEFAULT_LINE_PX,
+  lyricLaneNudgePx,
+  liftAboveStaffLyricAboveMark,
+  noteStemInkYs,
+  staffEdgeYs,
+  straightLyricLaneY,
+} from './sheetLyricLanesLayout'
 
 export type LyricLanePlaced = OverlayPlaced & {
   lyric?: string
@@ -27,279 +35,11 @@ export type LyricLanePlaced = OverlayPlaced & {
   partId?: string
 }
 
-/** Push lyric lines below stems / noteheads (VexFlow textLine units). */
-const LYRIC_TEXT_LINE_V1 = 2
-const LYRIC_TEXT_LINE_V2 = 3
-
 /** Engraved lyric fill — match notehead ink (not muted grey). */
 export const SHEET_LYRIC_FILL = '#1a1a1a'
 
 /** Hairline between above-staff lyric baseline and a mark’s optical top. */
 export const SHEET_ABOVE_MARK_LYRIC_GAP_PX = 1
-
-const DEFAULT_LINE_PX = 10
-
-/** Approximate advance for a lyric syllable (melisma / spacing helpers). */
-export function estimateLyricBackdropWidthPx(text: string, fontPx: number): number {
-  const fs = Math.max(8, fontPx)
-  let units = 0
-  for (const ch of text) {
-    if (ch === ' ' || ch === '-' || ch === '–') units += 0.35
-    else if ("'’il.,;:".includes(ch)) units += 0.4
-    else if (ch === 'm' || ch === 'w' || ch === 'M' || ch === 'W') units += 0.95
-    else units += 0.62
-  }
-  return Math.max(fs * 0.75, Math.round(units * fs + fs * 0.45))
-}
-
-/** @deprecated Kept for tests; lyrics no longer draw opaque backdrops. */
-export function lyricBackdropBox(
-  x: number,
-  y: number,
-  text: string,
-  fontPx: number,
-  side: 'above' | 'below',
-): { x: number; y: number; width: number; height: number } {
-  const fs = Math.max(8, fontPx)
-  const width = estimateLyricBackdropWidthPx(text, fs)
-  const height = Math.round(fs * 1.15)
-  const top =
-    side === 'above'
-      ? y - height
-      : y
-  return { x: x - width / 2, y: top, width, height }
-}
-
-type LyricSyllableBox = {
-  left: number
-  right: number
-  top: number
-  bottom: number
-}
-
-/** Axis-aligned ink box for a centered straight-lane syllable. */
-export function straightLyricSyllableBox(
-  x: number,
-  y: number,
-  text: string,
-  fontPx: number,
-  side: 'above' | 'below',
-): LyricSyllableBox {
-  const fs = Math.max(8, fontPx)
-  const half = estimateLyricBackdropWidthPx(text, fs) / 2
-  const ascent = Math.round(fs * 0.85)
-  const descent = Math.round(fs * 0.2)
-  if (side === 'above') {
-    // Alphabetic baseline at y.
-    return {
-      left: x - half,
-      right: x + half,
-      top: y - ascent,
-      bottom: y + descent,
-    }
-  }
-  // Hanging baseline at y.
-  return {
-    left: x - half,
-    right: x + half,
-    top: y,
-    bottom: y + ascent + descent,
-  }
-}
-
-/** Left barline X for the measure that owns this note (VexFlow stave origin). */
-export function leftBarlineXForNote(note: StaveNote): number | null {
-  try {
-    const stave = note.getStave()
-    const x = stave?.getX()
-    return stave && Number.isFinite(x) ? (x as number) : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Keep a centered syllable’s left ink edge at or just past the measure’s left
- * barline (beat-1 lyrics that would spill into the previous bar).
- * Only shifts right; never left.
- */
-export function clampStraightLyricCenterPastLeftBarline(
-  centerX: number,
-  text: string,
-  fontPx: number,
-  barlineX: number,
-  gapPx = 1,
-): number {
-  if (!text.trim() || !Number.isFinite(centerX) || !Number.isFinite(barlineX)) {
-    return centerX
-  }
-  const half = estimateLyricBackdropWidthPx(text, fontPx) / 2
-  const minCenter = barlineX + Math.max(0, gapPx) + half
-  return Math.max(centerX, minCenter)
-}
-
-function lyricBoxesOverlap(
-  a: LyricSyllableBox,
-  b: LyricSyllableBox,
-  /** Positive = require air; negative = allow this much ink/barline intrusion. */
-  padPx: number,
-): boolean {
-  const p = Number.isFinite(padPx) ? padPx : 0
-  return (
-    a.left < b.right + p &&
-    a.right + p > b.left &&
-    a.top < b.bottom + p &&
-    a.bottom + p > b.top
-  )
-}
-
-/** Default allowed horizontal/vertical ink overlap before a dodge fires (em). */
-const DEFAULT_OVERLAP_SLACK_EM = 0.28
-
-export type StraightLyricOverlapOpts = {
-  fontPx: number
-  /**
-   * Vertical dodge step as a multiple of lyric em (font px). Default 1 ≈ one
-   * line of type between stacked syllables.
-   */
-  dodgeGapEm?: number
-  /**
-   * Max left shift (em) applied to an earlier syllable to keep both on the
-   * base lane. Default 1. Mild barline intrusion after a backshift is fine.
-   */
-  maxBackshiftEm?: number
-  /**
-   * How much boxes may overlap (em) before counting as a collision.
-   * Covers light barline / glyph intrusion. Default ~0.28.
-   */
-  overlapSlackEm?: number
-}
-
-/**
- * When consecutive straight-lane syllables collide, first try sliding the
- * earlier word left a little; if that is not enough, stack the later one
- * vertically (further from the staff, then toward, then extra rows).
- * Mutates `x` / `y` on items; returns the same array for chaining.
- */
-export function resolveStraightLyricLaneOverlaps<
-  T extends { x: number; y: number; text: string; side: 'above' | 'below' },
->(items: T[], fontPxOrOpts: number | StraightLyricOverlapOpts): T[] {
-  const opts: StraightLyricOverlapOpts =
-    typeof fontPxOrOpts === 'number' ? { fontPx: fontPxOrOpts } : fontPxOrOpts
-  const fs = Math.max(8, opts.fontPx)
-  const dodgeEm = Math.max(0.35, Math.min(2.5, opts.dodgeGapEm ?? 1))
-  const step = Math.max(6, Math.round(fs * 0.95 * dodgeEm))
-  // Negative pad = allow a little ink/barline overlap before dodging.
-  const slackEm = Math.max(
-    0,
-    Math.min(0.75, opts.overlapSlackEm ?? DEFAULT_OVERLAP_SLACK_EM),
-  )
-  const pad = -Math.round(fs * slackEm)
-  const maxBackshift = Math.max(0, Math.round(fs * (opts.maxBackshiftEm ?? 1)))
-  const placed: { box: LyricSyllableBox; item: T }[] = []
-
-  const boxAt = (item: T, x: number, y: number, text: string) =>
-    straightLyricSyllableBox(x, y, text, fs, item.side)
-
-  const collidesWith = (
-    box: LyricSyllableBox,
-    except?: T,
-  ): { box: LyricSyllableBox; item: T } | null => {
-    for (let i = placed.length - 1; i >= 0; i--) {
-      const p = placed[i]!
-      if (except && p.item === except) continue
-      if (lyricBoxesOverlap(box, p.box, pad)) return p
-    }
-    return null
-  }
-
-  const tryBackshiftEarlier = (item: T, text: string, baseY: number): boolean => {
-    if (maxBackshift < 1) return false
-    const itemBox = boxAt(item, item.x, baseY, text)
-    const hit = collidesWith(itemBox)
-    if (!hit) return true
-    // Only cheat when the conflict is the immediate earlier neighbor on the
-    // same baseline (horizontal squeeze), not an already-stacked row.
-    if (Math.abs(hit.item.y - baseY) > 1) return false
-
-    const half = estimateLyricBackdropWidthPx(text, fs) / 2
-    const itemLeft = item.x - half
-    const needed = hit.box.right + pad - itemLeft
-    if (needed <= 0) return !collidesWith(itemBox)
-    const shift = Math.min(maxBackshift, Math.ceil(needed))
-    const newX = hit.item.x - shift
-    const hitText = hit.item.text.trim()
-    if (!hitText) return false
-    const shiftedBox = boxAt(hit.item, newX, hit.item.y, hitText)
-    // Don't shove the earlier word into something before it.
-    if (collidesWith(shiftedBox, hit.item)) return false
-    const prevX = hit.item.x
-    const prevBox = hit.box
-    hit.item.x = newX
-    hit.box = shiftedBox
-    if (!collidesWith(boxAt(item, item.x, baseY, text))) return true
-    // Both don't fit after the cheat — leave the earlier word where it was
-    // and fall through to a vertical dodge.
-    hit.item.x = prevX
-    hit.box = prevBox
-    return false
-  }
-
-  for (const item of items) {
-    const text = item.text.trim()
-    if (!text) continue
-
-    const baseY = item.y
-    let x = item.x
-    let y = baseY
-    let box = boxAt(item, x, y, text)
-
-    if (collidesWith(box)) {
-      if (tryBackshiftEarlier(item, text, baseY)) {
-        box = boxAt(item, item.x, baseY, text)
-        x = item.x
-        y = baseY
-      } else {
-        // Prefer further from the staff (above → up; below → down).
-        const away = item.side === 'above' ? baseY - step : baseY + step
-        const toward = item.side === 'above' ? baseY + step : baseY - step
-        const awayBox = boxAt(item, item.x, away, text)
-        if (!collidesWith(awayBox)) {
-          y = away
-          box = awayBox
-        } else {
-          const towardBox = boxAt(item, item.x, toward, text)
-          if (!collidesWith(towardBox)) {
-            y = toward
-            box = towardBox
-          } else {
-            let cleared = false
-            for (let n = 2; n <= 3; n++) {
-              const yy =
-                item.side === 'above' ? baseY - step * n : baseY + step * n
-              const b = boxAt(item, item.x, yy, text)
-              if (!collidesWith(b)) {
-                y = yy
-                box = b
-                cleared = true
-                break
-              }
-            }
-            if (!cleared) {
-              y = item.side === 'above' ? baseY - step * 3 : baseY + step * 3
-              box = boxAt(item, item.x, y, text)
-            }
-          }
-        }
-      }
-    }
-
-    item.x = x
-    item.y = y
-    placed.push({ box, item })
-  }
-  return items
-}
 
 /**
  * Apply Bold stroke to VexFlow Annotation lyric texts (non-straight mode).
@@ -346,288 +86,6 @@ export function raiseSheetNoteLayers(svg: SVGSVGElement): void {
     ].join(', '),
   )
   for (const n of nodes) svg.appendChild(n)
-}
-
-/** Base lyric textLine for stem-up (v1) / stem-down (v2), plus user nudge. */
-export function lyricTextLineForVoice(voice: 1 | 2, offset = 0): number {
-  const base = voice === 1 ? LYRIC_TEXT_LINE_V1 : LYRIC_TEXT_LINE_V2
-  return Math.max(0, Math.round((base + offset) * 10) / 10)
-}
-
-export function lyricLaneClearancePx(
-  fontPx: number,
-  linePx = DEFAULT_LINE_PX,
-  stemLength = 1,
-): number {
-  const font = Math.max(9, fontPx)
-  const stemScale = Math.max(0.4, stemLength)
-  // ~2.25 spaces past the staff — enough for typical stems without parking
-  // syllables (and thus chords) half a staff away in empty air.
-  const stemPastStaff = Math.round(Math.max(8, linePx) * 2.25 * stemScale)
-  const pad = Math.round(font * 0.28)
-  return stemPastStaff + pad
-}
-
-/** Hairline gap between stem tip (or staff fallback) and lyric ink. */
-export function lyricStemPadPx(fontPx: number): number {
-  return Math.max(3, Math.round(Math.max(9, fontPx) * 0.3))
-}
-
-/** Per-part nudge in px (positive = further from the staff). */
-export function lyricLaneNudgePx(fontPx: number, offset: number): number {
-  return offset * Math.max(3, fontPx * 0.4)
-}
-
-export function straightLyricAboveExtentPx(
-  fontPx: number,
-  offset = 0,
-  stemLength = 1,
-  linePx = DEFAULT_LINE_PX,
-): number {
-  const o = Math.max(0, offset)
-  return (
-    lyricLaneClearancePx(fontPx, linePx, stemLength) +
-    lyricLaneNudgePx(fontPx, o) +
-    Math.round(Math.max(9, fontPx) * 0.85)
-  )
-}
-
-/** Global + per-part lyric visibility (missing part key = visible). */
-export function isSheetLyricPartVisible(
-  view: Pick<TagRollViewPrefs, 'sheetShowLyrics' | 'sheetLyricPartVisible'>,
-  partId: string,
-): boolean {
-  if (view.sheetShowLyrics === false) return false
-  return view.sheetLyricPartVisible?.[partId] !== false
-}
-
-export function maxStraightLyricAboveExtentPx(
-  fontPx: number,
-  offsets: Readonly<Record<string, number>>,
-  abovePartIds: readonly string[],
-  partVisible: (partId: string) => boolean,
-  stemLength = 1,
-  linePx = DEFAULT_LINE_PX,
-): number {
-  let max = 0
-  let any = false
-  for (const id of abovePartIds) {
-    if (!partVisible(id)) continue
-    any = true
-    max = Math.max(
-      max,
-      straightLyricAboveExtentPx(fontPx, offsets[id] ?? 0, stemLength, linePx),
-    )
-  }
-  return any ? max : 0
-}
-
-/**
- * Top-to-top stave spacing in staff-spaces (× stave.space px).
- * No-lyrics floors leave room for opposing stems (~2+ spaces past each
- * staff into the gap); lyric presets open further for lead/bari lanes.
- */
-const SPACE_BETWEEN_STAVES_TIGHT = 8
-const SPACE_BETWEEN_STAVES = 9.5
-const SPACE_BETWEEN_STAVES_WIDE = 12
-const SPACE_BETWEEN_STAVES_LYRICS_TIGHT = 10.5
-const SPACE_BETWEEN_STAVES_LYRICS = 12.5
-const SPACE_BETWEEN_STAVES_LYRICS_WIDE = 16.5
-
-/**
- * Extra staff-spaces so lead (below upper) + bari (above lower) both clear
- * stems in the shared inter-staff white space. Returns the deficit vs
- * `baseTopToTop` (from {@link staveGapSpaces}); callers also add the lyric
- * stave-gap pad in the engraver.
- */
-export function straightLyricStaveGapExtra(
-  fontPx: number,
-  linePx = DEFAULT_LINE_PX,
-  stemLength = 1,
-  /** Current lyric/no-lyric base top-to-top before this extra (and before pad). */
-  baseTopToTop = SPACE_BETWEEN_STAVES_LYRICS,
-): number {
-  const lp = Math.max(8, linePx)
-  const oneLane =
-    (lyricLaneClearancePx(fontPx, lp, stemLength) + Math.max(9, fontPx) * 0.85) / lp
-  // Staff height (4) + two stem-cleared lyric lanes + air between them.
-  const neededTopToTop = 4 + oneLane * 2 + 1.2
-  return Math.max(0, Math.round((neededTopToTop - baseTopToTop) * 10) / 10)
-}
-
-export function sheetLyricSystemPads(opts: {
-  straightLyrics: boolean
-  lyricFontPx: number
-  lyricOffsets: Readonly<Record<string, number>>
-  abovePartIds: readonly string[]
-  lyricPartOn: (partId: string) => boolean
-  topMargin?: number
-  bottomMargin?: number
-  stemLength?: number
-  linePx?: number
-}): { exprHeadroom: number; staffTailPad: number } {
-  const font = Math.max(9, opts.lyricFontPx)
-  const linePx = opts.linePx ?? DEFAULT_LINE_PX
-  const stem = opts.stemLength ?? 1
-  const topClear = opts.straightLyrics
-    ? maxStraightLyricAboveExtentPx(
-        font,
-        opts.lyricOffsets,
-        opts.abovePartIds,
-        opts.lyricPartOn,
-        stem,
-        linePx,
-      )
-    : 0
-  const belowClear = opts.straightLyrics
-    ? lyricLaneClearancePx(font, linePx, stem) + Math.round(font * 0.9)
-    : 0
-  return {
-    exprHeadroom: Math.round(8 * (opts.topMargin ?? 1)) + topClear,
-    staffTailPad: Math.round(10 * (opts.bottomMargin ?? 1)) + belowClear,
-  }
-}
-
-/** Screen/paint-px chord gap above staff, lifted for straight above-staff lyrics. */
-export function sheetChordGapAboveStaffPx(
-  view: Pick<
-    TagRollViewPrefs,
-    | 'sheetShowLyrics'
-    | 'sheetStraightLyrics'
-    | 'sheetLyricSize'
-    | 'sheetLyricOffsets'
-    | 'sheetLyricPartVisible'
-    | 'sheetScoreScale'
-    | 'sheetStemLength'
-    | 'sheetChordGap'
-  >,
-  abovePartIds: readonly string[],
-  /** Override score scale (e.g. userSize × screen render ratio for HTML overlays). */
-  scaleOverride?: number,
-): number {
-  const s = Math.max(0.55, scaleOverride ?? view.sheetScoreScale ?? 1)
-  const gapMul = Math.max(0.5, Math.min(2.5, view.sheetChordGap ?? 1))
-  // Comfort gap only — Format "Chord gap" should not invent empty lyric bands.
-  let gap = Math.round(6 * s * gapMul)
-  const straight =
-    view.sheetShowLyrics !== false && view.sheetStraightLyrics !== false
-  if (!straight || !abovePartIds.length) return gap
-  const extent = maxStraightLyricAboveExtentPx(
-    sheetLyricSizePtToPx(view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT),
-    view.sheetLyricOffsets ?? {},
-    abovePartIds,
-    (id) => isSheetLyricPartVisible(view, id),
-    view.sheetStemLength ?? 0.8,
-  )
-  if (extent > 0) {
-    // Sit just above above-staff lyric ink; keep a hairline of air (not × gapMul).
-    gap = Math.max(gap, Math.round(extent * s) + Math.round(3 * s))
-  }
-  return gap
-}
-
-/**
- * Base top-to-top stave gap for VexFlow `spaceBetweenStaves` (with
- * `spaceBelow` left at 0 so this value alone is the true top-to-top).
- */
-export function staveGapSpaces(
-  pref: 'tight' | 'normal' | 'wide' | string | undefined,
-  showLyrics: boolean,
-  fine = 1,
-): number {
-  let base: number
-  if (showLyrics) {
-    if (pref === 'tight') base = SPACE_BETWEEN_STAVES_LYRICS_TIGHT
-    else if (pref === 'wide') base = SPACE_BETWEEN_STAVES_LYRICS_WIDE
-    else base = SPACE_BETWEEN_STAVES_LYRICS
-  } else if (pref === 'tight') base = SPACE_BETWEEN_STAVES_TIGHT
-  else if (pref === 'wide') base = SPACE_BETWEEN_STAVES_WIDE
-  else base = SPACE_BETWEEN_STAVES
-  // Keep stems from colliding even at the lowest fine multiplier.
-  return Math.max(7, Math.round(base * Math.max(0.4, Math.min(2.8, fine)) * 10) / 10)
-}
-
-export function staffEdgeYs(note: StaveNote): { top: number; bot: number } | null {
-  try {
-    const stave = note.getStave()
-    if (!stave) return null
-    const top = stave.getYForLine(0)
-    const bot = stave.getYForLine(4)
-    if (!Number.isFinite(top) || !Number.isFinite(bot)) return null
-    return { top, bot }
-  } catch {
-    return null
-  }
-}
-
-/** Notehead + stem tip bounds (VexFlow: topY = upper tip, baseY = lower tip). */
-export function noteStemInkYs(note: StaveNote): { top: number; bot: number } | null {
-  try {
-    const ys = note.getYs().filter((y) => Number.isFinite(y))
-    if (!ys.length) return null
-    let top = Math.min(...ys)
-    let bot = Math.max(...ys)
-    try {
-      if (typeof note.hasStem === 'function' && note.hasStem()) {
-        const e = note.getStemExtents()
-        if (Number.isFinite(e.topY)) top = Math.min(top, e.topY)
-        if (Number.isFinite(e.baseY)) bot = Math.max(bot, e.baseY)
-      }
-    } catch {
-      /* whole notes / rests — notehead only */
-    }
-    return { top, bot }
-  } catch {
-    return null
-  }
-}
-
-/**
- * Raise an above-staff alphabetic baseline so its ink clears a mark box top.
- * Above lyrics use dominant-baseline alphabetic (ink above y) — do NOT subtract
- * an extra half-em or the syllable floats far above the mark.
- */
-export function liftAboveStaffLyricAboveMark(
-  baselineY: number,
-  markTop: number,
-  gap: number,
-): number {
-  if (baselineY + gap <= markTop) return baselineY
-  return markTop - gap
-}
-
-/**
- * Straight-lane baseline Y.
- * Above: alphabetic baseline (glyphs sit above y, toward empty space).
- * Below: hanging top (glyphs hang down from y).
- */
-export function straightLyricLaneY(
-  side: 'above' | 'below',
-  staffEdge: number,
-  stemExtreme: number | null,
-  fontPx: number,
-  linePx = DEFAULT_LINE_PX,
-  nudgePx = 0,
-  stemLength = 1,
-): number {
-  const clear = lyricLaneClearancePx(fontPx, linePx, stemLength)
-  const pad = lyricStemPadPx(fontPx)
-  if (side === 'above') {
-    const fromStaff = staffEdge - clear
-    const fromStem =
-      stemExtreme != null && Number.isFinite(stemExtreme)
-        ? stemExtreme - pad
-        : fromStaff
-    // Alphabetic baseline just above the obstacle.
-    return Math.min(fromStaff, fromStem) - nudgePx
-  }
-  const fromStaff = staffEdge + clear
-  const fromStem =
-    stemExtreme != null && Number.isFinite(stemExtreme)
-      ? stemExtreme + pad
-      : fromStaff
-  // Hanging: y is the top of the text.
-  return Math.max(fromStaff, fromStem) + nudgePx
 }
 
 type LaneAgg = {
@@ -1082,3 +540,32 @@ export function drawStraightLyricLanes(
   }
   return laidOut
 }
+
+
+export {
+  estimateLyricBackdropWidthPx,
+  lyricBackdropBox,
+  straightLyricSyllableBox,
+  leftBarlineXForNote,
+  clampStraightLyricCenterPastLeftBarline,
+  resolveStraightLyricLaneOverlaps,
+  type StraightLyricOverlapOpts,
+} from './sheetLyricLanesOverlap'
+
+export {
+  lyricTextLineForVoice,
+  lyricLaneClearancePx,
+  lyricStemPadPx,
+  lyricLaneNudgePx,
+  straightLyricAboveExtentPx,
+  isSheetLyricPartVisible,
+  maxStraightLyricAboveExtentPx,
+  straightLyricStaveGapExtra,
+  sheetLyricSystemPads,
+  sheetChordGapAboveStaffPx,
+  staveGapSpaces,
+  staffEdgeYs,
+  noteStemInkYs,
+  liftAboveStaffLyricAboveMark,
+  straightLyricLaneY,
+} from './sheetLyricLanesLayout'

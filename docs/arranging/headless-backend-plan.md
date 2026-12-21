@@ -421,7 +421,7 @@ Dates are indicative sequencing, not calendar commitments. **H1 and H2 can paral
 - [ ] Port + fake adapter under `src/**/*.test.ts`  
 - [ ] Happy path + adversarial/edge tests  
 - [ ] Curriculum/lesson ids updated if new lint/fix  
-- [ ] Master [`implementation-plan.md`](implementation-plan.md) status row updated  
+- [ ] Main [`implementation-plan.md`](implementation-plan.md) status row updated  
 - [ ] God-file budgets respected (split if needed)  
 - [ ] `npm test && npm run typecheck` green  
 

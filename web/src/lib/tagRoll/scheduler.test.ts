@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTagRollScheduler } from './scheduler'
+import {
+  TAG_ROLL_CHORD_VOICE_PAD,
+  TAG_ROLL_DETECTED_MIX_ID,
+  TAG_ROLL_SKETCH_MIX_ID,
+  TAG_ROLL_VOLUME_GAIN_CEILING,
+} from './mix'
 import { TAG_ROLL_PPQ } from './types'
 
 function fakePlayer() {
@@ -548,5 +554,115 @@ describe('createTagRollScheduler', () => {
     expect(sched.isPlaying()).toBe(false)
     expect(playheads.at(-1)).toBe(until)
     sched.dispose()
+  })
+
+  describe('mixer gain reaching the player', () => {
+    function playOnce(
+      volume: number,
+      extra: Partial<Parameters<typeof createTagRollScheduler>[0]> = {},
+      mixOverride?: Parameters<typeof createTagRollScheduler>[0]['getMix'],
+    ) {
+      const clock = installClock()
+      const player = fakePlayer()
+      const sched = createTagRollScheduler({
+        getNotes: () => [
+          { id: 'n', partId: 'lead', midi: 60, startTick: 0, durationTicks: TAG_ROLL_PPQ * 2 },
+        ],
+        getBpm: () => 120,
+        getLengthTicks: () => TAG_ROLL_PPQ * 8,
+        getMix:
+          mixOverride ??
+          (() => [{ partId: 'lead', volume, pan: 0, mute: false, solo: false }]),
+        player: player as never,
+        onPlayhead: () => undefined,
+        ...extra,
+      })
+      sched.play(0)
+      clock.setNow(20)
+      clock.tick()
+      sched.dispose()
+      return player
+    }
+
+    it('part notes: fader values go through the soft-knee, not straight to gain', () => {
+      const gains = [0.5, 1, 1.5, 2].map(
+        (v) => (playOnce(v).noteOn.mock.calls[0]![2] as { gain: number }).gain,
+      )
+      expect(gains[0]).toBeCloseTo(0.5)
+      expect(gains[1]).toBe(1)
+      expect(gains[2]).toBeGreaterThan(1)
+      expect(gains[2]).toBeLessThan(1.5) // compressed, not linear
+      expect(gains[3]).toBeCloseTo(TAG_ROLL_VOLUME_GAIN_CEILING)
+      expect([...gains].sort((a, b) => a - b)).toEqual(gains) // monotonic
+    })
+
+    it('Sketch chord notes use the padded chord-layer gain (no stray 0.55 multiplier)', () => {
+      const sketchMix = { partId: TAG_ROLL_SKETCH_MIX_ID, volume: 1, pan: 0, mute: false, solo: false }
+      const player = playOnce(1, {
+        getHarmonySketch: () => [
+          { id: 'c', startTick: 0, endTick: TAG_ROLL_PPQ * 4, rootPc: 0, quality: 'major', locked: true },
+        ],
+      }, () => [
+        { partId: 'lead', volume: 1, pan: 0, mute: false, solo: false },
+        sketchMix,
+      ])
+      const chord = player.noteOn.mock.calls
+        .map((c) => c[2] as { voiceKey: string; gain: number })
+        .filter((o) => o.voiceKey.startsWith('hs:'))
+      expect(chord).toHaveLength(4)
+      for (const o of chord) expect(o.gain).toBeCloseTo(TAG_ROLL_CHORD_VOICE_PAD)
+    })
+
+    it('normalize + overall volume scale part gains without rewriting the faders', () => {
+      const clock = installClock()
+      const player = fakePlayer()
+      const sched = createTagRollScheduler({
+        getNotes: () => [
+          { id: 't', partId: 'tenor', midi: 67, startTick: 0, durationTicks: TAG_ROLL_PPQ * 2 },
+          { id: 'l', partId: 'lead', midi: 60, startTick: 0, durationTicks: TAG_ROLL_PPQ * 2 },
+        ],
+        getBpm: () => 120,
+        getLengthTicks: () => TAG_ROLL_PPQ * 8,
+        getMix: () => [
+          { partId: 'tenor', volume: 0.5, pan: 0, mute: false, solo: false },
+          { partId: 'lead', volume: 1, pan: 0, mute: false, solo: false },
+        ],
+        getMixGainOpts: () => ({ normalize: true, overall: 0.5 }),
+        player: player as never,
+        onPlayhead: () => undefined,
+      })
+      sched.play(0)
+      clock.setNow(20)
+      clock.tick()
+      const byPart = Object.fromEntries(
+        player.noteOn.mock.calls.map((c) => [
+          (c[2] as { voiceKey: string }).voiceKey,
+          (c[2] as { gain: number }).gain,
+        ]),
+      )
+      expect(byPart['part:lead']).toBeCloseTo(0.5) // 1.0 after normalize × overall 0.5
+      expect(byPart['part:tenor']).toBeCloseTo(0.25) // 0.5 after normalize × overall 0.5
+      sched.dispose()
+    })
+
+    it('Detected chord notes follow the Detected fader, silent while muted', () => {
+      const detected = (mute: boolean, volume: number) =>
+        playOnce(1, {
+          getDetectedSpans: () => [
+            { id: 'd', startTick: 0, endTick: TAG_ROLL_PPQ * 4, rootPc: 7, quality: 'seventh' },
+          ],
+        }, () => [
+          { partId: 'lead', volume: 1, pan: 0, mute: false, solo: false },
+          { partId: TAG_ROLL_DETECTED_MIX_ID, volume, pan: 0, mute, solo: false },
+        ]).noteOn.mock.calls
+          .map((c) => c[2] as { voiceKey: string; gain: number })
+          .filter((o) => o.voiceKey.startsWith('hd:'))
+      expect(detected(true, 1)).toHaveLength(0)
+      const quiet = detected(false, 0.5)
+      const loud = detected(false, 2)
+      expect(quiet).toHaveLength(4)
+      expect(loud[0]!.gain).toBeGreaterThan(quiet[0]!.gain)
+      expect(loud[0]!.gain).toBeCloseTo(TAG_ROLL_VOLUME_GAIN_CEILING * TAG_ROLL_CHORD_VOICE_PAD)
+    })
   })
 })

@@ -13,6 +13,7 @@ import {
   type VoicingPresetId,
   type VoicingProfile,
 } from '../../domain/arranging/voicingProfile'
+import { VOICING_PRESET_CHIPS } from '../../domain/arranging/voicingPresetChips'
 import { midiPitchLabel } from '../../lib/tagRoll/keySignature'
 import { midiToY, yToMidi } from '../../lib/tagRoll/normalize'
 import {
@@ -42,11 +43,7 @@ const PART_META: Record<
   tenor: { label: 'Tenor', short: 'Tn', color: '#c45c26' },
 }
 
-const rangePresets: { id: Exclude<VoicingPresetId, 'custom'>; label: string }[] = [
-  { id: 'ttbb', label: 'TTBB' },
-  { id: 'satb', label: 'SATB' },
-  { id: 'ssaa', label: 'SSAA' },
-]
+const rangePresets = VOICING_PRESET_CHIPS
 
 const profile = computed(
   (): VoicingProfile =>
@@ -472,6 +469,7 @@ onUnmounted(() => {
             class="vrp-preset"
             :class="{ on: voicingPresetId === p.id }"
             role="menuitemradio"
+            :title="p.title"
             :aria-checked="voicingPresetId === p.id"
             @click="applyRangePreset(p.id)"
           >

@@ -30,68 +30,31 @@ import {
   preferredPinCountForLayout,
   type PrimaryNavLayouts,
 } from '../lib/primaryNav'
-import { resolveInitialSheetErodeLevel, type SheetErodeLevel } from '../lib/sheetErode'
 import type { LibraryAudioPartsMode } from '../lib/audioParts'
 import { type MixPanSetting } from '../audio/multiPartMix'
-import {
-  DEFAULT_RECORDER_CAPTURE,
-  DEFAULT_QUICK_RECORD,
-  normalizeRecorderCapture,
-  normalizeQuickRecordPrefs,
-} from '../types/recorder'
-import {
-  DEFAULT_OPTICAL_FRAME_BYTES,
-  DEFAULT_OPTICAL_GRID_CODES,
-  DEFAULT_OPTICAL_TX_FPS,
-  normalizeOpticalDisplayScale,
-  normalizeOpticalFrameBytes,
-  normalizeOpticalGridCodes,
-  normalizeOpticalTxFps,
-} from '../lib/decimen/sendSettings'
-import {
-  DEFAULT_OPTICAL_TRANSFER_PRESET,
-  normalizeOpticalTransferPreset,
-  type OpticalTransferPreset,
-} from '../lib/decimen/opticalTransferPresets'
-import {
-  DEFAULT_PDF_RASTER_CACHE_MAX_MB,
-  normalizePdfRasterCacheMaxMb,
-  PDF_RASTER_CACHE_MAX_MB_KEY,
-} from '../offline/pdfRasterCache'
 import {
   APPLY_DETUNE_GLOBAL_KEY,
   AUDIO_RECORDER_ENABLED_KEY,
   BROWSE_WELCOME_KEY,
   LIBRARY_PARTS_KEY,
   LOCAL_LIBRARY_ENABLED_KEY,
-  OPTICAL_AUTO_DENSITY_KEY,
-  OPTICAL_CAMERA_DEVICE_KEY,
-  OPTICAL_DISPLAY_SCALE_KEY,
-  OPTICAL_FRAME_BYTES_KEY,
-  OPTICAL_GRID_CODES_KEY,
-  OPTICAL_PRESET_KEY,
   OPTICAL_TRANSFER_ENABLED_KEY,
-  OPTICAL_TX_FPS_KEY,
   OS_SHARE_TRANSFER_ENABLED_KEY,
   PRIMARY_NAV_DESKTOP_SIDEBAR_COLLAPSED_KEY,
   PRIMARY_NAV_DESKTOP_SIDEBAR_KEY,
   type PartSide,
-  QUICK_RECORD_KEY,
-  RECORDER_CAPTURE_KEY,
-  SHARE_BARBERSHOP_TAGS_KEY,
-  SHARE_FULLSCREEN_KEY,
-  SHEET_INVERT_KEY,
   SING_MODE_KEY,
   SING_TOGETHER_ENABLED_KEY,
   SOLO_IN_FILE_KEY,
-  type SheetFsPageMode,
   TAG_ROLL_CELL_H_KEY,
   TAG_ROLL_CELL_W_KEY,
   TAG_ROLL_CHORDS_LANE_COLLAPSED_KEY,
   TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY,
+  TAG_ROLL_CHORD_WALK_HEAR_KEY,
   TAG_ROLL_COACH_GUIDED_STEP_KEY,
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
   TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY,
+  TAG_ROLL_CHORD_WALK_DOCK_COLLAPSED_KEY,
   TAG_ROLL_DECLARED_LANE_COLLAPSED_KEY,
   TAG_ROLL_DETECTED_LANE_COLLAPSED_KEY,
   TAG_ROLL_BETA_FEATURES_KEY,
@@ -99,9 +62,13 @@ import {
   TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY,
   TAG_ROLL_LYRICS_LANE_COLLAPSED_KEY,
   TAG_ROLL_METRONOME_SOUND_KEY,
+  TAG_ROLL_OVERALL_VOLUME_DEFAULT,
+  TAG_ROLL_OVERALL_VOLUME_KEY,
+  TAG_ROLL_OVERALL_VOLUME_MAX,
   TAG_ROLL_METRONOME_VOLUME_DEFAULT,
   TAG_ROLL_METRONOME_VOLUME_KEY,
   TAG_ROLL_METRONOME_VOLUME_MAX,
+  TAG_ROLL_MIX_NORMALIZE_KEY,
   TAG_ROLL_VOICING_RANGES_OPEN_KEY,
   TAG_ROLL_VOICING_RANGE_FILTER_KEY,
   WEBRTC_TRANSFER_ENABLED_KEY,
@@ -114,9 +81,6 @@ import {
   loadPathOptimizePrefs,
   loadPitchPipePrefs,
   loadPrimaryNavLayouts,
-  loadSheetFsPageMode,
-  loadSheetPianoHeightPx,
-  loadSheetPianoKeyScale,
   loadSideMap,
   loadSoundfontFavoriteKeys,
   loadString,
@@ -130,6 +94,7 @@ import { createLabsFlagActions } from './preferences/labsFlags'
 import { createDigitalTunerActions } from './preferences/digitalTunerActions'
 import { createTagRollChromeActions } from './preferences/tagRollChrome'
 import { createOpticalRecorderActions } from './preferences/opticalRecorder'
+import { createOpticalRecorderState } from './preferences/opticalRecorderState'
 import { loadDigitalTunerPrefs } from '../lib/preferences/digitalTuner'
 
 export type {
@@ -142,6 +107,8 @@ export type {
   TagRollPathOptimizePrefs,
 } from './preferences/storage'
 export {
+  TAG_ROLL_OVERALL_VOLUME_DEFAULT,
+  TAG_ROLL_OVERALL_VOLUME_MAX,
   TAG_ROLL_METRONOME_VOLUME_DEFAULT,
   TAG_ROLL_METRONOME_VOLUME_MAX,
   defaultPitchPipePrefs,
@@ -198,26 +165,25 @@ export const usePreferencesStore = defineStore('preferences', () => {
    * When false, list taps open the normal tag page (default).
    */
   const singMode = ref(loadBool(SING_MODE_KEY, false))
-  /**
-   * When true, Copy/Share tag links include `?fullscreen` so recipients open the sheet fullscreen.
-   */
-  const shareFullscreen = ref(loadBool(SHARE_FULLSCREEN_KEY, false))
-  /**
-   * When true, Copy/Share/QR use the barbershoptags.com tag page instead of this app.
-   */
-  const shareBarbershopTags = ref(loadBool(SHARE_BARBERSHOP_TAGS_KEY, false))
-  /**
-   * Fullscreen multi-page navigation: discrete one-page pager vs continuous vertical scroll.
-   * Sticky across Local Library / tag sheet opens.
-   */
-  const sheetFsPageMode = ref<SheetFsPageMode>(loadSheetFsPageMode())
-  /** Fullscreen sheet piano: key width percent (more/fewer keys visible). */
-  const sheetPianoKeyScale = ref(loadSheetPianoKeyScale())
-  const sheetPianoHeightPx = ref(loadSheetPianoHeightPx())
-  /** When true, invert sheet page colors for night reading. */
-  const sheetInvert = ref(loadBool(SHEET_INVERT_KEY, false))
-  /** Sheet erode intensity (off / light / medium / strong). */
-  const sheetErode = ref<SheetErodeLevel>(resolveInitialSheetErodeLevel())
+  const {
+    shareFullscreen,
+    shareBarbershopTags,
+    sheetFsPageMode,
+    sheetPianoKeyScale,
+    sheetPianoHeightPx,
+    sheetInvert,
+    sheetErode,
+    recorderCapturePrefs,
+    quickRecordPrefs,
+    opticalTransferFrameBytes,
+    opticalTransferAutoDensity,
+    opticalTransferGridCodes,
+    opticalTransferTxFps,
+    opticalTransferDisplayScale,
+    opticalTransferPreset,
+    opticalTransferCameraDeviceId,
+    pdfRasterCacheMaxMb,
+  } = createOpticalRecorderState()
   /**
    * Optical transfer (More → Optical transfer). Always on; legacy Labs key forced on.
    */
@@ -276,6 +242,15 @@ export const usePreferencesStore = defineStore('preferences', () => {
       Math.max(0, loadNumber(TAG_ROLL_METRONOME_VOLUME_KEY, TAG_ROLL_METRONOME_VOLUME_DEFAULT)),
     ),
   )
+  /** Mixer Overall Volume fader (persists across projects). */
+  const tagRollOverallVolume = ref(
+    Math.min(
+      TAG_ROLL_OVERALL_VOLUME_MAX,
+      Math.max(0, loadNumber(TAG_ROLL_OVERALL_VOLUME_KEY, TAG_ROLL_OVERALL_VOLUME_DEFAULT)),
+    ),
+  )
+  /** Scale strip faders so the loudest audible music strip hits 100% before Overall Volume. */
+  const tagRollMixNormalize = ref(loadBool(TAG_ROLL_MIX_NORMALIZE_KEY, true))
   /** Favorited SoundFont instruments (persists across projects). */
   const tagRollSoundfontFavorites = ref<string[]>(loadSoundfontFavoriteKeys())
   const tagRollExpressionLaneCollapsed = ref(
@@ -285,12 +260,16 @@ export const usePreferencesStore = defineStore('preferences', () => {
   const tagRollNoteEntryDockCollapsed = ref(
     loadBool(TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY, false),
   )
+  const tagRollChordWalkDockCollapsed = ref(
+    loadBool(TAG_ROLL_CHORD_WALK_DOCK_COLLAPSED_KEY, false),
+  )
   /** Last Coach rail page (home | chords | check | polish). */
   const tagRollCoachGuidedStep = ref(
     loadString(TAG_ROLL_COACH_GUIDED_STEP_KEY, 'home') || 'home',
   )
   /** After Chord Walk Apply, step to next empty (else next moment). */
   const tagRollChordWalkAutoAdvance = ref(loadBool(TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY, false))
+  const tagRollChordWalkHear = ref(loadBool(TAG_ROLL_CHORD_WALK_HEAR_KEY, true))
   /** Piano-side ensemble Ranges strip (global arranging tool). */
   const tagRollVoicingRangesOpen = ref(loadBool(TAG_ROLL_VOICING_RANGES_OPEN_KEY, false))
   /** When on, Coach/Harmonize Suggest filters to part bands + max span. */
@@ -355,63 +334,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
   const preferredSidebarNavPinCount = computed(() =>
     preferredPinCountForLayout(primaryNavLayouts.value.sidebar, 'sidebar'),
   )
-  /** Last-used MediaRecorder capture settings for Labs Audio Recorder. */
-  const recorderCapturePrefs = ref(
-    (() => {
-      try {
-        const raw = localStorage.getItem(RECORDER_CAPTURE_KEY)
-        if (!raw) return DEFAULT_RECORDER_CAPTURE
-        return normalizeRecorderCapture(JSON.parse(raw))
-      } catch {
-        return DEFAULT_RECORDER_CAPTURE
-      }
-    })(),
-  )
-  /** Quick Record auto-labels / notes (capture format lives in recorderCapturePrefs). */
-  const quickRecordPrefs = ref(
-    (() => {
-      try {
-        const raw = localStorage.getItem(QUICK_RECORD_KEY)
-        if (!raw) return DEFAULT_QUICK_RECORD
-        return normalizeQuickRecordPrefs(JSON.parse(raw))
-      } catch {
-        return DEFAULT_QUICK_RECORD
-      }
-    })(),
-  )
-  /** Payload bytes per animated QR frame for optical transfer. */
-  const opticalTransferFrameBytes = ref(
-    normalizeOpticalFrameBytes(loadNumber(OPTICAL_FRAME_BYTES_KEY, DEFAULT_OPTICAL_FRAME_BYTES)),
-  )
-  /** When true, pick lowest density/FPS/grid that still aims for the preset airtime. */
-  const opticalTransferAutoDensity = ref(loadBool(OPTICAL_AUTO_DENSITY_KEY, true))
-  /** Experimental multi-stream grid code count (1, 2, 4, 6, 9). */
-  const opticalTransferGridCodes = ref(
-    normalizeOpticalGridCodes(loadNumber(OPTICAL_GRID_CODES_KEY, DEFAULT_OPTICAL_GRID_CODES)),
-  )
-  /** Animated frames per second while sending an optical transfer. */
-  const opticalTransferTxFps = ref(
-    normalizeOpticalTxFps(loadNumber(OPTICAL_TX_FPS_KEY, DEFAULT_OPTICAL_TX_FPS)),
-  )
-  /** Stage fill factor for fullscreen optical QR (1 = max stage, 0.4 = smallest). */
-  const opticalTransferDisplayScale = ref(
-    normalizeOpticalDisplayScale(loadNumber(OPTICAL_DISPLAY_SCALE_KEY, 1)),
-  )
-  /** Auto / Ultra / Reliable / Balanced / Fast / Fastest — user-facing send tuning. */
-  const opticalTransferPreset = ref<OpticalTransferPreset>(
-    normalizeOpticalTransferPreset(loadString(OPTICAL_PRESET_KEY, DEFAULT_OPTICAL_TRANSFER_PRESET)),
-  )
-  /** Preferred MediaDeviceInfo.deviceId for optical receive camera (empty = default). */
-  const opticalTransferCameraDeviceId = ref(loadString(OPTICAL_CAMERA_DEVICE_KEY, ''))
-  /**
-   * Max durable PDF→WebP raster cache size (MB). FIFO eviction by insert time.
-   * 0 disables IndexedDB writes (session memory may still help briefly).
-   */
-  const pdfRasterCacheMaxMb = ref(
-    normalizePdfRasterCacheMaxMb(
-      loadNumber(PDF_RASTER_CACHE_MAX_MB_KEY, DEFAULT_PDF_RASTER_CACHE_MAX_MB),
-    ),
-  )
   const deps: StoreDeps = {
     initialPipe,
     partSoloInFile,
@@ -460,12 +382,16 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollCellH,
     tagRollMetronomeSound,
     tagRollMetronomeVolume,
+    tagRollOverallVolume,
+    tagRollMixNormalize,
     tagRollSoundfontFavorites,
     tagRollExpressionLaneCollapsed,
     tagRollCoachLaneCollapsed,
     tagRollNoteEntryDockCollapsed,
+    tagRollChordWalkDockCollapsed,
     tagRollCoachGuidedStep,
     tagRollChordWalkAutoAdvance,
+    tagRollChordWalkHear,
     tagRollVoicingRangesOpen,
     tagRollVoicingRangeFilter,
     tagRollPathOptimizePrefs,
@@ -558,13 +484,17 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setTagRollCellSize,
     setTagRollMetronomeSound,
     setTagRollMetronomeVolume,
+    setTagRollOverallVolume,
+    setTagRollMixNormalize,
     toggleTagRollSoundfontFavorite,
     isTagRollSoundfontFavorite,
     setTagRollExpressionLaneCollapsed,
     setTagRollCoachLaneCollapsed,
     setTagRollNoteEntryDockCollapsed,
+    setTagRollChordWalkDockCollapsed,
     setTagRollCoachGuidedStep,
     setTagRollChordWalkAutoAdvance,
+    setTagRollChordWalkHear,
     setTagRollVoicingRangesOpen,
     toggleTagRollVoicingRangesOpen,
     setTagRollVoicingRangeFilter,
@@ -659,12 +589,16 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollCellH,
     tagRollMetronomeSound,
     tagRollMetronomeVolume,
+    tagRollOverallVolume,
+    tagRollMixNormalize,
     tagRollSoundfontFavorites,
     tagRollExpressionLaneCollapsed,
     tagRollCoachLaneCollapsed,
     tagRollNoteEntryDockCollapsed,
+    tagRollChordWalkDockCollapsed,
     tagRollCoachGuidedStep,
     tagRollChordWalkAutoAdvance,
+    tagRollChordWalkHear,
     tagRollVoicingRangesOpen,
     tagRollVoicingRangeFilter,
     tagRollPathOptimizePrefs,
@@ -733,13 +667,17 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setTagRollCellSize,
     setTagRollMetronomeSound,
     setTagRollMetronomeVolume,
+    setTagRollOverallVolume,
+    setTagRollMixNormalize,
     toggleTagRollSoundfontFavorite,
     isTagRollSoundfontFavorite,
     setTagRollExpressionLaneCollapsed,
     setTagRollCoachLaneCollapsed,
     setTagRollNoteEntryDockCollapsed,
+    setTagRollChordWalkDockCollapsed,
     setTagRollCoachGuidedStep,
     setTagRollChordWalkAutoAdvance,
+    setTagRollChordWalkHear,
     setTagRollVoicingRangesOpen,
     toggleTagRollVoicingRangesOpen,
     setTagRollVoicingRangeFilter,

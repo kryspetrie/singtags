@@ -39,7 +39,7 @@ function dist(a: string, b: string): number {
 }
 
 describe('pianoRollLaneColor', () => {
-  it('keeps scale rows chromatic and piano keys neutral on a light roll', () => {
+  it('keeps scale rows lightly chromatic and piano keys neutral on a light roll', () => {
     const whiteOut = lane(light, false, false)
     const whiteIn = lane(light, false, true)
     const blackOut = lane(light, true, false)
@@ -47,27 +47,33 @@ describe('pianoRollLaneColor', () => {
 
     expect(whiteOut).toBe(light.background)
     expect(chroma(blackOut)).toBeLessThan(12)
-    expect(chroma(whiteIn)).toBeGreaterThan(36)
-    expect(chroma(blackIn)).toBeGreaterThan(36)
+    // Soft wash: readable, not an accent paint job.
+    expect(chroma(whiteIn)).toBeGreaterThan(12)
+    expect(chroma(whiteIn)).toBeLessThan(28)
+    expect(chroma(blackIn)).toBeGreaterThan(16)
+    expect(chroma(blackIn)).toBeLessThan(40)
     expect(luma(whiteIn)).toBeGreaterThan(luma(blackIn) + 0.05)
     expect(luma(whiteOut)).toBeGreaterThan(luma(blackOut) + 0.03)
-    expect(dist(whiteIn, blackOut)).toBeGreaterThan(40)
-    expect(dist(whiteIn, whiteOut)).toBeGreaterThan(28)
-    expect(dist(blackIn, blackOut)).toBeGreaterThan(28)
+    expect(dist(whiteIn, whiteOut)).toBeGreaterThan(20)
+    expect(dist(blackIn, blackOut)).toBeGreaterThan(20)
+    // White-in stays lighter than black-out even when both are soft.
+    expect(luma(whiteIn)).toBeGreaterThan(luma(blackOut) + 0.02)
   })
 
-  it('keeps the same separation on a dark roll', () => {
+  it('keeps the same soft separation on a dark roll', () => {
     const whiteOut = lane(dark, false, false)
     const whiteIn = lane(dark, false, true)
     const blackOut = lane(dark, true, false)
     const blackIn = lane(dark, true, true)
 
     expect(chroma(blackOut)).toBeLessThan(12)
-    expect(chroma(whiteIn)).toBeGreaterThan(30)
-    expect(chroma(blackIn)).toBeGreaterThan(30)
+    expect(chroma(whiteIn)).toBeGreaterThan(14)
+    expect(chroma(whiteIn)).toBeLessThan(36)
+    expect(chroma(blackIn)).toBeGreaterThan(10)
+    expect(chroma(blackIn)).toBeLessThan(28)
     expect(luma(whiteIn)).toBeGreaterThan(luma(blackIn))
     expect(luma(whiteOut)).toBeGreaterThan(luma(blackOut))
-    expect(dist(whiteIn, blackOut)).toBeGreaterThan(30)
-    expect(dist(blackIn, blackOut)).toBeGreaterThan(20)
+    expect(dist(whiteIn, blackOut)).toBeGreaterThan(24)
+    expect(dist(blackIn, blackOut)).toBeGreaterThan(16)
   })
 })

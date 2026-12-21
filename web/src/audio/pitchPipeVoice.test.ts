@@ -87,7 +87,7 @@ describe('pitchPipeVoice', () => {
       id: 'bright-reed',
       label: 'Bright reed',
       notes: 'try this',
-      masterGain: 0.28,
+      overallGain: 0.28,
       attackSec: 0.04,
       releaseSec: 0.8,
       partials: [
@@ -130,10 +130,10 @@ describe('pitchPipeVoice', () => {
       ...DEFAULT_PITCH_PIPE_VOICE,
       id: 'custom',
       label: 'Custom',
-      masterGain: 0.22,
+      overallGain: 0.22,
     })
     expect(hasCustomActivePitchPipeVoice()).toBe(true)
-    expect(getActivePitchPipeVoice().masterGain).toBe(0.22)
+    expect(getActivePitchPipeVoice().overallGain).toBe(0.22)
     expect(JSON.parse(localStorage.getItem(PITCH_PIPE_ACTIVE_VOICE_KEY)!).label).toBe('Custom')
     clearActivePitchPipeVoice()
     expect(hasCustomActivePitchPipeVoice()).toBe(false)

@@ -11,6 +11,14 @@ import {
   type HarmonizeChordOption,
   type ChordRankHint,
 } from '../../lib/tagRoll/harmonizer/chordPickOptions'
+import {
+  CHORD_WALK_MARK_ORDER,
+  CHORD_WALK_MARK_SHORT,
+  CHORD_WALK_MARK_TITLE,
+  marksForOption,
+  type ChordWalkMark,
+  type ChordWalkMarkKind,
+} from '../../lib/tagRoll/chordsWalkMarks'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 
 export type RootChordGroup = {
@@ -31,6 +39,8 @@ const props = withDefaults(
     labelMode?: 'both' | 'name' | 'roman'
     leadLabel?: string | null
     rankHints?: readonly ChordRankHint[] | null
+    /** Stack / Sketch / Detected / tritone marks for the current walk moment. */
+    marks?: readonly ChordWalkMark[] | null
     tonality?: number
     interaction?: 'click' | 'hold'
     emptyPrimaryText?: string
@@ -48,6 +58,7 @@ const props = withDefaults(
     labelMode: 'both',
     leadLabel: null,
     rankHints: null,
+    marks: null,
     tonality: 0,
     interaction: 'click',
     emptyPrimaryText: 'No matching chords',
@@ -68,6 +79,24 @@ watch(
   () => props.disableNonMelody,
   (on) => {
     if (on) showMore.value = false
+  },
+  { immediate: true },
+)
+/** Keep a marked chromatic chord (often a tritone sub) visible without hunting More. */
+watch(
+  () =>
+    [
+      (props.marks ?? []).map((m) => `${m.rootPc}:${m.natureId}:${m.kind}`).join('|'),
+      props.more.map((o) => optionKey(o)).join('|'),
+    ] as const,
+  () => {
+    const marks = props.marks
+    if (!marks?.length) return
+    if (
+      props.more.some((o) => marksForOption(marks, o.rootPc, o.chordId).length > 0)
+    ) {
+      showMore.value = true
+    }
   },
   { immediate: true },
 )
@@ -184,6 +213,27 @@ const hasSuggestChrome = computed(
   () => !!props.rankHints?.length,
 )
 
+const hasMarkChrome = computed(() => !!props.marks?.length)
+
+const visibleMarkKinds = computed((): ChordWalkMarkKind[] => {
+  const seen = new Set((props.marks ?? []).map((m) => m.kind))
+  return CHORD_WALK_MARK_ORDER.filter((k) => seen.has(k))
+})
+
+function optionMarks(o: HarmonizeChordOption): ChordWalkMark[] {
+  return marksForOption(props.marks ?? [], o.rootPc, o.chordId)
+}
+
+function markClass(o: HarmonizeChordOption): Record<string, boolean> {
+  const kinds = new Set(optionMarks(o).map((m) => m.kind))
+  return {
+    'mark-stack': kinds.has('stack'),
+    'mark-sketch': kinds.has('sketch'),
+    'mark-detected': kinds.has('detected'),
+    'mark-tritone': kinds.has('tritone'),
+  }
+}
+
 function chipLabel(o: HarmonizeChordOption): string {
   if (props.labelMode === 'roman') return o.roman
   // Quality-focused chip under a root gutter: "7", "m", "M7" …
@@ -249,6 +299,7 @@ function titleOf(o: HarmonizeChordOption): string {
   else if (rank === 1) bits.push('strong alternative')
   else if (rank === 2) bits.push('alternative')
   if (hint?.label) bits.push(hint.label)
+  for (const m of optionMarks(o)) bits.push(CHORD_WALK_MARK_TITLE[m.kind])
   if (isLockedOut(o)) {
     bits.push(
       props.leadLabel
@@ -278,6 +329,14 @@ function titleOf(o: HarmonizeChordOption): string {
       <span class="lg alt">Alt</span>
       <span class="lg cad">Cadence</span>
     </p>
+    <p v-if="hasMarkChrome" class="mark-legend" aria-label="Chord marks">
+      <span
+        v-for="kind in visibleMarkKinds"
+        :key="kind"
+        class="lg"
+        :class="`mark-${kind}`"
+      >{{ CHORD_WALK_MARK_TITLE[kind] }}</span>
+    </p>
     <div class="chord-scroll" role="listbox" aria-label="Chord choices">
       <p v-if="sectionByLead && leadLabel && primaryGroups.length" class="sec-label">
         Contains melody
@@ -306,6 +365,7 @@ function titleOf(o: HarmonizeChordOption): string {
               'suggest-best': suggestRank(o) === 0,
               'suggest-alt': suggestRank(o) === 1 || suggestRank(o) === 2,
               'suggest-cadence': !!hintFor(o)?.cadence,
+              ...markClass(o),
             }"
             :aria-selected="selectedKey === optionKey(o)"
             :aria-disabled="isLockedOut(o)"
@@ -324,6 +384,14 @@ function titleOf(o: HarmonizeChordOption): string {
             >♪</span>
             <span class="cn">{{ chipLabel(o) }}</span>
             <span v-if="chipSecondary(o)" class="cr">{{ chipSecondary(o) }}</span>
+            <span v-if="optionMarks(o).length" class="marks" aria-hidden="true">
+              <span
+                v-for="m in optionMarks(o)"
+                :key="m.kind"
+                class="mk"
+                :class="`mark-${m.kind}`"
+              >{{ CHORD_WALK_MARK_SHORT[m.kind] }}</span>
+            </span>
           </button>
         </div>
       </div>
@@ -358,7 +426,14 @@ function titleOf(o: HarmonizeChordOption): string {
               type="button"
               class="chord muted"
               role="option"
-              :class="{ on: selectedKey === optionKey(o), locked: isLockedOut(o) }"
+              :class="{
+                on: selectedKey === optionKey(o),
+                locked: isLockedOut(o),
+                'suggest-best': suggestRank(o) === 0,
+                'suggest-alt': suggestRank(o) === 1 || suggestRank(o) === 2,
+                'suggest-cadence': !!hintFor(o)?.cadence,
+                ...markClass(o),
+              }"
               :aria-selected="selectedKey === optionKey(o)"
               :aria-disabled="isLockedOut(o)"
               :disabled="isLockedOut(o)"
@@ -371,6 +446,14 @@ function titleOf(o: HarmonizeChordOption): string {
             >
               <span class="cn">{{ chipLabel(o) }}</span>
               <span v-if="chipSecondary(o)" class="cr">{{ chipSecondary(o) }}</span>
+              <span v-if="optionMarks(o).length" class="marks" aria-hidden="true">
+                <span
+                  v-for="m in optionMarks(o)"
+                  :key="m.kind"
+                  class="mk"
+                  :class="`mark-${m.kind}`"
+                >{{ CHORD_WALK_MARK_SHORT[m.kind] }}</span>
+              </span>
             </button>
           </div>
         </div>
@@ -424,6 +507,47 @@ function titleOf(o: HarmonizeChordOption): string {
   border-color: color-mix(in srgb, #c47a1a 55%, var(--border));
   background: color-mix(in srgb, #c47a1a 14%, var(--surface));
   box-shadow: inset 0 -2px 0 color-mix(in srgb, #c47a1a 80%, transparent);
+}
+.mark-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0;
+  flex: none;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mark-legend .lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.mark-legend .lg::before {
+  content: '';
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+}
+.mark-legend .mark-stack::before {
+  background: color-mix(in srgb, #1f7a6b 34%, var(--surface));
+  border-color: color-mix(in srgb, #1f7a6b 70%, var(--border));
+}
+.mark-legend .mark-sketch::before {
+  background: color-mix(in srgb, #6b4ea3 30%, var(--surface));
+  border-color: color-mix(in srgb, #6b4ea3 65%, var(--border));
+}
+.mark-legend .mark-detected::before {
+  background: color-mix(in srgb, #b8860b 28%, var(--surface));
+  border-color: color-mix(in srgb, #b8860b 65%, var(--border));
+}
+.mark-legend .mark-tritone::before {
+  background: color-mix(in srgb, #b23a6d 26%, var(--surface));
+  border-color: color-mix(in srgb, #b23a6d 65%, var(--border));
 }
 .chord-scroll {
   flex: 1 1 auto;
@@ -504,6 +628,49 @@ function titleOf(o: HarmonizeChordOption): string {
 }
 .chord.suggest-best.suggest-cadence {
   border-color: color-mix(in srgb, #2f7d4a 55%, #c47a1a);
+}
+.chord.mark-stack {
+  box-shadow: inset 3px 0 0 #1f7a6b;
+}
+.chord.mark-sketch {
+  box-shadow: inset 3px 0 0 #6b4ea3;
+}
+.chord.mark-detected {
+  box-shadow: inset 3px 0 0 #b8860b;
+}
+.chord.mark-tritone {
+  box-shadow: inset 3px 0 0 #b23a6d;
+}
+.chord.mark-stack.mark-sketch,
+.chord.mark-stack.mark-detected,
+.chord.mark-sketch.mark-detected {
+  box-shadow: inset 3px 0 0 #1f7a6b, inset 6px 0 0 #6b4ea3;
+}
+.marks {
+  display: inline-flex;
+  gap: 0.12rem;
+  margin-left: 0.05rem;
+}
+.mk {
+  font-size: 0.52rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  padding: 0.08rem 0.16rem;
+  border-radius: 3px;
+  color: var(--text);
+}
+.mk.mark-stack {
+  background: color-mix(in srgb, #1f7a6b 28%, var(--surface));
+}
+.mk.mark-sketch {
+  background: color-mix(in srgb, #6b4ea3 26%, var(--surface));
+}
+.mk.mark-detected {
+  background: color-mix(in srgb, #b8860b 26%, var(--surface));
+}
+.mk.mark-tritone {
+  background: color-mix(in srgb, #b23a6d 24%, var(--surface));
 }
 .chord.muted {
   opacity: 0.78;

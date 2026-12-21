@@ -2,10 +2,18 @@
   "version": 1,
   "items": [
     {
+      "id": "2026-12-14-tag-studio-chords-walk",
+      "kind": "feature",
+      "title": "Tag Studio: walk a piece chord by chord",
+      "body": "In the Chords dock, Tab applies the chord and moves to the next moment (Detected guesses and bare melody included); Shift+Tab goes back; Alt+\u2190/\u2192 skip without writing (plain \u2190/\u2192 still move notes). \u2191/\u2193 cycle chords, +/\u2212 move the root, ;/' change quality, D repeats the previous chord, Q finds the next empty spot.",
+      "publishedAt": "2026-12-14",
+      "href": "/tag-studio"
+    },
+    {
       "id": "2026-12-14-tag-studio-note-entry",
       "kind": "feature",
       "title": "Tag Studio: type a line from the keyboard",
-      "body": "Press N (or Type in the toolbar) for Note Entry. A–G place notes at the cursor in your key, Tab advances (or enters a rest), ↑/↓ step scale tones, PgUp/PgDn change octave, ←/→ move between notes to overwrite. Press ? for the full list.",
+      "body": "Press N (or Type in the toolbar) for Note Entry. A\u2013G place notes at the cursor in your key, Tab advances (or enters a rest), \u2191/\u2193 step scale tones, PgUp/PgDn change octave, \u2190/\u2192 move between notes to overwrite. Press ? for the full list.",
       "publishedAt": "2026-12-14",
       "href": "/tag-studio"
     },
@@ -13,7 +21,7 @@
       "id": "2026-12-11-tag-studio-graduated",
       "kind": "feature",
       "title": "Tag Studio is out of Labs",
-      "body": "Tag Studio is now always available under More — no Labs toggle needed. You can still hide it from the nav in Settings.",
+      "body": "Tag Studio is now always available under More \u2014 no Labs toggle needed. You can still hide it from the nav in Settings.",
       "publishedAt": "2026-12-11",
       "href": "/tag-studio"
     },
@@ -21,7 +29,7 @@
       "id": "2026-12-11-sheet-stack-nav",
       "kind": "feature",
       "title": "Sheet: click & step any chord stack",
-      "body": "In Sheet view, click any chord stack to seek and hear it (not just the first in a measure). ←/→ steps stack-to-stack with a quick hear; Shift+←/→ jumps measure starts silently. Retriggering fades the previous stack so chords don’t smear.",
+      "body": "In Sheet view, click any chord stack to seek and hear it (not just the first in a measure). \u2190/\u2192 steps stack-to-stack with a quick hear; Shift+\u2190/\u2192 jumps measure starts silently. Retriggering fades the previous stack so chords don\u2019t smear.",
       "publishedAt": "2026-12-11",
       "href": "/tag-studio"
     },
@@ -53,7 +61,7 @@
       "id": "2026-12-03-digital-tuner",
       "kind": "feature",
       "title": "Digital Tuner",
-      "body": "Practice and Analyze are out of Labs — open Digital Tuner from More anytime.",
+      "body": "Practice and Analyze are out of Labs \u2014 open Digital Tuner from More anytime.",
       "publishedAt": "2026-12-03",
       "href": "/tuner"
     },
@@ -69,7 +77,7 @@
       "id": "2026-12-03-posted-scrub",
       "kind": "feature",
       "title": "Smarter Posted scrub",
-      "body": "When you View by Posted, the scrub rail switches between year and month labels to match how much history you’re browsing.",
+      "body": "When you View by Posted, the scrub rail switches between year and month labels to match how much history you\u2019re browsing.",
       "publishedAt": "2026-12-03",
       "href": "/?sort=posted"
     },
@@ -77,7 +85,7 @@
       "id": "2026-12-03-dismiss-notifications",
       "kind": "note",
       "title": "Dismiss notifications",
-      "body": "Clear one notification with ×, or clear the whole inbox with Dismiss all.",
+      "body": "Clear one notification with \u00d7, or clear the whole inbox with Dismiss all.",
       "publishedAt": "2026-12-03"
     },
     {

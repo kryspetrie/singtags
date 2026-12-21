@@ -4,8 +4,11 @@
  * Precedence (caller enforces): not typing target; Roles-assign may steal
  * letter keys — Chord Walk letters only when assign-roles is off.
  *
- * Keyboard-first chord pass: ←→ notes, ↑↓ suggests, [/] inversion, W spread,
- * F/Enter apply, Tab apply+next Sketch / Shift+Tab previous Sketch, H hear, Q next empty.
+ * Keyboard-first chord pass: ↑↓ chords, [/] inversion, W spread, F/Enter apply,
+ * Tab apply + next moment / Shift+Tab previous, H hear, Q next empty.
+ * Chords panel only (`chordsPanel`): Alt+←→ step moments (plain ←→ keep note
+ * stepping), Shift+←→ measures, +/- root, ;/' quality, D ditto, Ctrl+Enter
+ * adopt Detected. Plain `<`/`>` stay with the editor (dotted duration).
  */
 
 export type ChordWalkAction =
@@ -15,19 +18,33 @@ export type ChordWalkAction =
   | 'nextVoicing'
   | 'toggleSpread'
   | 'apply'
-  | 'applyNextSketch'
-  | 'prevSketch'
+  | 'applyNext'
+  | 'prevMoment'
+  | 'nextMoment'
+  | 'prevMeasure'
+  | 'nextMeasure'
+  | 'rootUp'
+  | 'rootDown'
+  | 'prevQuality'
+  | 'nextQuality'
+  | 'ditto'
+  | 'adoptDetected'
   | 'hear'
   | 'nextEmpty'
 
 export type ChordWalkKeyContext = {
   /** Coach Chords (choose) or Harmonize suggest active. */
   chordWalkActive: boolean
+  /** The Chords panel itself is open (enables moment / root / quality keys). */
+  chordsPanel?: boolean
   /** Focus is an input / textarea / contenteditable. */
   typingTarget: boolean
   /** Toolbar Roles assign mode — letter hotkeys conflict. */
   rolesAssignActive: boolean
   shiftKey: boolean
+  ctrlKey?: boolean
+  altKey?: boolean
+  metaKey?: boolean
   /** Key from KeyboardEvent.key */
   key: string
 }
@@ -37,16 +54,46 @@ export type ChordWalkKeyContext = {
  */
 export function matchChordWalkKey(ctx: ChordWalkKeyContext): ChordWalkAction | null {
   if (!ctx.chordWalkActive || ctx.typingTarget) return null
+  if (ctx.metaKey) return null
 
-  // Tab walks Sketch chords (Shift+Tab always previous). Allowed with Shift.
+  // Alt+←/→: skip chord moments without writing. Plain ←/→ stay with note nav.
+  if (ctx.altKey) {
+    if (ctx.chordsPanel && !ctx.shiftKey && !ctx.ctrlKey) {
+      if (ctx.key === 'ArrowLeft') return 'prevMoment'
+      if (ctx.key === 'ArrowRight') return 'nextMoment'
+    }
+    return null
+  }
+
+  // Ctrl+Enter: adopt every Detected chord in scope into Sketch (Chords panel).
+  if (ctx.ctrlKey) {
+    return ctx.chordsPanel && ctx.key === 'Enter' ? 'adoptDetected' : null
+  }
+
+  // Tab walks moments (Shift+Tab always previous). Allowed with Shift.
   if (ctx.key === 'Tab') {
-    return ctx.shiftKey ? 'prevSketch' : 'applyNextSketch'
+    return ctx.shiftKey ? 'prevMoment' : 'applyNext'
+  }
+
+  if (ctx.chordsPanel) {
+    // Shift+←→ jump measures (silent) — same idea as Sheet view.
+    if (ctx.shiftKey) {
+      if (ctx.key === 'ArrowLeft') return 'prevMeasure'
+      if (ctx.key === 'ArrowRight') return 'nextMeasure'
+      // Shift+= is '+'. Do not bind Shift+, / Shift+. (`<>`) — those toggle dotted.
+      if (ctx.key === '+') return 'rootUp'
+    } else {
+      // Root nudge while the dock owns the keyboard (Note Entry is suspended).
+      if (ctx.key === '=') return 'rootUp'
+      if (ctx.key === '-') return 'rootDown'
+      // Quality cycle — ; / ' do not collide with dotted duration or playhead.
+      if (ctx.key === ';') return 'prevQuality'
+      if (ctx.key === "'") return 'nextQuality'
+    }
   }
 
   if (ctx.shiftKey) return null
 
-  // ←→ navigate notes on the selected part (same as a note click) and sync the
-  // Coach/Harmonize edit chord — handled by the editor, not Chord Walk.
   switch (ctx.key) {
     case 'ArrowUp':
       return 'prevSuggest'
@@ -69,6 +116,7 @@ export function matchChordWalkKey(ctx: ChordWalkKeyContext): ChordWalkAction | n
   if (k === 'w') return 'toggleSpread'
   if (k === 'h') return 'hear'
   if (k === 'q') return 'nextEmpty'
+  if (ctx.chordsPanel && k === 'd') return 'ditto'
   return null
 }
 

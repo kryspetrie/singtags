@@ -91,4 +91,25 @@ describe('appStateBackup', () => {
     expect(localStorage.getItem('singtags.drive.cache.sheets.enabled.v1')).toBe('0')
     expect(localStorage.getItem('singtags.drive.cache.audio.enabled.v1')).toBeNull()
   })
+
+  it('backs up the Chords-dock / Chord Walk prefs', () => {
+    for (const key of [
+      'singtags.labs.tagRoll.chordWalkHear.v1',
+      'singtags.labs.tagRoll.chordWalkDockCollapsed.v1',
+      'singtags.labs.tagRoll.chordWalkAutoAdvance.v1',
+      'singtags.labs.tagRoll.voicingRangeFilter.v1',
+    ]) {
+      expect(APP_STATE_LOCAL_KEYS).toContain(key)
+    }
+    applyLocalStorageSnapshot({ 'singtags.labs.tagRoll.chordWalkHear.v1': '0' })
+    expect(localStorage.getItem('singtags.labs.tagRoll.chordWalkHear.v1')).toBe('0')
+  })
+
+  it('every Tag Studio pref key declared in preferences/storage.ts is backed up', async () => {
+    const src = (await import('../stores/preferences/storage.ts?raw')).default as string
+    const declared = [...src.matchAll(/'(singtags\.labs\.tagRoll\.[^']+)'/g)].map((m) => m[1]!)
+    expect(declared.length).toBeGreaterThan(10)
+    const missing = declared.filter((k) => !APP_STATE_LOCAL_KEYS.includes(k as never))
+    expect(missing).toEqual([])
+  })
 })

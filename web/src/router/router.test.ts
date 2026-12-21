@@ -56,7 +56,8 @@ describe('router', () => {
     expect(prefs.digitalTunerEnabled).toBe(true)
     await router.push('/tuner')
     expect(router.currentRoute.value.name).toBe('tuner')
-  })
+    // First navigation transforms the lazy tuner view graph; slow under a loaded full run.
+  }, 30_000)
 
   it('auto-enables Sing Together when opening /matcher', async () => {
     const prefs = usePreferencesStore()

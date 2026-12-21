@@ -371,8 +371,8 @@ function applyImport(): void {
 
       <h3 class="subhead">Envelope &amp; level</h3>
       <label class="slider">
-        <span class="lbl">Master gain <strong>{{ voice.masterGain.toFixed(2) }}</strong></span>
-        <input v-model.number="voice.masterGain" type="range" min="0.05" max="0.8" step="0.01" />
+        <span class="lbl">Overall gain <strong>{{ voice.overallGain.toFixed(2) }}</strong></span>
+        <input v-model.number="voice.overallGain" type="range" min="0.05" max="0.8" step="0.01" />
       </label>
       <label class="slider">
         <span class="lbl">Attack <strong>{{ voice.attackSec.toFixed(3) }}s</strong></span>

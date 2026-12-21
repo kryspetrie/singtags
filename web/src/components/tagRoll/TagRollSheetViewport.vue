@@ -5,25 +5,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ChordAnalysisSegment } from '../../domain/arranging/chordAnalysisBar'
 import {
-  buildSheetChordMarkBoxes,
-  collectSheetChordMarkSpans,
-  sheetChordMarkLayoutOpts,
-  sheetExprClearanceAboveStaffPx,
-  sheetFermataOverlayTop,
-} from '../../lib/tagRoll/sheetChordMarks'
-import { buildSheetLyricMarkBoxes } from '../../lib/tagRoll/sheetLyricMarks'
-import { buildSheetRestMarkBoxes } from '../../lib/tagRoll/sheetRestMarks'
-import {
-  estimateSheetTitleBandPx,
-  normalizeSheetPageNumberAlign,
-  SHEET_LYRIC_SIZE_DEFAULT,
-  SHEET_PAGE_NUMBER_SIZE_DEFAULT,
-  sheetLyricSizePtToPx,
-  sheetPageEdgeMarginsPx,
-  sheetPageNumberSizePtToPx,
-} from '../../lib/tagRoll/sheetFormat'
-import { sheetTextFontCssStack } from '../../lib/tagRoll/sheetFonts'
-import {
   TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MAX,
   TAG_ROLL_SHEET_PAGE_VIEW_ZOOM_MIN,
   TAG_ROLL_SHEET_ZOOM_MIN,
@@ -35,22 +16,18 @@ import {
   type VexScoreLayoutResult,
 } from '../../lib/tagRoll/sheetScore/renderVexScore'
 import { applySheetPartMuteStyles } from '../../lib/tagRoll/sheetScore/sheetScoreOverlays'
-import { isRampStickyMarker } from '../../lib/tagRoll/tempoMap'
 import { clampSheetZoom, minPxPerBeatToFillSheet } from '../../lib/tagRoll/zoomFill'
 import { pointerDistance } from '../../lib/tagRoll/zoomPan'
 import { layoutLocalFromClient, visualPxToLayoutPx } from '../../lib/uiScale'
 import { followPlayheadContentScrollX } from '../../lib/tagRoll/followPlayheadScroll'
-import {
-  listOverlappingMarkIds,
-  sheetStaffCollisionBandHeight,
-  type SheetOverlapBox,
-} from '../../lib/tagRoll/sheetAutoSpace'
-import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import { nearestStackOnsetTick } from '../../lib/tagRoll/notesAtTick'
-import { measureTicks } from '../../lib/tagRoll/tempoMap'
 import { useTagRollStore } from '../../stores/tagRoll'
 import { useSheetMarkInteraction } from '../../composables/useSheetMarkInteraction'
 import { useSheetAutoFixEpisode } from '../../composables/useSheetAutoFixEpisode'
+import { useSheetViewportMarks } from '../../composables/useSheetViewportMarks'
+import { useSheetViewportChrome } from '../../composables/useSheetViewportChrome'
+import TagRollSheetMarksLayer from './TagRollSheetMarksLayer.vue'
+import TagRollSheetMetaChrome from './TagRollSheetMetaChrome.vue'
 
 const PLAYHEAD_HIT = 10
 const DRAG_SLOP = 6
@@ -89,13 +66,10 @@ const emit = defineEmits<{
 }>()
 
 const store = useTagRollStore()
+const projectRef = computed(() => props.project)
+const detectSegmentsRef = computed(() => props.detectSegments)
+const selectedMeasureIndicesRef = computed(() => props.selectedMeasureIndices)
 
-const overlapMarkIds = ref<string[]>([])
-/** Latest overlap boxes for Auto-fix (geometry pass). */
-const latestOverlapBoxes = ref<SheetOverlapBox[]>([])
-const selectedMeasureSet = computed(
-  () => new Set(props.selectedMeasureIndices ?? []),
-)
 const layoutEdit = computed(() => !!props.layoutEdit && !props.preview)
 const previewMode = computed(() => !!props.preview)
 
@@ -201,43 +175,60 @@ const autoFixUi = useSheetAutoFixEpisode({
   onStatus: (message) => emit('autoFixStatus', message),
 })
 
-/** Title band reserved in the score (page 1 / strip). 0 when header off. */
-const titleBandPx = computed(() =>
-  estimateSheetTitleBandPx(props.project, hasMetaHeader.value, sheetSizeScale.value),
-)
-
-/** Format Size in paint space (supersampled; CSS zoom brings it back to screen). */
-const sheetSizeStyle = computed(
-  () =>
-    ({
-      '--sheet-size': String(sheetSizeScale.value * SHEET_SCREEN_RENDER_RATIO),
-    }) as Record<string, string>,
-)
-
-/**
- * Extra scroll chrome above the SVG host (paint-space px before scrollerZoom).
- * Page mode: title sits inside page 1 (already in layout height) — don't double-count.
- * Continuous: title sits above the SVG strip.
- */
-const metaHeaderH = computed(() =>
-  isPageLayout.value ? 0 : titleBandPx.value * SHEET_SCREEN_RENDER_RATIO,
-)
-const metaFooterH = computed(() =>
-  hasMetaFooter.value && !isPageLayout.value
-    ? Math.round(36 * sheetSizeScale.value * SHEET_SCREEN_RENDER_RATIO)
-    : 0,
-)
-
-/** Screen-space score height (paint layout × scroller zoom). */
-const scoreContentH = computed(() => {
-  const h = layout.value?.height ?? 0
-  return (h + metaHeaderH.value + metaFooterH.value) * scrollerZoom.value
+const marks = useSheetViewportMarks({
+  project: projectRef,
+  detectSegments: detectSegmentsRef,
+  selectedMeasureIndices: selectedMeasureIndicesRef,
+  layout,
+  layoutEdit,
+  autoFixUi,
+  clearMarkSelection,
+  emit,
 })
+const {
+  overlapMarkIds,
+  exprMarks,
+  chordMarkBoxes,
+  lyricMarkBoxes,
+  restMarkBoxes,
+  selectedMeasureHighlights,
+  overlapCount,
+  layoutEditEmptyHint,
+  runAutoFixOverlaps,
+  selectMeasureAt,
+} = marks
 
-/** Screen-space score width. */
-const scoreContentW = computed(
-  () => (layout.value?.width ?? 0) * scrollerZoom.value,
-)
+const chrome = useSheetViewportChrome({
+  project: projectRef,
+  layout,
+  hasMetaHeader,
+  hasMetaFooter,
+  isPageLayout,
+  previewMode,
+  sheetSizeScale,
+  scrollerZoom,
+  scrollX,
+  scrollY,
+  cssW,
+  cssH,
+})
+const {
+  titleBandPx,
+  sheetSizeStyle,
+  metaHeaderH,
+  scoreContentH,
+  scoreContentW,
+  pageTitleStyle,
+  pageFooterStyle,
+  continuousMetaPadStyle,
+  showPageNumbers,
+  pageNumberStyle,
+  centerPadX,
+  centerPadY,
+  rulerH,
+  wrapStyle,
+  scrollerStyle,
+} = chrome
 
 function minZoom(): number {
   if (sheetLayout.value === 'page') return TAG_ROLL_SHEET_ZOOM_MIN
@@ -272,16 +263,13 @@ function emitPageViewZoom(z: number): void {
   emit('sheetPageViewZoom', next)
 }
 
-/** If the viewport grew, bump zoom so measures still fill the width (equal continuous only). */
 function ensureFillWidth(): void {
   if (sheetLayout.value === 'page') return
-  // Dynamic sizing: don't force equal-based fill — that crushed Equal vs Dynamic contrast.
   if (measureSizing.value === 'dynamic') return
   const min = minZoom()
   if (sheetZoom.value < min) emitZoom(min)
 }
 
-/** Drop scroll that would leave empty space past the score after zoom/resize. */
 function ensureScrollInBounds(): void {
   const next = clampScroll(scrollX.value, scrollY.value)
   if (next.x !== scrollX.value || next.y !== scrollY.value) {
@@ -289,163 +277,10 @@ function ensureScrollInBounds(): void {
   }
 }
 
-/**
- * Media-bar ± time zoom → sheet display % (both layouts).
- * Ctrl/Meta+wheel adjusts measure density (`sheetZoom`) instead.
- */
 function nudgeTimeZoom(delta: number): void {
   const step = delta > 0 ? 0.1 : -0.1
   emitPageViewZoom(pageViewZoom.value + step * Math.max(1, Math.round(Math.abs(delta) / 2)))
 }
-
-/**
- * Page-edge margins in paint-space px (inside the supersampled scroller).
- * Score engraving uses dpi×SHEET_SCREEN_RENDER_RATIO; overlay HTML must match.
- */
-const pageEdgeMarginsPx = computed(() => {
-  const baseDpi = props.project.view.sheetPageDpi ?? 144
-  return sheetPageEdgeMarginsPx({
-    ...props.project.view,
-    sheetPageDpi: baseDpi * SHEET_SCREEN_RENDER_RATIO,
-  })
-})
-
-function edgeBox(w: number, extra: Record<string, string> = {}) {
-  const m = pageEdgeMarginsPx.value
-  return {
-    left: `${m.left}px`,
-    width: `${Math.max(0, w - m.left - m.right)}px`,
-    boxSizing: 'border-box' as const,
-    ...extra,
-  }
-}
-const pageTitleStyle = computed(() =>
-  edgeBox(layout.value?.pages[0]?.width ?? 816 * SHEET_SCREEN_RENDER_RATIO, {
-    top: `${pageEdgeMarginsPx.value.top}px`,
-    // Match headerBandPx reserved in renderVexSheetScore (paint space).
-    height: `${titleBandPx.value * SHEET_SCREEN_RENDER_RATIO}px`,
-  }),
-)
-const pageFooterStyle = computed(() => {
-  const pages = layout.value?.pages
-  if (!pages?.length) return {}
-  const last = pages[pages.length - 1]!
-  const bottom = Math.max(
-    28 * SHEET_SCREEN_RENDER_RATIO,
-    pageEdgeMarginsPx.value.bottom,
-  )
-  return edgeBox(last.width, {
-    transform: `translate(0, ${last.y + last.height - bottom}px)`,
-  })
-})
-const continuousMetaPadStyle = computed(() => {
-  const m = pageEdgeMarginsPx.value
-  return {
-    paddingLeft: `${m.left}px`,
-    paddingRight: `${m.right}px`,
-    paddingTop: `${m.top}px`,
-    boxSizing: 'border-box' as const,
-  }
-})
-
-const showPageNumbers = computed(
-  () => isPageLayout.value && props.project.view.sheetShowPageNumbers !== false,
-)
-
-const pageNumberAlign = computed(() =>
-  normalizeSheetPageNumberAlign(props.project.view.sheetPageNumberAlign),
-)
-
-/** Paint-space font size so CSS zoom lands at the configured point size on screen. */
-const pageNumberStyle = computed(() => {
-  const pt =
-    props.project.view.sheetPageNumberSize ?? SHEET_PAGE_NUMBER_SIZE_DEFAULT
-  const screenPx = sheetPageNumberSizePtToPx(pt)
-  const inset = 10 * SHEET_SCREEN_RENDER_RATIO
-  const bottom = 8 * SHEET_SCREEN_RENDER_RATIO
-  const align = pageNumberAlign.value
-  const pos: Record<string, string> = {
-    fontSize: `${screenPx * SHEET_SCREEN_RENDER_RATIO}px`,
-    bottom: `${bottom}px`,
-  }
-  if (align === 'left') {
-    pos.left = `${inset}px`
-    pos.right = 'auto'
-    pos.textAlign = 'left'
-    pos.transform = 'none'
-  } else if (align === 'center') {
-    pos.left = '50%'
-    pos.right = 'auto'
-    pos.textAlign = 'center'
-    pos.transform = 'translateX(-50%)'
-  } else {
-    pos.right = `${inset}px`
-    pos.left = 'auto'
-    pos.textAlign = 'right'
-    pos.transform = 'none'
-  }
-  return pos
-})
-
-/** Horizontal offset so a narrow page sits centered (page layout only). */
-const centerPadX = computed(() => {
-  if (!isPageLayout.value) return 0
-  const w = scoreContentW.value
-  if (w <= 0 || w >= cssW.value) return 0
-  return Math.floor((cssW.value - w) / 2)
-})
-
-/** Vertical offset so a short score sits centered in the viewport. */
-const centerPadY = computed(() => {
-  if (previewMode.value) return 0
-  const h = scoreContentH.value
-  const avail = Math.max(0, cssH.value - RULER_H)
-  if (h <= 0 || h >= avail) return 0
-  return Math.floor((avail - h) / 2)
-})
-
-/** Ruler strip height — hidden in print preview. */
-const rulerH = computed(() => (previewMode.value ? 0 : RULER_H))
-
-/** Content-sized wrap for overlay preview (parent scrolls the full score). */
-const previewWrapStyle = computed(() => {
-  if (!previewMode.value) return undefined
-  const h = Math.max(1, Math.ceil(scoreContentH.value))
-  // At least as wide as the parent so centerPadX can center the Letter page.
-  const w = Math.max(1, Math.ceil(scoreContentW.value), cssW.value)
-  return {
-    height: `${h}px`,
-    width: `${w}px`,
-    maxWidth: '100%',
-  } as Record<string, string>
-})
-
-/** Format → Text font for HTML title / chords / expr (matches SVG + print). */
-const wrapStyle = computed(() => {
-  const font = {
-    '--sheet-text-font': sheetTextFontCssStack(props.project.view.sheetTextFont),
-  } as Record<string, string>
-  return previewWrapStyle.value
-    ? { ...previewWrapStyle.value, ...font }
-    : font
-})
-
-/**
- * Pan/center are screen px; CSS `zoom` means `translate` is pre-zoom (paint)
- * space — convert so the page actually centers instead of sitting left.
- */
-const scrollerStyle = computed(() => {
-  const z = scrollerZoom.value || 1
-  const tx = (centerPadX.value - scrollX.value) / z
-  const ty = (centerPadY.value - scrollY.value) / z
-  return {
-    transform: `translate(${tx}px, ${ty}px)`,
-    transformOrigin: '0 0',
-    zoom: String(z),
-    // Preview hides the ruler; don't leave a 28px gap that clips the title band.
-    ...(previewMode.value ? { top: '0px' } : {}),
-  } as Record<string, string>
-})
 
 type Ptr = { id: number; x: number; y: number }
 const pointers = new Map<number, Ptr>()
@@ -923,348 +758,6 @@ function onWheel(e: WheelEvent): void {
   emitPageViewZoom(pageViewZoom.value + (e.deltaY > 0 ? -0.08 : 0.08))
 }
 
-type SheetExprMark =
-  | { id: string; source: 'tempo' | 'expr'; kind: 'fermata'; left: number; top: number }
-  | {
-      id: string
-      source: 'tempo'
-      kind: 'tempo'
-      left: number
-      top: number
-      bpm: number
-    }
-  | {
-      id: string
-      source: 'expr'
-      kind: 'rit' | 'accel'
-      left: number
-      top: number
-      width: number
-      label: string
-      startBpm: number
-      endBpm: number
-    }
-
-function measurePatchAtTick(tick: number) {
-  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
-  const mi = Math.max(0, Math.floor(tick / Math.max(1, mLen)))
-  return {
-    mi,
-    patch: props.project.view.sheetMeasureLayout?.[mi],
-  }
-}
-
-const exprMarks = computed((): SheetExprMark[] => {
-  const lay = layout.value
-  if (!lay) return []
-  const out: SheetExprMark[] = []
-  const globalDy = props.project.view.sheetExprOffsetY ?? 0
-  // Above lyrics/notes, below chords — clearance includes above-staff lyric ink.
-  const exprClear = sheetExprClearanceAboveStaffPx(props.project, {
-    paintMul: SHEET_SCREEN_RENDER_RATIO,
-  })
-  const fermataClear = sheetExprClearanceAboveStaffPx(props.project, {
-    paintMul: SHEET_SCREEN_RENDER_RATIO,
-    fermataExtra: true,
-  })
-
-  for (const m of props.project.tempoMarkers) {
-    if (isRampStickyMarker(m.id)) continue
-    const pt = lay.tickToPoint(m.tick)
-    const { patch } = measurePatchAtTick(m.tick)
-    const dy = globalDy + (patch?.exprOffsetY ?? 0) + (m.layout?.dy ?? 0)
-    const dx = m.layout?.dx ?? 0
-    out.push({
-      id: m.id,
-      source: 'tempo',
-      kind: 'tempo',
-      left: pt.x + dx,
-      top: pt.y - exprClear + dy,
-      bpm: m.bpm,
-    })
-  }
-
-  for (const ex of props.project.expressions) {
-    if (ex.kind === 'fermata') {
-      const pt = lay.tickToPoint(ex.tick)
-      const anchor =
-        lay.fermataAnchors?.find((a) => a.tick === ex.tick) ?? null
-      const { patch } = measurePatchAtTick(ex.tick)
-      const dy = globalDy + (patch?.exprOffsetY ?? 0) + (ex.layout?.dy ?? 0)
-      const dx = ex.layout?.dx ?? 0
-      // Prefer stem tip of the note; fallback is a short staff pad only.
-      const top = anchor
-        ? sheetFermataOverlayTop(anchor.stemTopY, lay.sizeScale) + dy
-        : pt.y - fermataClear + dy
-      out.push({
-        id: ex.id,
-        source: 'expr',
-        kind: 'fermata',
-        left: (anchor?.x ?? pt.x) + dx,
-        top,
-      })
-    } else {
-      const a = lay.tickToPoint(ex.startTick)
-      const b = lay.tickToPoint(ex.endTick)
-      const { patch } = measurePatchAtTick(ex.startTick)
-      const dy =
-        globalDy +
-        (patch?.exprOffsetY ?? 0) +
-        (ex.layout?.dy ?? 0)
-      const dx = ex.layout?.dx ?? 0
-      out.push({
-        id: ex.id,
-        source: 'expr',
-        kind: ex.kind,
-        left: Math.min(a.x, b.x) + dx,
-        top: a.y - exprClear + dy,
-        width: Math.abs(b.x - a.x),
-        label: ex.kind === 'rit' ? 'rit.' : 'accel.',
-        startBpm: ex.startBpm,
-        endBpm: ex.endBpm,
-      })
-    }
-  }
-  return out
-})
-
-/** Chord mark geometry in paint space (matches supersampled layout). */
-const chordMarkPaintOpts = computed(() =>
-  sheetChordMarkLayoutOpts(props.project, {
-    paintMul: SHEET_SCREEN_RENDER_RATIO,
-  }),
-)
-
-const chordMarkBoxes = computed(() => {
-  const lay = layout.value
-  if (!lay) return []
-  const spans = collectSheetChordMarkSpans(props.project, props.detectSegments)
-  const opts = chordMarkPaintOpts.value
-  // Apply per-measure chordOffsetY by adjusting global offset per box after build.
-  const boxes = buildSheetChordMarkBoxes(lay, spans, opts)
-  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
-  return boxes.map((box) => {
-    const tick = box.startTick ?? 0
-    const mi = Math.max(0, Math.floor(tick / Math.max(1, mLen)))
-    const patch = props.project.view.sheetMeasureLayout?.[mi]
-    if (!patch?.chordOffsetY) return box
-    // Same paint/layout px as mark drag + autofix lifts.
-    return { ...box, top: box.top + patch.chordOffsetY }
-  })
-})
-
-/** Straight-lane lyric hit targets (Edit layout only). */
-const lyricMarkBoxes = computed(() => {
-  if (!layoutEdit.value) return []
-  const lay = layout.value
-  if (!lay?.lyricLaidOut?.length) return []
-  if (props.project.view.sheetShowLyrics === false) return []
-  if (props.project.view.sheetStraightLyrics === false) return []
-  return buildSheetLyricMarkBoxes(lay.lyricLaidOut, {
-    sizeScale: lay.sizeScale,
-    fontPx: sheetLyricSizePtToPx(
-      props.project.view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT,
-    ),
-  })
-})
-
-/** Rest hit targets (Edit layout only) — Y-only staff-degree drag. */
-const restMarkBoxes = computed(() => {
-  if (!layoutEdit.value) return []
-  const lay = layout.value
-  if (!lay?.restLaidOut?.length) return []
-  return buildSheetRestMarkBoxes(lay.restLaidOut, { sizeScale: lay.sizeScale })
-})
-
-function collectOverlapBoxes(): SheetOverlapBox[] {
-  const boxes: SheetOverlapBox[] = []
-  const mLen = measureTicks(props.project.timeSignature, props.project.ppq)
-  const paintMul = SHEET_SCREEN_RENDER_RATIO
-  const size = (props.project.view.sheetScoreScale ?? 1) * paintMul
-  const chordH = chordMarkPaintOpts.value.boxHeight
-  const lay = layout.value
-  for (const b of chordMarkBoxes.value) {
-    boxes.push({
-      id: `chord:${b.spanId ?? b.id}`,
-      left: b.left,
-      top: b.top,
-      width: b.width,
-      height: chordH,
-      kind: 'chord',
-      measureIndex: Math.max(0, Math.floor((b.startTick ?? 0) / Math.max(1, mLen))),
-    })
-  }
-  for (const m of exprMarks.value) {
-    const h = (m.kind === 'fermata' ? 48 : m.kind === 'tempo' ? 18 : 22) * size
-    const w = m.kind === 'rit' || m.kind === 'accel' ? m.width : 48 * size
-    const src =
-      m.source === 'tempo'
-        ? props.project.tempoMarkers.find((t) => t.id === m.id)
-        : props.project.expressions.find((e) => e.id === m.id)
-    const tick =
-      src && 'tick' in src
-        ? src.tick
-        : src && 'startTick' in src
-          ? src.startTick
-          : 0
-    boxes.push({
-      id: `${m.source}:${m.id}`,
-      left: m.left,
-      top: m.top,
-      width: w,
-      height: h,
-      kind: 'expr',
-      measureIndex: Math.max(0, Math.floor(tick / Math.max(1, mLen))),
-    })
-  }
-  // Lyric syllables (above-staff especially) so expr/chords clear them.
-  if (
-    lay?.lyricLaidOut?.length &&
-    props.project.view.sheetShowLyrics !== false &&
-    props.project.view.sheetStraightLyrics !== false
-  ) {
-    const lyricBoxes = buildSheetLyricMarkBoxes(lay.lyricLaidOut, {
-      sizeScale: lay.sizeScale,
-      fontPx: sheetLyricSizePtToPx(
-        props.project.view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT,
-      ),
-    })
-    for (const b of lyricBoxes) {
-      boxes.push({
-        id: `lyric:${b.noteId}`,
-        left: b.left,
-        top: b.top,
-        width: b.width,
-        height: b.height,
-        kind: 'lyric',
-        measureIndex: Math.max(0, Math.floor(b.tick / Math.max(1, mLen))),
-      })
-    }
-  }
-  // Top-of-staff collision band (matches engraver clearance better than a tall slab).
-  if (lay) {
-    const staffH = sheetStaffCollisionBandHeight(lay.systemBodyHeight)
-    for (const m of lay.measures) {
-      boxes.push({
-        id: `staff:${m.measureIndex}`,
-        left: m.x,
-        top: m.y,
-        width: m.width,
-        height: staffH,
-        kind: 'staff',
-        measureIndex: m.measureIndex,
-      })
-    }
-  }
-  return boxes
-}
-
-watch(
-  [chordMarkBoxes, exprMarks, layout],
-  () => {
-    const boxes = collectOverlapBoxes()
-    latestOverlapBoxes.value = boxes
-    const overlapped = listOverlappingMarkIds(boxes)
-    overlapMarkIds.value = overlapped
-    const overlappedSet = new Set(overlapped)
-    const trouble = new Set<number>()
-    for (const b of boxes) {
-      if (b.kind === 'staff') continue
-      if (!overlappedSet.has(b.id)) continue
-      if (typeof b.measureIndex === 'number') trouble.add(b.measureIndex)
-    }
-    const troubleList = [...trouble].sort((a, b) => a - b)
-    emit('update:troubleMeasureIndices', troubleList)
-    if (!troubleList.length) autoFixUi.reset()
-    autoFixUi.schedule(boxes, troubleList)
-  },
-  { immediate: true },
-)
-
-watch(
-  () => props.project.view.sheetAutoFixOverlaps,
-  (on) => {
-    if (!on) autoFixUi.reset()
-  },
-)
-
-function runAutoFixOverlaps(onlyMeasures?: readonly number[]): boolean {
-  const boxes = latestOverlapBoxes.value.length
-    ? latestOverlapBoxes.value
-    : collectOverlapBoxes()
-  return autoFixUi.runManual(boxes, onlyMeasures)
-}
-
-const selectedMeasureHighlights = computed(() => {
-  const lay = layout.value
-  if (!lay || !selectedMeasureSet.value.size) return []
-  return lay.measures
-    .filter((m) => selectedMeasureSet.value.has(m.measureIndex))
-    .map((m) => ({
-      id: `sel-${m.measureIndex}`,
-      x: m.x,
-      y: m.y,
-      w: m.width,
-      h: lay.systemBodyHeight,
-    }))
-})
-
-function selectMeasureAt(
-  localX: number,
-  localY: number,
-  opts?: { toggle?: boolean; extend?: boolean },
-): boolean {
-  const lay = layout.value
-  if (!lay) return false
-  for (const m of lay.measures) {
-    if (
-      localX >= m.x &&
-      localX <= m.x + m.width &&
-      localY >= m.y &&
-      localY <= m.y + lay.systemBodyHeight
-    ) {
-      const cur = [...(props.selectedMeasureIndices ?? [])]
-      if (opts?.extend && cur.length) {
-        const a = cur[0]!
-        const lo = Math.min(a, m.measureIndex)
-        const hi = Math.max(a, m.measureIndex)
-        const next: number[] = []
-        for (let i = lo; i <= hi; i++) next.push(i)
-        emit('update:selectedMeasureIndices', next)
-      } else if (opts?.toggle) {
-        const set = new Set(cur)
-        if (set.has(m.measureIndex)) set.delete(m.measureIndex)
-        else set.add(m.measureIndex)
-        emit(
-          'update:selectedMeasureIndices',
-          [...set].sort((a, b) => a - b),
-        )
-      } else {
-        emit('update:selectedMeasureIndices', [m.measureIndex])
-      }
-      markSelection.value = null
-      return true
-    }
-  }
-  return false
-}
-
-const overlapCount = computed(() => overlapMarkIds.value.length)
-
-/** Edit layout empty state — no chord/expr/lyric marks to drag yet. */
-const layoutEditEmptyHint = computed(() => {
-  if (!layoutEdit.value) return null
-  if (
-    chordMarkBoxes.value.length ||
-    exprMarks.value.length ||
-    lyricMarkBoxes.value.length ||
-    restMarkBoxes.value.length
-  ) {
-    return null
-  }
-  return 'No movable marks yet — turn on Sketch/Detected chords in Format → Marks, show straight lyrics, or add tempo / fermata.'
-})
-
 let ro: ResizeObserver | null = null
 
 onMounted(() => {
@@ -1518,21 +1011,17 @@ defineExpose({
     </div>
     <div class="score-scroller" :style="scrollerStyle">
       <!-- Continuous: title above the strip. Page: title is inside page 1 (below). -->
-      <header
-        v-if="hasMetaHeader && !isPageLayout"
-        class="sheet-meta-header"
-        :style="{ ...continuousMetaPadStyle, ...sheetSizeStyle }"
-      >
-        <p v-if="project.title?.trim()" class="meta-title">{{ project.title }}</p>
-        <p v-if="project.subtitle?.trim()" class="meta-subtitle">{{ project.subtitle }}</p>
-        <div
-          v-if="project.composer?.trim() || project.arranger?.trim()"
-          class="meta-credits"
-        >
-          <span class="meta-composer">{{ project.composer }}</span>
-          <span class="meta-arranger">{{ project.arranger }}</span>
-        </div>
-      </header>
+      <TagRollSheetMetaChrome
+        variant="continuous-header"
+        :project="project"
+        :has-meta-header="hasMetaHeader"
+        :has-meta-footer="hasMetaFooter"
+        :is-page-layout="isPageLayout"
+        :sheet-size-style="sheetSizeStyle"
+        :continuous-meta-pad-style="continuousMetaPadStyle"
+        :page-title-style="pageTitleStyle"
+        :page-footer-style="pageFooterStyle"
+      />
       <div class="score-body" :style="sheetSizeStyle">
         <div
           v-for="pg in layout?.pages ?? []"
@@ -1551,193 +1040,71 @@ defineExpose({
             :style="pageNumberStyle"
           >{{ pg.index + 1 }}</span>
         </div>
-        <header
-          v-if="hasMetaHeader && isPageLayout"
-          class="sheet-meta-header on-page"
-          :style="{ ...pageTitleStyle, ...sheetSizeStyle }"
-        >
-          <p v-if="project.title?.trim()" class="meta-title">{{ project.title }}</p>
-          <p v-if="project.subtitle?.trim()" class="meta-subtitle">{{ project.subtitle }}</p>
-          <div
-            v-if="project.composer?.trim() || project.arranger?.trim()"
-            class="meta-credits"
-          >
-            <span class="meta-composer">{{ project.composer }}</span>
-            <span class="meta-arranger">{{ project.arranger }}</span>
-          </div>
-        </header>
+        <TagRollSheetMetaChrome
+          variant="page-header"
+          :project="project"
+          :has-meta-header="hasMetaHeader"
+          :has-meta-footer="hasMetaFooter"
+          :is-page-layout="isPageLayout"
+          :sheet-size-style="sheetSizeStyle"
+          :continuous-meta-pad-style="continuousMetaPadStyle"
+          :page-title-style="pageTitleStyle"
+          :page-footer-style="pageFooterStyle"
+        />
         <div ref="scoreHostRef" class="score-host" />
-        <div class="expr-layer" aria-hidden="true">
-          <div
-            v-for="m in exprMarks"
-            :key="`ex-${m.id}`"
-            class="expr-mark sheet-mark layout-editable"
-            :class="[
-              m.kind,
-              {
-                selected:
-                  markSelection?.kind === (m.source === 'tempo' ? 'tempo' : 'expr') &&
-                  markSelection.id === m.id,
-                overlap: overlapMarkIds.includes(`${m.source}:${m.id}`),
-              },
-            ]"
-            :style="{
-              left: `${m.left}px`,
-              top: `${m.top}px`,
-              width: m.kind === 'rit' || m.kind === 'accel' ? `${m.width}px` : undefined,
-            }"
-            :title="
-              layoutEdit
-                ? tagRollTip('Drag to move · double-click to reset · arrows nudge')
-                : undefined
-            "
-            @pointerdown.stop="onExprMarkPointerDownGuarded(m, $event)"
-            @dblclick.stop="onExprMarkDblClickGuarded(m, $event)"
-          >
-            <span v-if="m.kind === 'fermata'" class="ferm">𝄐</span>
-            <span v-else-if="m.kind === 'tempo'" class="tempo-mark">♩={{ m.bpm }}</span>
-            <template v-else>
-              <span class="ramp-label">{{ m.label }}</span>
-              <span class="ramp-bpm start">♩={{ m.startBpm }}</span>
-              <span class="ramp-bpm end">♩={{ m.endBpm }}</span>
-            </template>
-          </div>
-          <!-- Span backgrounds first; boxed draws its own tight border on the label. -->
-          <div
-            v-for="box in chordMarkBoxes"
-            v-show="box.markStyle === 'span'"
-            :key="`bg-${box.id}`"
-            class="chord-mark-bg span"
-            :class="box.variant"
-            :style="{
-              left: `${box.left}px`,
-              top: `${box.top}px`,
-              width: `${box.width}px`,
-            }"
-            aria-hidden="true"
-          />
-          <div
-            v-for="box in chordMarkBoxes"
-            :key="`tx-${box.id}`"
-            class="chord-mark-label sheet-mark layout-editable"
-            :class="[
-              box.variant,
-              box.markStyle,
-              {
-                selected:
-                  markSelection?.kind === 'chord' && markSelection.spanId === box.spanId,
-                overlap: overlapMarkIds.includes(`chord:${box.spanId}`),
-              },
-            ]"
-            :style="{
-              left: `${box.left}px`,
-              top: `${box.top}px`,
-              width: `${box.width}px`,
-            }"
-            :title="
-              layoutEdit
-                ? tagRollTip(
-                    `${box.label} · drag freely (or Shift+drag for one axis) · arrows nudge · double-click to reset`,
-                  )
-                : box.label
-            "
-            @pointerdown.stop="onChordMarkPointerDownGuarded(box, $event)"
-            @dblclick.stop="onChordMarkDblClickGuarded(box, $event)"
-          >
-            {{ box.label }}
-          </div>
-          <!-- Transparent hit targets over SVG straight lyrics (Edit layout). -->
-          <div
-            v-for="box in lyricMarkBoxes"
-            :key="box.id"
-            class="lyric-mark sheet-mark layout-editable"
-            :class="{
-              selected:
-                markSelection?.kind === 'lyric' && markSelection.noteId === box.noteId,
-            }"
-            :style="{
-              left: `${box.left}px`,
-              top: `${box.top}px`,
-              width: `${box.width}px`,
-              height: `${box.height}px`,
-            }"
-            :title="
-              layoutEdit
-                ? tagRollTip(`${box.label} · drag to move · double-click to reset`)
-                : undefined
-            "
-            @pointerdown.stop="onLyricMarkPointerDownGuarded(box, $event)"
-            @dblclick.stop="onLyricMarkDblClickGuarded(box, $event)"
-          />
-          <div
-            v-for="box in restMarkBoxes"
-            :key="box.id"
-            class="rest-mark sheet-mark layout-editable"
-            :class="{
-              selected:
-                markSelection?.kind === 'rest' && markSelection.restKey === box.restKey,
-            }"
-            :style="{
-              left: `${box.left}px`,
-              top: `${box.top}px`,
-              width: `${box.width}px`,
-              height: `${box.height}px`,
-            }"
-            :title="
-              layoutEdit
-                ? tagRollTip('Rest · drag up/down · double-click to reset')
-                : undefined
-            "
-            @pointerdown.stop="onRestMarkPointerDownGuarded(box, $event)"
-            @dblclick.stop="onRestMarkDblClickGuarded(box, $event)"
-          />
-        </div>
-        <div
-          v-for="h in selectedMeasureHighlights"
-          v-show="!previewMode"
-          :key="h.id"
-          class="measure-select"
-          :style="{
-            width: `${h.w}px`,
-            height: `${h.h}px`,
-            transform: `translate(${h.x}px, ${h.y}px)`,
-          }"
+        <TagRollSheetMarksLayer
+          :layout-edit="layoutEdit"
+          :preview-mode="previewMode"
+          :mark-selection="markSelection"
+          :overlap-mark-ids="overlapMarkIds"
+          :expr-marks="exprMarks"
+          :chord-mark-boxes="chordMarkBoxes"
+          :lyric-mark-boxes="lyricMarkBoxes"
+          :rest-mark-boxes="restMarkBoxes"
+          :selected-measure-highlights="selectedMeasureHighlights"
+          :playback-highlights="playbackHighlights"
+          :playhead="
+            layout && !previewMode
+              ? {
+                  x: playheadPoint.x,
+                  y: playheadPoint.y,
+                  height: layout.systemBodyHeight,
+                }
+              : null
+          "
+          @expr-pointer-down="onExprMarkPointerDownGuarded"
+          @expr-dbl-click="onExprMarkDblClickGuarded"
+          @chord-pointer-down="onChordMarkPointerDownGuarded"
+          @chord-dbl-click="onChordMarkDblClickGuarded"
+          @lyric-pointer-down="onLyricMarkPointerDownGuarded"
+          @lyric-dbl-click="onLyricMarkDblClickGuarded"
+          @rest-pointer-down="onRestMarkPointerDownGuarded"
+          @rest-dbl-click="onRestMarkDblClickGuarded"
         />
-        <div
-          v-for="h in playbackHighlights"
-          v-show="!previewMode"
-          :key="h.id"
-          class="playback-measure"
-          :style="{
-            width: `${h.w}px`,
-            height: `${h.h}px`,
-            transform: `translate(${h.x}px, ${h.y}px)`,
-          }"
+        <TagRollSheetMetaChrome
+          v-if="layout?.pages?.length"
+          variant="page-footer"
+          :project="project"
+          :has-meta-header="hasMetaHeader"
+          :has-meta-footer="hasMetaFooter"
+          :is-page-layout="isPageLayout"
+          :sheet-size-style="sheetSizeStyle"
+          :continuous-meta-pad-style="continuousMetaPadStyle"
+          :page-title-style="pageTitleStyle"
+          :page-footer-style="pageFooterStyle"
         />
-        <div
-          v-if="layout && !previewMode"
-          class="playhead"
-          :style="{
-            height: `${layout.systemBodyHeight}px`,
-            left: `${playheadPoint.x}px`,
-            top: `${playheadPoint.y}px`,
-          }"
-        />
-        <footer
-          v-if="hasMetaFooter && isPageLayout && layout?.pages?.length"
-          class="sheet-meta-footer on-page"
-          :style="pageFooterStyle"
-        >
-          <p class="meta-note">{{ project.sheetNote }}</p>
-        </footer>
       </div>
-      <footer
-        v-if="hasMetaFooter && !isPageLayout"
-        class="sheet-meta-footer"
-        :style="{ ...continuousMetaPadStyle, ...sheetSizeStyle }"
-      >
-        <p class="meta-note">{{ project.sheetNote }}</p>
-      </footer>
+      <TagRollSheetMetaChrome
+        variant="continuous-footer"
+        :project="project"
+        :has-meta-header="hasMetaHeader"
+        :has-meta-footer="hasMetaFooter"
+        :is-page-layout="isPageLayout"
+        :sheet-size-style="sheetSizeStyle"
+        :continuous-meta-pad-style="continuousMetaPadStyle"
+        :page-title-style="pageTitleStyle"
+        :page-footer-style="pageFooterStyle"
+      />
     </div>
     <p v-if="renderError" class="err" role="alert">{{ renderError }}</p>
     <div v-if="!previewMode && layoutEditEmptyHint" class="layout-empty-hint" role="status">
@@ -1813,83 +1180,6 @@ defineExpose({
   left: 0;
   transform-origin: 0 0;
 }
-.sheet-meta-header {
-  box-sizing: border-box;
-  min-width: 100%;
-  padding: 10px 28px 6px;
-  text-align: center;
-  color: #1a1a1a;
-}
-.sheet-meta-header.on-page {
-  position: absolute;
-  /* left / top / width from pageEdgeMarginsPx inline styles */
-  z-index: 2;
-  min-width: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  pointer-events: none;
-}
-/* Lyric ink matches noteheads; weight from Format (Academico Bold + Bold stroke). */
-.score-host :deep(.sheet-lyric-lane),
-.score-host :deep(.sheet-lyric-annotation),
-.score-host :deep(svg g[class*='annotation'] text) {
-  font-style: normal !important;
-  fill: #1a1a1a !important;
-}
-.meta-title {
-  margin: 0;
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(1.35rem * var(--sheet-size, 1));
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  line-height: 1.2;
-}
-.meta-subtitle {
-  margin: calc(4px * var(--sheet-size, 1)) 0 0;
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(0.95rem * var(--sheet-size, 1));
-  font-style: italic;
-  color: #3d3a34;
-}
-.meta-credits {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: calc(10px * var(--sheet-size, 1));
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(0.82rem * var(--sheet-size, 1));
-  color: #3d3a34;
-}
-.meta-composer {
-  text-align: left;
-}
-.meta-arranger {
-  text-align: right;
-  margin-left: auto;
-}
-.sheet-meta-footer {
-  box-sizing: border-box;
-  min-width: 100%;
-  padding: 8px 28px 12px;
-  text-align: center;
-}
-.sheet-meta-footer.on-page {
-  position: absolute;
-  top: 0;
-  z-index: 2;
-  min-width: 0;
-  padding: 0;
-  pointer-events: none;
-}
-.meta-note {
-  margin: 0;
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(0.78rem * var(--sheet-size, 1));
-  color: #5a564e;
-  font-style: italic;
-}
 .score-body {
   position: relative;
   min-width: 100%;
@@ -1942,240 +1232,6 @@ defineExpose({
 /* Part chips / mixer mute — keep geometry, fade ink for focus. */
 .score-host :deep(.sheet-part-muted) {
   opacity: 0.22;
-}
-.expr-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-}
-.expr-mark {
-  position: absolute;
-  pointer-events: auto;
-  cursor: pointer;
-  z-index: 3;
-}
-.chord-mark-bg {
-  position: absolute;
-  box-sizing: border-box;
-  z-index: 1;
-  min-height: calc(16px * var(--sheet-size, 1));
-  height: calc(18px * var(--sheet-size, 1));
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, #1a1a1a 35%, transparent);
-  background: color-mix(in srgb, #fff 92%, #e8e4dc);
-  pointer-events: none;
-}
-.chord-mark-bg.sketch {
-  border-color: color-mix(in srgb, #1d6a9f 55%, transparent);
-  background: color-mix(in srgb, #dceaf5 70%, #fff);
-}
-.chord-mark-bg.detected {
-  border-color: color-mix(in srgb, #6a5a3a 45%, transparent);
-  background: color-mix(in srgb, #f5efe3 85%, #fff);
-  border-style: dashed;
-}
-.chord-mark-label {
-  position: absolute;
-  box-sizing: border-box;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  min-height: calc(16px * var(--sheet-size, 1));
-  height: calc(18px * var(--sheet-size, 1));
-  padding: 0.1em 0.35em;
-  color: #1a1a1a;
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(0.72rem * var(--sheet-size, 1));
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  line-height: 1.15;
-  white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
-}
-.sheet-mark {
-  touch-action: none;
-  cursor: default;
-}
-.sheet-wrap:not(.layout-edit) .sheet-mark {
-  pointer-events: none;
-}
-/* Phase 1: light always-on outlines in Edit layout; stronger on hover / selection. */
-.sheet-wrap.layout-edit .sheet-mark.layout-editable {
-  pointer-events: auto;
-  cursor: grab;
-  outline: 1px solid color-mix(in srgb, var(--accent, #2a6f97) 28%, transparent);
-  outline-offset: 2px;
-  transition: outline-color 0.12s ease, outline-width 0.12s ease, box-shadow 0.12s ease;
-}
-.sheet-wrap.layout-edit .sheet-mark.layout-editable:hover {
-  outline: 1.5px solid color-mix(in srgb, var(--accent, #2a6f97) 72%, transparent);
-  outline-offset: 2px;
-  z-index: 4;
-}
-.sheet-wrap.layout-edit .sheet-mark.layout-editable:active {
-  cursor: grabbing;
-}
-.sheet-wrap.layout-edit .sheet-mark.layout-editable.selected,
-.sheet-wrap.layout-edit .chord-mark-label.layout-editable.selected,
-.sheet-wrap.layout-edit .expr-mark.layout-editable.selected,
-.sheet-wrap.layout-edit .lyric-mark.layout-editable.selected,
-.sheet-wrap.layout-edit .rest-mark.layout-editable.selected {
-  outline: 2px solid var(--accent, #2a6f97);
-  outline-offset: 1px;
-  z-index: 5;
-}
-.sheet-wrap.layout-edit .sheet-mark.layout-editable.overlap,
-.sheet-wrap.layout-edit .chord-mark-label.layout-editable.overlap,
-.sheet-wrap.layout-edit .expr-mark.layout-editable.overlap {
-  outline-style: dashed;
-  box-shadow: 0 0 0 2px color-mix(in srgb, #c45c26 70%, transparent);
-}
-.lyric-mark,
-.rest-mark {
-  position: absolute;
-  box-sizing: border-box;
-  z-index: 2;
-  pointer-events: auto;
-  cursor: pointer;
-  background: transparent;
-}
-.chord-mark-label.span {
-  justify-content: center;
-}
-.chord-mark-label.boxed,
-.chord-mark-label.off {
-  justify-content: flex-start;
-  height: auto;
-  min-height: calc(1.2em + 4px);
-  padding: 0.18em 0.42em;
-  line-height: 1.2;
-}
-.chord-mark-label.boxed {
-  border: 1.25px solid #000;
-  border-radius: 2px;
-  background: transparent;
-}
-.chord-mark-label.sketch {
-  color: #143d5c;
-}
-.chord-mark-label.detected {
-  color: #4a4030;
-  font-weight: 650;
-}
-.chord-mark-label.boxed.sketch,
-.chord-mark-label.boxed.detected {
-  color: #000;
-}
-.expr-mark.fermata {
-  transform: translateX(-50%);
-  line-height: 1;
-}
-.ferm {
-  display: block;
-  /* Keep at 48 — never shrink to chase vertical placement. */
-  font-size: calc(48px * var(--sheet-size, 1));
-  line-height: 1;
-  /* Music fonts put 𝄐 ink in the top of the em; crop empty bottom so the
-     layout box matches the ink and doesn’t inflate collision height. */
-  height: 0.5em;
-  overflow: visible;
-  color: #1a1a1a;
-}
-.expr-mark.tempo {
-  transform: translateX(-2px);
-  margin-top: calc(4px * var(--sheet-size, 1));
-}
-.tempo-mark {
-  display: inline-block;
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(14px * var(--sheet-size, 1));
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: #1a1a1a;
-  background: color-mix(in srgb, #fff 88%, transparent);
-  padding: 0 3px;
-  border-radius: 3px;
-  white-space: nowrap;
-}
-.expr-mark.rit,
-.expr-mark.accel {
-  margin-top: calc(2px * var(--sheet-size, 1));
-  height: calc(22px * var(--sheet-size, 1));
-  min-width: 4.5em;
-}
-.expr-mark.rit::after,
-.expr-mark.accel::after {
-  content: '';
-  position: absolute;
-  left: 2.5em;
-  right: 0;
-  top: calc(8px * var(--sheet-size, 1));
-  border-top: calc(2px * var(--sheet-size, 1)) dashed #3d3a34;
-}
-.ramp-label {
-  position: absolute;
-  top: calc(-2px * var(--sheet-size, 1));
-  left: 0;
-  font-family: var(--sheet-text-font, serif);
-  font-size: calc(14px * var(--sheet-size, 1));
-  font-weight: 700;
-  font-style: italic;
-  letter-spacing: 0.02em;
-  color: #3d3a34;
-  background: color-mix(in srgb, #fff 85%, transparent);
-  padding: 0 3px;
-  border-radius: 3px;
-  white-space: nowrap;
-}
-.ramp-bpm {
-  position: absolute;
-  top: calc(10px * var(--sheet-size, 1));
-  font-size: calc(11px * var(--sheet-size, 1));
-  font-weight: 650;
-  color: #3d3a34;
-  background: color-mix(in srgb, #fff 88%, transparent);
-  padding: 0 2px;
-  border-radius: 2px;
-  white-space: nowrap;
-}
-.ramp-bpm.start {
-  left: 2.5em;
-}
-.ramp-bpm.end {
-  right: 0;
-  transform: translateX(40%);
-}
-.measure-select {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 4px;
-  pointer-events: none;
-  z-index: 1;
-  background: color-mix(in srgb, var(--accent, #2a6f97) 12%, transparent);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent, #2a6f97) 55%, transparent);
-}
-.playback-measure {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 4px;
-  pointer-events: none;
-  z-index: 1;
-  background: color-mix(in srgb, #c45c26 16%, transparent);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, #c45c26 45%, transparent);
-}
-.playhead {
-  position: absolute;
-  width: 2px;
-  margin-left: -1px;
-  background: #c45c26;
-  pointer-events: none;
-  z-index: 2;
-  /* No transform transition — system wraps must teleport (not CR then LF). */
-  transition: none;
 }
 .err {
   position: absolute;

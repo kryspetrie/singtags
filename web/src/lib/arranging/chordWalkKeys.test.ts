@@ -24,8 +24,8 @@ describe('matchChordWalkKey', () => {
     expect(matchChordWalkKey({ ...base, key: 'f' })).toBe('apply')
     expect(matchChordWalkKey({ ...base, key: 'F' })).toBe('apply')
     expect(matchChordWalkKey({ ...base, key: 'Enter' })).toBe('apply')
-    expect(matchChordWalkKey({ ...base, key: 'Tab' })).toBe('applyNextSketch')
-    expect(matchChordWalkKey({ ...base, key: 'Tab', shiftKey: true })).toBe('prevSketch')
+    expect(matchChordWalkKey({ ...base, key: 'Tab' })).toBe('applyNext')
+    expect(matchChordWalkKey({ ...base, key: 'Tab', shiftKey: true })).toBe('prevMoment')
     expect(matchChordWalkKey({ ...base, key: 'h' })).toBe('hear')
     expect(matchChordWalkKey({ ...base, key: 'q' })).toBe('nextEmpty')
   })
@@ -43,10 +43,51 @@ describe('matchChordWalkKey', () => {
     )
     expect(matchChordWalkKey({ ...base, rolesAssignActive: true, key: ']' })).toBe('nextVoicing')
     expect(matchChordWalkKey({ ...base, rolesAssignActive: true, key: 'Tab' })).toBe(
-      'applyNextSketch',
+      'applyNext',
     )
     expect(
       matchChordWalkKey({ ...base, rolesAssignActive: true, key: 'Tab', shiftKey: true }),
-    ).toBe('prevSketch')
+    ).toBe('prevMoment')
+  })
+
+  describe('Chords panel keys', () => {
+    const panel = { ...base, chordsPanel: true }
+
+    it('keeps plain arrows for note nav; Alt+arrows skip moments; Shift+arrows jump measures', () => {
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft' })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowRight' })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft', altKey: true })).toBe('prevMoment')
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowRight', altKey: true })).toBe('nextMoment')
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft', shiftKey: true })).toBe('prevMeasure')
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowRight', shiftKey: true })).toBe('nextMeasure')
+      // Never steals Shift+Up/Down (note nudge stays with the editor).
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowUp', shiftKey: true })).toBeNull()
+      // Never steals dotted duration (`>`).
+      expect(matchChordWalkKey({ ...panel, key: '>', shiftKey: true })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: '<', shiftKey: true })).toBeNull()
+    })
+
+    it('root, quality, ditto and adopt', () => {
+      expect(matchChordWalkKey({ ...panel, key: '=' })).toBe('rootUp')
+      expect(matchChordWalkKey({ ...panel, key: '+', shiftKey: true })).toBe('rootUp')
+      expect(matchChordWalkKey({ ...panel, key: '-' })).toBe('rootDown')
+      expect(matchChordWalkKey({ ...panel, key: ';' })).toBe('prevQuality')
+      expect(matchChordWalkKey({ ...panel, key: "'" })).toBe('nextQuality')
+      expect(matchChordWalkKey({ ...panel, key: 'd' })).toBe('ditto')
+      expect(matchChordWalkKey({ ...panel, key: 'D' })).toBe('ditto')
+      expect(matchChordWalkKey({ ...panel, key: 'Enter', ctrlKey: true })).toBe('adoptDetected')
+    })
+
+    it('is Chords-panel only and respects guards', () => {
+      for (const key of ['=', '-', ';', "'", 'd']) {
+        expect(matchChordWalkKey({ ...base, key })).toBeNull()
+      }
+      expect(matchChordWalkKey({ ...base, key: 'ArrowLeft', altKey: true })).toBeNull()
+      expect(matchChordWalkKey({ ...base, key: 'Enter', ctrlKey: true })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowRight', altKey: true, typingTarget: true })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'd', rolesAssignActive: true })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'd', metaKey: true })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'z', ctrlKey: true })).toBeNull()
+    })
   })
 })

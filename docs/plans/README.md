@@ -5,6 +5,7 @@ Specs for work that is **not fully shipped**, or that still has residual ops. Im
 | Plan | Status |
 | --- | --- |
 | [app-feature-tour.md](app-feature-tour.md) | Proposed — hands-off read-only module walkthrough (Prev/Next/Close) |
+| [tag-studio-guided-tours.md](tag-studio-guided-tours.md) | Proposed — Tag Studio first-time, Detected→Sketch→Realize, and Chords workflow tours (overlay, sample project) |
 | [code-quality-hardening.md](code-quality-hardening.md) | In progress — Phases A–B shipped; Phase C next |
 | [vibe-search.md](vibe-search.md) | Planned — Workers AI |
 | [tag-roulette.md](tag-roulette.md) | Proposed — product |

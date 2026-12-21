@@ -131,3 +131,103 @@ describe('recoverChordsSelection', () => {
     expect(recovered).toBeNull()
   })
 })
+
+describe('register recovery', () => {
+  const REGISTERS = ['closed', 'spread', 'lowBass', 'lowPair', 'highTenor'] as const
+
+  it('recovers a register + shell that reproduces the sounding stack exactly', () => {
+    const cases = [
+      { natureId: 'major', rootPc: 0, voicing: '1513', lead: 60 },
+      { natureId: 'seventh', rootPc: 7, voicing: '5317', lead: 67 },
+      { natureId: 'minor', rootPc: 9, voicing: '5135', lead: 60 },
+    ]
+    for (const c of cases) {
+      const chord = BARBERSHOP_CHORDS.find((x) => x.id === c.natureId)!
+      for (const register of REGISTERS) {
+        const heard = placeVoicingConcert({
+          chord,
+          rootPc: c.rootPc,
+          leadMidi: c.lead,
+          voicing: c.voicing,
+          register,
+        })
+        if (!heard) continue
+        const m = matchConcertStackVoicing({ midi: heard, rootPc: c.rootPc, natureId: c.natureId })
+        expect(m, `${c.natureId}/${register}`).not.toBeNull()
+        const again = placeVoicingConcert({
+          chord,
+          rootPc: c.rootPc,
+          leadMidi: c.lead,
+          voicing: m!.voicing,
+          register: m!.register,
+        })
+        expect(again, `${c.natureId}/${register}`).toEqual(heard)
+        expect(m!.spread).toBe(m!.register === 'spread')
+      }
+    }
+  })
+
+  it('identifies a low-bass stack as an octave register, not closed', () => {
+    const chord = BARBERSHOP_CHORDS.find((x) => x.id === 'seventh')!
+    const base = { chord, rootPc: 7, leadMidi: 67, voicing: '5317' }
+    const closed = placeVoicingConcert({ ...base, register: 'closed' })!
+    const low = placeVoicingConcert({ ...base, register: 'lowBass' })!
+    expect(low.bass).toBe(closed.bass - 12)
+    const m = matchConcertStackVoicing({ midi: low, rootPc: 7, natureId: 'seventh' })
+    expect(m!.register).not.toBe('closed')
+  })
+
+  it('without a Sketch chord, finds nature + register from the notes alone', () => {
+    const chord = BARBERSHOP_CHORDS.find((x) => x.id === 'seventh')!
+    const heard = placeVoicingConcert({
+      chord,
+      rootPc: 7,
+      leadMidi: 67,
+      voicing: '5317',
+      register: 'lowBass',
+    })!
+    const notes = [
+      note('t', heard.tenor, 'n1'),
+      note('l', heard.lead, 'n2'),
+      note('b', heard.bari, 'n3'),
+      note('s', heard.bass, 'n4'),
+    ]
+    const got = recoverChordsSelection({
+      notes,
+      parts,
+      sketch: [],
+      tick: 0,
+      leadMidi: heard.lead,
+      preferFlats: false,
+      pcName,
+    })!
+    expect(got.source).toBe('stack')
+    expect(got.natureId).toBe('seventh')
+    expect(got.rootPc).toBe(7)
+    expect(got.voicing).not.toBeNull()
+    const replay = placeVoicingConcert({
+      chord,
+      rootPc: got.rootPc,
+      leadMidi: heard.lead,
+      voicing: got.voicing!,
+      register: got.register,
+    })
+    expect(replay).toEqual(heard)
+  })
+
+  it('sketch-only recovery reports the closed register', () => {
+    const got = recoverChordsSelection({
+      notes: [],
+      parts,
+      sketch: [
+        { id: 's', startTick: 0, endTick: 480, rootPc: 0, quality: 'major', locked: true, kind: 'sketch' },
+      ] as never,
+      tick: 0,
+      leadMidi: 60,
+      preferFlats: false,
+      pcName,
+    })
+    expect(got?.register).toBe('closed')
+    expect(got?.spread).toBe(false)
+  })
+})

@@ -2,90 +2,64 @@
  * Chord label boxes above the staff in Tag Studio sheet view / export / print.
  */
 import type { VexScoreLayoutResult } from './sheetScore/renderVexScore'
-import { assignSheetStaves } from './sheetScore/assignStaves'
-import {
-  isSheetLyricPartVisible,
-  maxStraightLyricAboveExtentPx,
-  sheetChordGapAboveStaffPx,
-} from './sheetScore/sheetLyricLanes'
-import { SHEET_RAMP_BAND } from './sheetScore/types'
 import { sketchLabel, sketchRomanDisplay } from './harmonySketch'
 import {
   chordMarkFallbackKey,
   resolveChordMarkLayout,
   type SheetMarkLayoutOffset,
 } from './sheetMarkLayout'
+import { sheetTextFontCssStack } from './sheetFonts'
+import type { TagRollProject } from './types'
 import {
-  sheetChordLabelFontWeight,
-  sheetTextFontCssStack,
-} from './sheetFonts'
-import {
-  SHEET_LYRIC_SIZE_DEFAULT,
-  sheetLyricSizePtToPx,
-} from './sheetFormat'
-import type { TagRollProject, TagRollSheetChordMarkStyle } from './types'
+  MIN_BOX_W,
+  MIN_BOXED_W,
+  estimateChordLabelWidthPx,
+  normalizeSheetChordMarkStyle,
+} from './sheetChordMarksStyle'
+import { sheetChordMarkLayoutOpts } from './sheetChordMarksExpr'
+import { appendSheetChordMarksToSvg } from './sheetChordMarksPaint'
+import type {
+  CollectSheetChordMarkOpts,
+  SheetChordDetectSegment,
+  SheetChordLabelMode,
+  SheetChordMarkBox,
+  SheetChordMarkSpan,
+  SheetChordMarkStyle,
+  SheetChordClearanceMeasure,
+} from './sheetChordMarksTypes'
 
-export type SheetChordMarkVariant = 'sketch' | 'detected'
-export type SheetChordLabelMode = 'name' | 'roman' | 'both'
-export type SheetChordMarkStyle = TagRollSheetChordMarkStyle
+export type {
+  SheetChordMarkVariant,
+  SheetChordLabelMode,
+  SheetChordMarkStyle,
+  SheetChordMarkSpan,
+  SheetChordMarkBox,
+  SheetChordDetectSegment,
+  CollectSheetChordMarkOpts,
+  SheetFermataAnchor,
+  SheetChordClearanceMeasure,
+} from './sheetChordMarksTypes'
 
-export type SheetChordMarkSpan = {
-  id: string
-  startTick: number
-  endTick: number
-  label: string
-  variant: SheetChordMarkVariant
-  /** Stack row when multiple lanes show (0 = closest to staff). */
-  row?: number
-}
+export {
+  normalizeSheetChordMarkStyle,
+  estimateChordLabelWidthPx,
+} from './sheetChordMarksStyle'
 
-export type SheetChordMarkBox = {
-  id: string
-  /** Source span id (sketch cell / detect segment), before system suffix. */
-  spanId?: string
-  startTick?: number
-  left: number
-  top: number
-  width: number
-  label: string
-  variant: SheetChordMarkVariant
-  /** Stack row when sketch + detected both show (0 = closer to staff). */
-  row: number
-  /** Chrome: off (text only) | span (duration) | boxed (tight lead-sheet). */
-  markStyle: SheetChordMarkStyle
-  /** System this mark sits above (for clearance / stacking). */
-  systemIndex: number
-  /** Stable key for layout persistence across re-detect. */
-  fallbackKey?: string
-}
+export {
+  projectHasSheetExprBand,
+  SHEET_FERMATA_MARK_HEIGHT_PX,
+  SHEET_FERMATA_STEM_GAP_PX,
+  SHEET_FERMATA_ABOVE_STAFF_PX,
+  SHEET_FERMATA_INK_EM,
+  SHEET_FERMATA_AVOID_INK_EM,
+  SHEET_EXPR_MARK_HEIGHT_PX,
+  SHEET_EXPR_LYRIC_GAP_PX,
+  sheetFermataOverlayTop,
+  sheetExprClearanceAboveStaffPx,
+  sheetChordMarkLayoutOpts,
+} from './sheetChordMarksExpr'
 
-/** Minimal Detected segment fields needed for sheet chord overlays / spelling. */
-export type SheetChordDetectSegment = {
-  id: string
-  startTick: number
-  endTick: number
-  rootPc?: number | null
-  /** Nature / sketch quality id when known (drives enharmonic spelling). */
-  quality?: string | null
-  displayName?: string
-  name?: string
-  displayRoman?: string
-  roman?: string
-}
-
-const MIN_BOX_W = 22
-/** Floor for lead-sheet boxed marks (single-char “I” still needs room). */
-const MIN_BOXED_W = 18
-const SVG_NS = 'http://www.w3.org/2000/svg'
-
-export type CollectSheetChordMarkOpts = {
-  /**
-   * When true, include Sketch + Detected whenever data exists (tests / rare
-   * “dump all chords” callers). Print, PDF, and the live sheet omit this and
-   * honor Format toggles only.
-   */
-  forceInclude?: boolean
-}
+export { appendSheetChordMarksToSvg } from './sheetChordMarksPaint'
 
 export function normalizeSheetChordLabelMode(v: unknown): SheetChordLabelMode {
   return v === 'name' || v === 'roman' || v === 'both' ? v : 'both'
@@ -169,192 +143,6 @@ export function collectSheetChordMarkSpans(
   const sketchRow = sketchSpans.length && detectedSpans.length ? 1 : 0
   for (const s of sketchSpans) s.row = sketchRow
   return [...sketchSpans, ...detectedSpans]
-}
-
-/**
- * True when rit / accel / fermata need an extra chord-gap lane.
- * Ordinary starting tempo alone should not inflate every system’s chord gap.
- */
-export function projectHasSheetExprBand(project: TagRollProject): boolean {
-  return (project.expressions ?? []).some(
-    (ex) => ex.kind === 'rit' || ex.kind === 'accel' || ex.kind === 'fermata',
-  )
-}
-
-/**
- * Unscaled fermata glyph height — MUST match `.ferm { font-size: 48px * … }`.
- * Never shrink this to “fix” vertical placement; move the box instead.
- * Used for hit-testing / lyric dodge only (not added into placement clearance —
- * 𝄐 ink sits in the top of the em box in music fonts).
- */
-export const SHEET_FERMATA_MARK_HEIGHT_PX = 48
-
-/**
- * Gap between stem tip and the BOTTOM of the fermata ink (unit px).
- * Enough to clear the tip when centered on the notehead (up-stem is on the
- * right; arc sides hang lower than the center).
- */
-export const SHEET_FERMATA_STEM_GAP_PX = 14
-
-/**
- * Fallback when no stem/notehead anchor exists: short pad above staff top
- * (unit px). Must stay small — never stem-length + full glyph height.
- */
-export const SHEET_FERMATA_ABOVE_STAFF_PX = 10
-
-/**
- * Fraction of the 48px em that holds fermata ink (matches `.ferm { height }`).
- * Ink sits in the top of the em — layout box top = tip − gap − inkH so the
- * whole mark clears above the free stem tip (not hanging down the shaft).
- */
-export const SHEET_FERMATA_INK_EM = 0.5
-
-/**
- * Optical ink height for lyric dodge (music-font 𝄐 is shorter than the CSS
- * box). Using the full {@link SHEET_FERMATA_INK_EM} floated syllables too high.
- */
-export const SHEET_FERMATA_AVOID_INK_EM = 0.34
-
-/** Unscaled tempo / rit mark height for clearance. */
-export const SHEET_EXPR_MARK_HEIGHT_PX = 18
-
-/** Gap between mark bottom and above-staff lyric top (unscaled). */
-export const SHEET_EXPR_LYRIC_GAP_PX = 6
-
-/** Paint-space anchor: free stem tip (up-stem) or notehead top. */
-export type SheetFermataAnchor = {
-  tick: number
-  x: number
-  /** Free end of an up-stem (not the notehead / base end). */
-  stemTopY: number
-}
-
-/**
- * Overlay `top` so 𝄐 ink sits fully above the free stem tip.
- * bottom(ink) = tip − gap; top(box) = bottom − inkHeight.
- */
-export function sheetFermataOverlayTop(
-  stemTopYPaint: number,
-  sizeScale: number,
-): number {
-  const s = Math.max(0.55, sizeScale)
-  const inkH = SHEET_FERMATA_MARK_HEIGHT_PX * SHEET_FERMATA_INK_EM * s
-  return stemTopYPaint - SHEET_FERMATA_STEM_GAP_PX * s - inkH
-}
-
-/**
- * Distance above staff top for the TOP edge of tempo / fermata / rit marks.
- * Fermata path is a fallback only — prefer {@link sheetFermataOverlayTop} with a
- * stem anchor when available.
- */
-export function sheetExprClearanceAboveStaffPx(
-  project: TagRollProject,
-  opts?: { paintMul?: number; fermataExtra?: boolean },
-): number {
-  const paintMul = opts?.paintMul && opts.paintMul > 0 ? opts.paintMul : 1
-  const s = Math.max(0.55, (project.view.sheetScoreScale ?? 1) * paintMul)
-  const assignment = assignSheetStaves(project.parts, project.clefFamily, {
-    melodyPartId: project.view.melodyPartId,
-    notes: project.notes,
-  })
-  const aboveIds =
-    assignment.staves[0]?.voices.filter((v) => v.voice === 1).map((v) => v.partId) ??
-    []
-  const straight =
-    project.view.sheetShowLyrics !== false &&
-    project.view.sheetStraightLyrics !== false
-  const lyricExtent = straight
-    ? maxStraightLyricAboveExtentPx(
-        sheetLyricSizePtToPx(project.view.sheetLyricSize ?? SHEET_LYRIC_SIZE_DEFAULT),
-        project.view.sheetLyricOffsets ?? {},
-        aboveIds,
-        (id) => isSheetLyricPartVisible(project.view, id),
-        project.view.sheetStemLength ?? 0.8,
-      )
-    : 0
-  // Fermata fallback only (no stem anchor). Do NOT add mark height.
-  if (opts?.fermataExtra) {
-    return Math.round(SHEET_FERMATA_ABOVE_STAFF_PX * s)
-  }
-  const markHPaint = SHEET_EXPR_MARK_HEIGHT_PX * s
-  const gapPaint = SHEET_EXPR_LYRIC_GAP_PX * s
-  const lyricPadPaint =
-    lyricExtent > 0 ? lyricExtent * s + gapPaint : 12 * s
-  return Math.round(lyricPadPaint + markHPaint)
-}
-
-export function sheetChordMarkLayoutOpts(
-  project: TagRollProject,
-  opts?: {
-    /**
-     * Multiply user Size into paint/layout space (e.g. {@link SHEET_SCREEN_RENDER_RATIO}
-     * for HTML overlays that sit on a supersampled score).
-     */
-    paintMul?: number
-  },
-): {
-  boxHeight: number
-  gapAboveStaff: number
-  markStyle: SheetChordMarkStyle
-  fontSize: number
-  /** Global chord layer Y nudge (negative = up). */
-  offsetY: number
-  markLayouts?: Readonly<Record<string, SheetMarkLayoutOffset>>
-} {
-  const paintMul = opts?.paintMul && opts.paintMul > 0 ? opts.paintMul : 1
-  const s = Math.max(0.55, (project.view.sheetScoreScale ?? 1) * paintMul)
-  // Match HTML label band (~0.72rem × sheet-size + padding), paint-space.
-  const boxHeight = Math.round(20 * s)
-  const assignment = assignSheetStaves(project.parts, project.clefFamily, {
-    melodyPartId: project.view.melodyPartId,
-    notes: project.notes,
-  })
-  const aboveIds =
-    assignment.staves[0]?.voices.filter((v) => v.voice === 1).map((v) => v.partId) ??
-    []
-  const rampScale = Math.max(
-    0.5,
-    Math.min(2.5, project.view.sheetRampBandScale ?? 1),
-  )
-  // Lyric room is already in sheetChordGapAboveStaffPx; add only the expr mark band.
-  const exprLane = projectHasSheetExprBand(project)
-    ? Math.round(SHEET_RAMP_BAND * rampScale * s)
-    : 0
-  return {
-    boxHeight,
-    gapAboveStaff: sheetChordGapAboveStaffPx(project.view, aboveIds, s) + exprLane,
-    markStyle: normalizeSheetChordMarkStyle(project.view.sheetChordMarkStyle),
-    // ~0.72rem × sheet-size in paint px (16px rem assumption).
-    fontSize: Math.max(10, Math.round(11.5 * s)),
-    // Global + per-mark nudges are layout/paint px (same space as drag / autofix).
-    offsetY: project.view.sheetChordOffsetY ?? 0,
-    markLayouts: project.view.sheetChordMarkLayout,
-  }
-}
-
-export function normalizeSheetChordMarkStyle(v: unknown): SheetChordMarkStyle {
-  return v === 'off' || v === 'span' || v === 'boxed' ? v : 'boxed'
-}
-
-/**
- * Approximate label advance for boxed / text-only marks (Format text font, bold).
- * Includes horizontal padding + border so glyphs don't collide with the box.
- */
-export function estimateChordLabelWidthPx(label: string, fontSize: number): number {
-  const s = label.trim() || '?'
-  const fs = Math.max(8, fontSize)
-  let units = 0
-  for (const ch of s) {
-    if (ch === ' ') units += 0.3
-    else if ('Iil.,;:|'.includes(ch)) units += 0.45
-    else if ('1fj()[]'.includes(ch)) units += 0.52
-    else if ('trbº♭♯♮#b'.includes(ch)) units += 0.58
-    else if ('mwMW@'.includes(ch)) units += 1.05
-    else units += 0.74
-  }
-  // CSS: ~0.4em pad each side + 1.25px border each side (border-box width).
-  const pad = Math.max(12, Math.round(fs * 0.85) + 6)
-  return Math.max(MIN_BOXED_W, Math.ceil(units * fs) + pad)
 }
 
 type ChordMeasureGeom = {
@@ -574,16 +362,6 @@ export function buildSheetChordMarkBoxes(
 /** Tiny breathing room so stacked chords don't kiss the system above. */
 const CHORD_CLEARANCE_PAD_PX = 4
 
-export type SheetChordClearanceMeasure = {
-  startTick: number
-  endTick: number
-  x: number
-  width: number
-  noteStartX: number
-  noteEndX: number
-  systemIndex: number
-}
-
 /**
  * Unit-space chord clearances for engraving places (before Y/page assignment).
  */
@@ -791,116 +569,6 @@ export function resolveChordMarkVerticalOverlaps(
   return placed
 }
 
-function chordMarkFillStroke(variant: SheetChordMarkVariant): {
-  fill: string
-  stroke: string
-  strokeDasharray?: string
-  text: string
-} {
-  if (variant === 'sketch') {
-    return { fill: '#e8f1f8', stroke: '#5a8fb8', text: '#143d5c' }
-  }
-  return { fill: '#f7f2e8', stroke: '#8a7a5a', strokeDasharray: '3 2', text: '#4a4030' }
-}
-
-/**
- * Draw chord mark boxes into an engraved sheet SVG (export / print).
- * Idempotent: replaces any prior `data-sheet-chord-marks` group.
- * Backgrounds are painted first, then all labels on top so text is never
- * covered by a later span rect.
- */
-export function appendSheetChordMarksToSvg(
-  svg: SVGSVGElement,
-  boxes: readonly SheetChordMarkBox[],
-  opts?: {
-    boxHeight?: number
-    fontSize?: number
-    /** Format → Text font CSS stack (see {@link sheetTextFontCssStack}). */
-    fontFamily?: string
-  },
-): void {
-  svg.querySelector('[data-sheet-chord-marks]')?.remove()
-  if (!boxes.length) return
-
-  const boxH = opts?.boxHeight ?? 18
-  const fontSize = opts?.fontSize ?? Math.max(9, Math.round(boxH * 0.62))
-  const fontFamily =
-    opts?.fontFamily?.trim() ||
-    'Academico, Georgia, "Times New Roman", Times, serif'
-  const root = document.createElementNS(SVG_NS, 'g')
-  root.setAttribute('data-sheet-chord-marks', '1')
-  root.setAttribute('class', 'sheet-chord-marks')
-
-  const bgLayer = document.createElementNS(SVG_NS, 'g')
-  bgLayer.setAttribute('data-chord-bg', '1')
-  const textLayer = document.createElementNS(SVG_NS, 'g')
-  textLayer.setAttribute('data-chord-text', '1')
-
-  for (const box of boxes) {
-    const colors = chordMarkFillStroke(box.variant)
-    const style = box.markStyle ?? 'span'
-
-    const rectH =
-      style === 'boxed'
-        ? Math.max(fontSize + 8, Math.round(boxH * 0.9))
-        : boxH
-    const rectTop =
-      style === 'boxed' ? box.top + (boxH - rectH) / 2 : box.top
-    const textInsetX =
-      style === 'boxed' ? Math.max(4, Math.round(fontSize * 0.35)) : 2
-
-    if (style !== 'off') {
-      const rect = document.createElementNS(SVG_NS, 'rect')
-      rect.setAttribute('data-chord-id', box.id)
-      rect.setAttribute('x', String(box.left))
-      rect.setAttribute('y', String(rectTop))
-      rect.setAttribute('width', String(box.width))
-      rect.setAttribute('height', String(rectH))
-      rect.setAttribute('rx', style === 'boxed' ? '2' : '3')
-      rect.setAttribute('ry', style === 'boxed' ? '2' : '3')
-      if (style === 'boxed') {
-        // Lead-sheet convention: hollow box, solid black border.
-        rect.setAttribute('fill', 'none')
-        rect.setAttribute('stroke', '#000000')
-        rect.setAttribute('stroke-width', '1.25')
-      } else {
-        rect.setAttribute('fill', colors.fill)
-        rect.setAttribute('stroke', colors.stroke)
-        rect.setAttribute('stroke-width', '1')
-        if (colors.strokeDasharray) {
-          rect.setAttribute('stroke-dasharray', colors.strokeDasharray)
-        }
-      }
-      bgLayer.appendChild(rect)
-    }
-
-    const text = document.createElementNS(SVG_NS, 'text')
-    text.setAttribute('data-chord-id', box.id)
-    // Boxed / off: left-align at onset; span: center in the duration band.
-    if (style === 'span') {
-      text.setAttribute('x', String(box.left + box.width / 2))
-      text.setAttribute('text-anchor', 'middle')
-    } else {
-      text.setAttribute('x', String(box.left + textInsetX))
-      text.setAttribute('text-anchor', 'start')
-    }
-    text.setAttribute('y', String(rectTop + rectH * 0.72))
-    text.setAttribute('font-family', fontFamily)
-    text.setAttribute('font-size', String(fontSize))
-    text.setAttribute(
-      'font-weight',
-      sheetChordLabelFontWeight(box.variant, style),
-    )
-    text.setAttribute('fill', style === 'boxed' ? '#000000' : colors.text)
-    text.textContent = box.label
-    textLayer.appendChild(text)
-  }
-
-  root.appendChild(bgLayer)
-  root.appendChild(textLayer)
-  svg.appendChild(root)
-}
-
 /**
  * Collect + layout + paint chord marks onto a rendered sheet SVG.
  * Layout geometry is screen px; SVG viewBox is unit engraving space — divide by
@@ -930,3 +598,4 @@ export function paintSheetChordMarks(
   })
   return boxes
 }
+

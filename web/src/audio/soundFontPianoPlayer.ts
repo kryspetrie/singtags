@@ -26,6 +26,7 @@ import {
   TAG_ROLL_DEFAULT_SOUNDFONT_PATCH,
   type TagRollSoundfontPatch,
 } from './soundfontPresets'
+import { gainToCc, gainToVelocity, panToCc, SF_DEFAULT_VELOCITY } from './soundFontGain'
 import type { TagRollSoundEnvelope } from '../lib/tagRoll/soundEnvelope'
 
 type NoteMixOpts = {
@@ -44,22 +45,9 @@ type ActiveVoice = {
 const CHANNEL_COUNT = 16
 /** MIDI channel 10 (0-based) — GM/GS/XG drum channel; melodic notes map to kit pieces. */
 const GM_DRUM_CHANNEL = 9
-const DEFAULT_VELOCITY = 100
 /** XG drum kits use bank MSB 127 (see yamaha-xg catalog). */
 function isXgDrumPatch(patch: TagRollSoundfontPatch): boolean {
   return (patch.bankMSB & 127) === 127
-}
-
-function clamp01(n: number): number {
-  return Math.max(0, Math.min(1, n))
-}
-
-function panToCc(pan: number): number {
-  return Math.round(clamp01((pan + 1) / 2) * 127)
-}
-
-function gainToCc(gain: number): number {
-  return Math.round(clamp01(gain) * 127)
 }
 
 export class SoundFontPianoPlayer {
@@ -353,7 +341,7 @@ export class SoundFontPianoPlayer {
       } else {
         synth.pitchWheel(channel, 8192)
       }
-      synth.noteOn(channel, midi, DEFAULT_VELOCITY)
+      synth.noteOn(channel, midi, gainToVelocity(gain))
       this.voices.set(key, { key, note, midi, channel })
     } catch (err) {
       console.error('[SoundFontPianoPlayer] noteOn', err)
@@ -402,7 +390,7 @@ export class SoundFontPianoPlayer {
     }
     const midi = Math.max(0, Math.min(127, noteToMidi(targetNote)))
     try {
-      this.synth.noteOn(voice.channel, midi, DEFAULT_VELOCITY)
+      this.synth.noteOn(voice.channel, midi, SF_DEFAULT_VELOCITY)
       voice.note = targetNote
       voice.midi = midi
     } catch {

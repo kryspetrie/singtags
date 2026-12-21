@@ -3,7 +3,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
+  chordsHowTo,
   formatHowToPlain,
+  harmonyStripHowTo,
   HARMONIZE_HOWTO,
   HARMONY_STRIP_HOWTO,
   ROLES_HOWTO,
@@ -41,5 +43,15 @@ describe('harmonyHowTo', () => {
     const text = formatHowToPlain(ROLES_HOWTO)
     expect(text).toMatch(/Lead carries the tune/i)
     expect(text).toMatch(/\bM\b/)
+  })
+
+  it('hides Coach copy unless Coach is available (beta)', () => {
+    const chords = formatHowToPlain(chordsHowTo(false))
+    expect(chords).not.toMatch(/Coach/)
+    expect(formatHowToPlain(chordsHowTo(true))).toMatch(/Coach/)
+    const strip = formatHowToPlain(harmonyStripHowTo(false))
+    expect(strip).not.toMatch(/Coach/)
+    expect(strip).toMatch(/^Sketch\n/m)
+    expect(formatHowToPlain(harmonyStripHowTo(true))).toMatch(/^Coach\n/m)
   })
 })

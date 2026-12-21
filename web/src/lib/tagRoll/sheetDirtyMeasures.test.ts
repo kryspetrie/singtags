@@ -42,13 +42,13 @@ describe('sheetAutoFixScope', () => {
 })
 
 describe('sheetTroubleIsWidespread', () => {
-  it('requires max(3, 25% of measures)', () => {
-    expect(sheetTroubleIsWidespread(2, 20)).toBe(false)
-    expect(sheetTroubleIsWidespread(4, 20)).toBe(false) // need 5
-    expect(sheetTroubleIsWidespread(5, 20)).toBe(true)
-    expect(sheetTroubleIsWidespread(2, 4)).toBe(false) // need 3
-    expect(sheetTroubleIsWidespread(3, 4)).toBe(true)
-    expect(sheetTroubleIsWidespread(3, 8)).toBe(true)
+  it('requires max(2, 15% of measures)', () => {
+    expect(sheetTroubleIsWidespread(1, 20)).toBe(false)
+    expect(sheetTroubleIsWidespread(2, 20)).toBe(false) // need 3
+    expect(sheetTroubleIsWidespread(3, 20)).toBe(true)
+    expect(sheetTroubleIsWidespread(1, 4)).toBe(false) // need 2
+    expect(sheetTroubleIsWidespread(2, 4)).toBe(true)
+    expect(sheetTroubleIsWidespread(2, 8)).toBe(true)
   })
 })
 

@@ -1,7 +1,7 @@
 /**
  * Piano-roll row fills.
- * Black keys are a neutral shade. In-scale rows are a chromatic accent on that
- * shade, so scale membership does not collapse into the piano-key grey.
+ * Black keys are a neutral shade. In-scale rows get a light chromatic wash so
+ * membership reads without painting the whole roll in accent.
  */
 
 type Rgb = [number, number, number]
@@ -22,10 +22,10 @@ export function pianoRollLaneColor(opts: {
   const accent = parseCssColor(opts.accent)
   if (!accent) return opts.isBlack ? rgbCss(piano) : null
   if (light) {
-    const tint = mix(accent, [255, 255, 255], 0.38)
-    return rgbCss(opts.isBlack ? mix(piano, accent, 0.72) : mix(piano, tint, 0.74))
+    const tint = mix(accent, [255, 255, 255], 0.55)
+    return rgbCss(opts.isBlack ? mix(piano, accent, 0.32) : mix(piano, tint, 0.36))
   }
-  return rgbCss(mix(piano, accent, opts.isBlack ? 0.34 : 0.55))
+  return rgbCss(mix(piano, accent, opts.isBlack ? 0.18 : 0.26))
 }
 
 function mix(a: Rgb, b: Rgb, t: number): Rgb {

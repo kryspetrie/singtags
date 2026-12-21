@@ -37,7 +37,8 @@ describe('tagRoll normalize', () => {
     const tenorMix = p.mix.find((m) => m.partId === p.parts.find((x) => x.name === 'Tenor')!.id)!
     expect(tenorMix.pan).toBeCloseTo(-0.6)
     expect(leadMix.pan).toBeCloseTo(-0.2)
-    expect(leadMix.volume).toBeGreaterThan(tenorMix.volume)
+    expect(leadMix.volume).toBe(1)
+    expect(tenorMix.volume).toBe(1)
     expect(p.view.focusActivePart).toBe(false)
     expect(p.view.scaleHighlight).toBe(true)
     expect(p.view.roleDisplay).toBe('off')

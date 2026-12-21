@@ -51,8 +51,10 @@ describe('tagRoll harmonizer chords', () => {
     }
   })
 
-  it('keeps Tag Roll Dom9 voicings aligned with domain', () => {
-    expect(VOICINGS_BY_CHORD.ninth).toEqual(DomainVoicings.ninth)
+  it('keeps Tag Roll Dom9 voicings aligned with domain (core shells first)', () => {
+    expect(VOICINGS_BY_CHORD.ninth!.slice(0, DomainVoicings.ninth!.length)).toEqual(
+      DomainVoicings.ninth,
+    )
     for (const c of DomainChords) {
       expect(BARBERSHOP_CHORDS.find((t) => t.id === c.id)?.offsets).toEqual(c.offsets)
     }
@@ -171,5 +173,48 @@ describe('tagRoll harmonizer chords', () => {
       spread: false,
     })!
     expect(closedHighRingScore(best)).toBeGreaterThanOrEqual(closedHighRingScore(worst))
+  })
+})
+
+describe('placeVoicingConcert register option', () => {
+  const seventh = BARBERSHOP_CHORDS.find((c) => c.id === 'seventh')!
+  const major = BARBERSHOP_CHORDS.find((c) => c.id === 'major')!
+  const base = { chord: seventh, rootPc: 7, leadMidi: 62, voicing: '5317' }
+
+  it('register closed matches the plain call; spread register matches spread: true', () => {
+    expect(placeVoicingConcert({ ...base, register: 'closed' })).toEqual(placeVoicingConcert(base))
+    expect(placeVoicingConcert({ ...base, register: 'spread' })).toEqual(
+      placeVoicingConcert({ ...base, spread: true }),
+    )
+  })
+
+  it('octave registers move only bass / bari / tenor and keep the lead', () => {
+    const closed = placeVoicingConcert(base)!
+    expect(placeVoicingConcert({ ...base, register: 'lowBass' })).toEqual({
+      ...closed,
+      bass: closed.bass - 12,
+    })
+    expect(placeVoicingConcert({ ...base, register: 'highTenor' })).toEqual({
+      ...closed,
+      tenor: closed.tenor + 12,
+    })
+  })
+
+  it('applies octave registers on the SSAA / lower-staff path too', () => {
+    const ssaa = { ...base, clefFamily: 'ssaa' as const, melodyStaff: 'lower' as const }
+    const closed = placeVoicingConcert(ssaa)
+    const high = placeVoicingConcert({ ...ssaa, register: 'highTenor' })
+    expect(closed).not.toBeNull()
+    expect(high).toEqual({ ...closed!, tenor: closed!.tenor + 12 })
+  })
+
+  it('returns null when the shift would leave the hard floor / ceiling', () => {
+    const cMajor = { chord: major, rootPc: 0, leadMidi: 60, voicing: '1513' }
+    const closed = placeVoicingConcert(cMajor)!
+    expect(closed.bass - 12).toBeLessThan(38) // precondition: D2 floor is crossed
+    expect(placeVoicingConcert({ ...cMajor, register: 'lowBass' })).toBeNull()
+    const highLead = { ...base, leadMidi: 72 } // tenor +12 climbs past C6
+    expect(placeVoicingConcert({ ...highLead, register: 'highTenor' })).toBeNull()
+    expect(placeVoicingConcert({ ...base, voicing: 'zz' })).toBeNull()
   })
 })

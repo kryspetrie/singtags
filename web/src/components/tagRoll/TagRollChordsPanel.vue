@@ -1,21 +1,17 @@
 <script setup lang="ts">
-/**
- * Melody-anchored barbershop chord entry — right-hand dock beside the roll.
- * Pick/hold to preview; Apply commits. Reset restores the sketch chord under the note.
- * UX/algorithm inspired by znarf94/MuseScore_Barbershop_Harmonizer (reimplemented; not QML).
- */
+/** Melody-anchored chord entry dock: pick/hold to preview, Apply commits. */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { midiToNote } from '../../audio/pianoSamples'
 import { createPitchTonePlayer, type PitchTonePlayer } from '../../audio/pitchTone'
 import { resolvePitchPipeVoiceById } from '../../audio/pitchPipeVoice'
-import { createCoachStackHear } from '../../application/arranging/CoachStackHear'
 import {
   planTagRollPassingStacks,
   proposalToCandidate,
   type TagRollPassingApply,
 } from '../../application/arranging/CoachResolvePassing'
-import { getArrangingServices } from '../../composition/arranging'
 import { DEFAULT_CONTEST_PROFILE } from '../../domain/arranging/contestProfile'
+import { createChordAudition } from '../../lib/tagRoll/chordAudition'
+import { formatWalkDockStatus, useChordsWalk } from '../../composables/useChordsWalk'
 import { useTagRollAudio } from '../../composables/useTagRollAudio'
 import InfoTips from '../InfoTips.vue'
 import HarmonyHowToSections from './HarmonyHowToSections.vue'
@@ -29,6 +25,7 @@ import {
   voicingFitsLead,
   type BarbershopChordNature,
   type VoicingPitches,
+  type VoicingRegister,
 } from '../../lib/tagRoll/harmonizer/chords'
 import {
   buildHarmonizeChordOptions,
@@ -37,13 +34,9 @@ import {
   type ChordRankHint,
   type HarmonizeChordOption,
 } from '../../lib/tagRoll/harmonizer/chordPickOptions'
-import {
-  voicingDisplayLabel,
-  voicingRoleStack,
-  voicingRoleStackTitle,
-} from '../../lib/tagRoll/harmonizer/inversionLabel'
-import { CHORDS_HOWTO } from '../../lib/tagRoll/harmonyHowTo'
+import { chordsHowTo } from '../../lib/tagRoll/harmonyHowTo'
 import { melodyPartAtTick } from '../../lib/tagRoll/melodyPass'
+import { resolveChordsMelodyNote } from '../../lib/tagRoll/chordsMelodyNote'
 import { useChordPickLabelMode } from '../../composables/useChordPickLabelMode'
 import {
   loadChordsApplyMode,
@@ -61,9 +54,7 @@ import {
 } from '../../composables/useChordsCoachSession'
 import {
   chordsSuggestAnchorTick,
-  listChordsSuggestMoments,
   resolveChordsSuggestMoment,
-  stepChordsSuggestMoment,
   suggestApplyWindow,
   suggestTargetFromMoment,
 } from '../../lib/arranging/chordsSuggestTarget'
@@ -75,16 +66,15 @@ import {
   authoritativeSketch,
   isBlankSketchQuality,
   natureToSketchQuality,
-  qualityChipLabel,
   resolveSketchApplyTarget,
-  stepAuthoritativeSketchSpan,
+  sketchQualityToChordId,
   type SketchApplyTarget,
 } from '../../lib/tagRoll/harmonySketch'
+import { chordsWalkMarks, chordsWalkMarkTick } from '../../lib/tagRoll/chordsWalkMarks'
 import { measureTicks } from '../../lib/tagRoll/tempoMap'
 import { resolveSketchHearMidis } from '../../lib/tagRoll/hearSketchSpan'
-import { notesAtTick } from '../../lib/tagRoll/notesAtTick'
 import { recoverChordsSelection } from '../../lib/tagRoll/recoverChordsSelection'
-import { tagRollTip, tipByShortcutId } from '../../lib/tagRoll/shortcuts'
+import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import {
   coachOpenSeedFromSelection,
   matchSuggestCandidate,
@@ -98,7 +88,12 @@ import { useArrangementStore } from '../../stores/arrangement'
 import { midiFitsPartBands } from '../../domain/arranging/voicingProfile'
 import { usePreferencesStore } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
+import UiSwitch from '../UiSwitch.vue'
+import TagRollChordsVoicingRow from './TagRollChordsVoicingRow.vue'
+import { useChordsVoicingList } from '../../composables/useChordsVoicingList'
 import TagRollChordPickList from './TagRollChordPickList.vue'
+import TagRollChordsPassingList from './TagRollChordsPassingList.vue'
+import TagRollChordsWalkStrip from './TagRollChordsWalkStrip.vue'
 
 export type TagRollGhostNote = {
   role: 'tenor' | 'bari' | 'bass'
@@ -125,21 +120,23 @@ const emit = defineEmits<{
   popOut: []
   previewGhost: [ghosts: TagRollGhostNote[]]
   clearGhost: []
-  stepMelody: [direction: -1 | 1]
   /** Fired after a successful declare (Sketch or Stack) so editor can sync Coach. */
   declared: []
   /** Live sketch preview for Sketch lane + transport audition. */
   'update:preview': [draft: HarmonyPreviewDraft | null]
   /** Switch to Coach Choose for the same melody tick / chord. */
   openInCoach: [seed: CoachOpenChooseSeed]
-  /** Sync inspect / chord cursor to a Sketch span (Tab walk). */
-  focusRange: [startTick: number, endTick: number]
+  /** Drop the L/R inspect range (walk cursor must not own Apply as a forced Sketch range). */
+  releaseInspect: []
   /** Delete / absorb the selected Sketch span (lane parity). */
   removeSketch: []
+  /** Promote every Detected chord in scope into Sketch (Lock All). */
+  adoptDetected: []
 }>()
 
 const showPopOut = computed(() => props.allowPopOut !== false)
-/** Coach handoff only from the main window (pop-out Harmonize has no Coach dock). */
+const coachUiEnabled = computed(() => props.arrangingEnabled !== false)
+const howToSections = computed(() => chordsHowTo(coachUiEnabled.value))
 const showOpenInCoach = computed(
   () => props.arrangingEnabled !== false && props.allowPopOut !== false,
 )
@@ -150,10 +147,17 @@ const arrStore = useArrangementStore()
 const rootOffset = ref(0)
 const chordId = ref<string | null>(null)
 const voicing = ref<string | null>(null)
-const spread = ref(false)
+const register = ref<VoicingRegister>('closed')
+const spread = computed({
+  get: () => register.value === 'spread',
+  set: (on: boolean) => {
+    register.value = on ? 'spread' : 'closed'
+  },
+})
 const applyMode = ref<ChordsApplyMode>(loadChordsApplyMode('stack'))
-const workspace = ref<ChordsWorkspace>(loadChordsWorkspace('suggest'))
-/** Prefer / lock to chords that contain the current melody note (default on). */
+const workspace = ref<ChordsWorkspace>(
+  props.arrangingEnabled === false ? 'pick' : loadChordsWorkspace('suggest'),
+)
 const melodyFilter = ref(loadChordsMelodyFilter(true))
 const { chordLabelMode, setChordLabelMode } = useChordPickLabelMode()
 const suggestBusy = ref(false)
@@ -162,6 +166,8 @@ const suggestMoment = ref<HarmonicMoment | null>(null)
 /** Measure / inspect start used for ranking + Apply (not Lead note onset). */
 const suggestAnchorTick = ref(0)
 const sketchMatchLabel = ref<string | null>(null)
+/** The shown chord came from Detected (not Sketch) — Apply adds it to Sketch. */
+const seededFromDetected = ref(false)
 /** When neither Sketch nor a valid TTBB stack is under the cursor. */
 const noValidChordMessage = ref<string | null>(null)
 /** Baseline sketch under the current melody note (Reset target). */
@@ -169,8 +175,6 @@ const baseline = ref<{ rootPc: number; quality: HarmonySketchQuality } | null>(n
 const holding = ref(false)
 /** Suppress preview emit while syncing UI from an existing sketch span. */
 const syncingFromSketch = ref(false)
-/** Suggest hold uses Coach AudioPreview (not pitch-tone stab). */
-const holdingCoachStack = ref(false)
 /** When set, Stack Apply writes TTBB only (no Sketch mutate) for a passing NCT. */
 const passingFocusNoteId = ref<string | null>(null)
 /** Melody ids already stack-resolved this session (Sketch membership still fails). */
@@ -178,17 +182,11 @@ const passingResolvedIds = ref<Set<string>>(new Set())
 
 const shared = useTagRollAudio()
 let localPlayer: PitchTonePlayer | null = null
-let stabTimer: ReturnType<typeof setTimeout> | null = null
 /** Bumped on each hold-start and hold-stop so async noteOn can detect release. */
 let holdSession = 0
 /** Bumped to cancel an in-flight Play alternates sequence. */
 let alternateSession = 0
 const playingAlternates = ref(false)
-let coachPreview = getArrangingServices().createAudioPreview()
-const stackHear = createCoachStackHear({
-  getPreview: () => coachPreview,
-  isTransportPlaying: () => !!shared?.isTransportPlaying?.(),
-})
 
 const project = computed(() => store.current)
 
@@ -215,18 +213,13 @@ const melodyNotesSorted = computed((): TagRollNote[] => {
 const melodyNote = computed((): TagRollNote | null => {
   const p = project.value
   if (!p) return null
-  const sel = store.selectedNote
-  if (sel && sel.partId === melodyPartAtTick(p, sel.startTick)) return sel
-  const atPlay = melodyPartAtTick(p, p.view.playheadTick)
-  const at = notesAtTick(p.notes, p.view.playheadTick).filter((n) => n.partId === atPlay)
-  if (at.length) return at.slice().sort((a, b) => a.midi - b.midi)[0] ?? null
-  // Nearest upcoming / previous melody note relative to playhead.
-  const sorted = melodyNotesSorted.value
-  if (!sorted.length) return null
-  const tick = p.view.playheadTick
-  const next = sorted.find((n) => n.startTick >= tick)
-  if (next) return next
-  return sorted[sorted.length - 1] ?? null
+  return resolveChordsMelodyNote({
+    project: p,
+    melodyNotes: melodyNotesSorted.value,
+    selectedNote: store.selectedNote,
+    selectedSketch: store.selectedSketchSpans[0] ?? null,
+    inspectRange: props.inspectRange,
+  })
 })
 
 const melodyPart = computed(() => {
@@ -234,12 +227,6 @@ const melodyPart = computed(() => {
   const note = melodyNote.value
   if (note && p) return p.parts.find((part) => part.id === note.partId) ?? null
   return p?.parts.find((part) => part.id === melodyPartId.value) ?? null
-})
-
-const melodyIndex = computed(() => {
-  const note = melodyNote.value
-  if (!note) return -1
-  return melodyNotesSorted.value.findIndex((n) => n.id === note.id)
 })
 
 const rootPc = computed(() => {
@@ -275,9 +262,9 @@ const chordPickLists = computed(() =>
     mode: project.value?.tonalityMode ?? 'major',
     preferFlats: preferFlats.value,
     leadMidi: melodyNote.value?.midi ?? null,
-    // Melody filter on → only chords containing the lead (diatonic primary, chromatic More).
-    // Filter off / no melody → full catalog browse (SAI-11 primary).
-    chordOnly: !melodyFilter.value || melodyNote.value == null,
+    // Melody chords on → only chords containing the lead (empty until a melody note
+    // is known — never fall open to the full catalog). Off → SAI-11 full browse.
+    chordOnly: !melodyFilter.value,
     resolvesToRoot: resolvesToRoot.value,
   }),
 )
@@ -321,6 +308,19 @@ const selectedOptionKey = computed(() =>
   chordId.value != null ? optionKey({ rootOffset: rootOffset.value, chordId: chordId.value }) : null,
 )
 
+const walkMarks = computed(() => {
+  const p = project.value, mel = melodyNote.value
+  if (!p || !mel) return []
+  const spans = store.selectedSketchSpans
+  return chordsWalkMarks({
+    notes: p.notes, parts: p.parts, sketch: p.harmonySketch ?? [], detectSegments: props.detectSegments ?? [],
+    tick: chordsWalkMarkTick({ playheadTick: p.view.playheadTick, melodyStartTick: mel.startTick, melodyDurationTicks: mel.durationTicks, inspectRange: props.inspectRange, sketchSpan: spans.length === 1 ? spans[0]! : null }),
+    leadMidi: mel.midi, preferFlats: preferFlats.value, clefFamily: p.clefFamily ?? 'ttbb',
+    melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
+    selected: chordId.value != null ? { rootPc: rootPc.value, natureId: chordId.value } : null,
+  })
+})
+
 const leadRole = computed(() => {
   const chord = selectedChord.value
   const mel = melodyNote.value
@@ -333,43 +333,19 @@ const useRangeFilter = computed({
   set: (on: boolean) => prefs.setTagRollVoicingRangeFilter(on),
 })
 
-const availableVoicings = computed(() => {
-  const chord = selectedChord.value
-  const role = leadRole.value
-  const mel = melodyNote.value
-  if (!chord || role == null || !mel) return []
-  const list = VOICINGS_BY_CHORD[chord.id] ?? []
-  let out = list.filter((v) => voicingFitsLead(v, role))
-  const clefFamily = project.value?.clefFamily ?? 'ttbb'
-  const melodyStaff = melodyPart.value?.midiGroup ?? 'upper'
-  if (useRangeFilter.value) {
-    const profile = prefs.tagRollPathOptimizePrefs.voicingProfile
-    if (profile) {
-      out = out.filter((v) => {
-        const pitches = placeVoicingConcert({
-          chord,
-          rootPc: rootPc.value,
-          leadMidi: mel.midi,
-          voicing: v,
-          spread: spread.value,
-          clefFamily,
-          melodyStaff,
-        })
-        return pitches != null && midiFitsPartBands(pitches, profile)
-      })
-    }
-  }
-  // Prefer closed / high-ring shells in the inversion strip and as the default.
-  return orderVoicingsClosedHighRing({
-    chord,
-    rootPc: rootPc.value,
-    leadMidi: mel.midi,
-    voicings: out,
-    spread: spread.value,
-    clefFamily,
-    melodyStaff,
+const { availableVoicings, registerOptions, nextRegister, voicingChips, alternatesQueue, placeFor } =
+  useChordsVoicingList({
+    selectedChord,
+    rootPc,
+    melodyNote,
+    leadRole,
+    clefFamily: () => project.value?.clefFamily ?? 'ttbb',
+    melodyStaff: () => melodyPart.value?.midiGroup ?? 'upper',
+    register,
+    voicing,
+    rangeProfile: () =>
+      useRangeFilter.value ? (prefs.tagRollPathOptimizePrefs.voicingProfile ?? null) : null,
   })
-})
 
 function ghostsFromPlaced(pitches: VoicingPitches, mel: TagRollNote): TagRollGhostNote[] {
   const parts = project.value?.parts ?? []
@@ -402,20 +378,25 @@ function ensurePlayer(): PitchTonePlayer {
   return localPlayer
 }
 
-function stopStab(): void {
-  if (stabTimer) {
-    clearTimeout(stabTimer)
-    stabTimer = null
-  }
-  holding.value = false
-  if (holdingCoachStack.value) {
-    holdingCoachStack.value = false
-    stackHear.holdStop()
-  }
+/** Silence whatever the panel (or any other audition) is holding on the shared player. */
+function silenceAudition(): void {
   if (shared?.isTransportPlaying?.()) return
   if (shared) shared.allNotesOff(true)
   else localPlayer?.allNotesOff(true)
 }
+
+/** The one audition path for this panel — see `lib/tagRoll/chordAudition`. */
+const audition = createChordAudition({
+  getPlayer: ensurePlayer,
+  midiToNote,
+  silence: silenceAudition,
+  isTransportPlaying: () => !!shared?.isTransportPlaying?.(),
+  onHolding: (on) => {
+    holding.value = on
+  },
+})
+const stopStab = audition.stop
+const playMidis = audition.play
 
 function pulseSuggestHighlight(tick: number): void {
   setCoachHighlight({
@@ -425,44 +406,12 @@ function pulseSuggestHighlight(tick: number): void {
   })
 }
 
-async function soundPitches(pitches: VoicingPitches, hold = false): Promise<void> {
-  if (shared?.isTransportPlaying?.()) return
-  const session = holdSession
-  if (stabTimer) {
-    clearTimeout(stabTimer)
-    stabTimer = null
-  }
-  if (holdingCoachStack.value) {
-    holdingCoachStack.value = false
-    stackHear.holdStop()
-  }
-  if (!hold) holding.value = false
-  if (shared) shared.allNotesOff(true)
-  else localPlayer?.allNotesOff(true)
+function soundPitches(pitches: VoicingPitches, hold = false): Promise<void> {
+  return playMidis([pitches.bass, pitches.bari, pitches.lead, pitches.tenor], hold)
+}
 
-  const p = ensurePlayer()
-  const notes = [pitches.bass, pitches.bari, pitches.lead, pitches.tenor].map((m) =>
-    midiToNote(m),
-  )
-  await Promise.all(notes.map((n) => p.noteOn(n)))
-  // Pointer may have released while noteOn was awaiting — don't stick the hold.
-  if (hold && session !== holdSession) {
-    if (shared?.isTransportPlaying?.()) return
-    if (shared) shared.allNotesOff(true)
-    else p.allNotesOff(true)
-    holding.value = false
-    return
-  }
-  if (hold) {
-    holding.value = true
-    return
-  }
-  stabTimer = setTimeout(() => {
-    stabTimer = null
-    if (shared?.isTransportPlaying?.()) return
-    if (shared) shared.allNotesOff(true)
-    else p.allNotesOff(true)
-  }, 700)
+function soundCandidate(c: HarmonizeCandidate): Promise<void> {
+  return playMidis([c.midi.bass, c.midi.bari, c.midi.lead, c.midi.tenor])
 }
 
 function clearPreview(): void {
@@ -497,7 +446,7 @@ function publishPreview(): void {
       rootPc: rootPc.value,
       leadMidi: mel.midi,
       voicing: voicing.value,
-      spread: spread.value,
+      register: register.value,
       clefFamily: project.value?.clefFamily ?? 'ttbb',
       melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
     })
@@ -635,15 +584,6 @@ watch(
   },
 )
 
-function passingChordLabel(op: TagRollPassingApply): string {
-  const chip = qualityChipLabel(natureToSketchQuality(op.natureId))
-  const suf = chip === 'maj' ? '' : chip
-  const base = `${pcName(op.rootPc, preferFlats.value)}${suf}`
-  if (op.kind === 'melodyLockedVariant') return `${base} · home+melody`
-  if (op.kind === 'sameRootColor') return `${base} · color`
-  return base
-}
-
 function applyCandidateToLocalUi(c: HarmonizeCandidate): void {
   const tonality = project.value?.tonality ?? 0
   rootOffset.value = (((c.rootPc - tonality) % 12) + 12) % 12
@@ -651,6 +591,7 @@ function applyCandidateToLocalUi(c: HarmonizeCandidate): void {
   voicing.value = applyMode.value === 'sketch' ? null : c.voicing
   spread.value = c.spread
   sketchMatchLabel.value = null
+  seededFromDetected.value = false
   publishPreview()
 }
 
@@ -710,7 +651,7 @@ function commitPassingStackOnly(): boolean {
     rootPc: rootPc.value,
     leadMidi: mel.midi,
     voicing: v,
-    spread: spread.value,
+    register: register.value,
     clefFamily: project.value?.clefFamily ?? 'ttbb',
     melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
   })
@@ -786,14 +727,15 @@ function currentEditTick(): number {
   })
 }
 
-function setApplyMode(mode: ChordsApplyMode): void {
+function setApplyMode(mode: ChordsApplyMode, opts?: { persist?: boolean }): void {
   if (applyMode.value === mode) {
     if (mode === 'sketch') voicing.value = null
     publishPreview()
     return
   }
   applyMode.value = mode
-  saveChordsApplyMode(mode)
+  // Auto-switches (range / Sketch selection) must not overwrite the user's own choice.
+  if (opts?.persist !== false) saveChordsApplyMode(mode)
   if (mode === 'sketch') voicing.value = null
   publishPreview()
 }
@@ -801,12 +743,21 @@ function setApplyMode(mode: ChordsApplyMode): void {
 watch(
   preferSketchApplyMode,
   (wantSketch) => {
-    setApplyMode(wantSketch ? 'sketch' : 'stack')
+    setApplyMode(wantSketch ? 'sketch' : loadChordsApplyMode('stack'), { persist: false })
   },
   { immediate: true },
 )
 
+// Beta flag turned off while open: leave Coach ranking behind.
+watch(coachUiEnabled, (on) => {
+  if (on || workspace.value !== 'suggest') return
+  workspace.value = 'pick'
+  clearCoachHighlight()
+  publishPreview()
+})
+
 async function setWorkspace(mode: ChordsWorkspace): Promise<void> {
+  if (mode === 'suggest' && !coachUiEnabled.value) return
   workspace.value = mode
   saveChordsWorkspace(mode)
   if (mode !== 'suggest') clearCoachHighlight()
@@ -881,38 +832,89 @@ function bestClosedVoicing(): string | null {
   return availableVoicings.value[0] ?? voicing.value
 }
 
+/** Best closed shell for a chord + melody (Stack default / Hear fallback). */
+function defaultVoicingFor(
+  chord: BarbershopChordNature,
+  root: number,
+  leadMidi: number,
+): string | null {
+  const role = leadRoleInChord(chord, root, leadMidi)
+  const list = (VOICINGS_BY_CHORD[chord.id] ?? []).filter((v) =>
+    role != null ? voicingFitsLead(v, role) : true,
+  )
+  if (!list.length) return null
+  return (
+    orderVoicingsClosedHighRing({
+      chord,
+      rootPc: root,
+      leadMidi,
+      voicings: list,
+      spread: false,
+      clefFamily: project.value?.clefFamily ?? 'ttbb',
+      melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
+    })[0] ?? null
+  )
+}
+
 function briefHearSelection(): void {
   const mel = melodyNote.value
   const chord = selectedChord.value
-  if (!mel || !chord) return
-  if (applyMode.value === 'stack') {
+  // Need a chord; melody is preferred for TTBB placement but Sketch stab can use it too.
+  if (!chord) return
+  if (applyMode.value === 'stack' && workspace.value === 'suggest') {
     const match = matchingSuggestCandidate({ exact: true })
     if (match) {
-      void stackHear.hearCandidate(match)
+      void soundCandidate(match)
       return
     }
   }
-  const v = applyMode.value === 'stack' ? voicing.value : bestClosedVoicing()
-  if (!v) {
-    if (applyMode.value === 'sketch') void soundSketchStab(mel)
+  if (mel) {
+    // Stack with no inversion picked yet still hears — use the best closed shell.
+    const v =
+      applyMode.value === 'stack'
+        ? (voicing.value ?? bestClosedVoicing() ?? defaultVoicingFor(chord, rootPc.value, mel.midi))
+        : (bestClosedVoicing() ?? defaultVoicingFor(chord, rootPc.value, mel.midi))
+    if (v) {
+      const pitches = placeVoicingConcert({
+        chord,
+        rootPc: rootPc.value,
+        leadMidi: mel.midi,
+        voicing: v,
+        register: applyMode.value === 'stack' ? register.value : 'closed',
+        clefFamily: project.value?.clefFamily ?? 'ttbb',
+        melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
+      })
+      if (pitches) {
+        void soundPitches(pitches)
+        return
+      }
+    }
+    // Placement failed (range / voicing) — still hear a Sketch-style stab so H is never mute.
+    void soundSketchStab(mel)
     return
   }
-  const pitches = placeVoicingConcert({
-    chord,
-    rootPc: rootPc.value,
-    leadMidi: mel.midi,
-    voicing: v,
-    spread: applyMode.value === 'stack' ? spread.value : false,
-    clefFamily: project.value?.clefFamily ?? 'ttbb',
-    melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
-  })
-  if (pitches) void soundPitches(pitches)
-  else if (applyMode.value === 'sketch') void soundSketchStab(mel)
+  // No melody note (range / Sketch-only): still sound a root pad so H is never mute.
+  const target = resolveApplyTarget()
+  if (!target) return
+  void playMidis(
+    resolveSketchHearMidis({
+      startTick: target.startTick,
+      rootPc: rootPc.value,
+      quality: natureToSketchQuality(chord.id),
+      leadMidi: null,
+      mode: 'oneshot',
+      tonality: project.value?.tonality ?? 0,
+    }),
+  )
 }
 
 function stepSuggest(dir: -1 | 1): void {
   const list = suggestCandidates.value
-  if (!list.length) return
+  // Without Coach ranking, ↑↓ cycle the dock's own (melody-filtered) chord list.
+  if (workspace.value !== 'suggest' || !list.length) {
+    walk.cycleChord(dir)
+    return
+  }
   const cur = matchingSuggestCandidate()
   let idx = cur ? list.indexOf(cur) : 0
   if (idx < 0) idx = 0
@@ -933,48 +935,25 @@ function stepVoicing(dir: -1 | 1): void {
   briefHearSelection()
 }
 
+/** W: cycle Closed → Spread → Low bass → Low pair → High tenor (skipping registers that sound the same). */
 function toggleSpread(): void {
   if (applyMode.value === 'sketch') return
-  setSpread(!spread.value)
+  const next = nextRegister()
+  if (next == null) return
+  setRegister(next)
   briefHearSelection()
 }
 
 function hearSelectedSuggest(): void {
-  const c = matchingSuggestCandidate({ exact: true }) ?? suggestCandidates.value[0]
-  if (c) void stackHear.hearCandidate(c)
+  // Hear what is *selected*. Only fall back to the top ranked candidate when
+  // nothing is picked yet (never replace a pick with a different Coach chord).
+  const c =
+    workspace.value === 'suggest'
+      ? (matchingSuggestCandidate({ exact: true }) ??
+        (selectedChord.value ? null : (suggestCandidates.value[0] ?? null)))
+      : null
+  if (c) void soundCandidate(c)
   else briefHearSelection()
-}
-
-function stepNextEmpty(): void {
-  // Walk moments until one lacks a known stack (or wrap once).
-  const tag = project.value
-  const mel = melodyNote.value
-  if (!tag || !mel) return
-  const melody = arrStore.current?.melody ?? []
-  const moments = listChordsSuggestMoments({
-    tag,
-    melody: melody.length ? melody : [melodyEventFromTagNote(mel)],
-  })
-  if (!moments.length) return
-  const start = currentEditTick()
-  const startIdx = Math.max(
-    0,
-    moments.findIndex((m) => m.startTick >= start),
-  )
-  for (let k = 1; k <= moments.length; k++) {
-    const m = moments[(startIdx + k) % moments.length]!
-    const has = arrStore.current?.stacks.some(
-      (s) => s.startTick === m.startTick && s.natureId && s.natureId !== 'unknown',
-    )
-    if (!has) {
-      if (m.leadNoteId) store.selectNote(m.leadNoteId)
-      store.setPlayheadTick(m.startTick)
-      chordId.value = null
-      voicing.value = null
-      void refreshSuggest()
-      return
-    }
-  }
 }
 
 function selectChordOption(opt: HarmonizeChordOption): void {
@@ -1038,26 +1017,16 @@ function selectVoicing(v: string): void {
   publishPreview()
 }
 
-/** Harmonize voicing chips — MuseScore-style TTBB role stack (T / L / Br / Bs). */
-const voicingChips = computed(() =>
-  availableVoicings.value.map((v) => ({
-    v,
-    stack: voicingRoleStack(v),
-    title: voicingRoleStackTitle(v),
-    aria: voicingDisplayLabel(v),
-  })),
-)
-
-function setSpread(on: boolean): void {
-  spread.value = on
+function setRegister(r: VoicingRegister): void {
+  register.value = r
   publishPreview()
 }
 
-function onSpreadPointerDown(on: boolean, e: PointerEvent): void {
+function onRegisterPointerDown(r: VoicingRegister, e: PointerEvent): void {
   if (e.button !== 0 || applyMode.value === 'sketch') return
   e.preventDefault()
   ;(e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId)
-  setSpread(on)
+  setRegister(r)
   void holdHearChord()
 }
 
@@ -1130,6 +1099,11 @@ function commitHarmony(opts?: { skipAutoAdvance?: boolean }): void {
     startTick: target.startTick,
     durationTicks: target.durationTicks,
   }
+  // Auto-advance (pref): step to the next chord moment once the chord is written.
+  const autoAdvance = (): void => {
+    if (opts?.skipAutoAdvance || !prefs.tagRollChordWalkAutoAdvance) return
+    walk.advanceAfterApply({ tick: target.startTick, id: null })
+  }
 
   if (applyMode.value === 'sketch') {
     // Prefer Detected hole id when promoting into Sketch from a lane click.
@@ -1160,12 +1134,14 @@ function commitHarmony(opts?: { skipAutoAdvance?: boolean }): void {
       quality: natureToSketchQuality(chord.id),
     }
     sketchMatchLabel.value = `${pcName(rootPc.value, preferFlats.value)}${chord.notation || ''}`
+    seededFromDetected.value = false
     noValidChordMessage.value = null
     clearPreview()
     emit('declared')
     // No audition on Apply — hold-to-hear already covers preview; playing here
     // races stolen pointerups and leaves notes hanging.
     if (workspace.value === 'suggest') void refreshSuggest()
+    autoAdvance()
     return
   }
 
@@ -1186,9 +1162,11 @@ function commitHarmony(opts?: { skipAutoAdvance?: boolean }): void {
       quality: natureToSketchQuality(chord.id),
     }
     sketchMatchLabel.value = `${pcName(rootPc.value, preferFlats.value)}${chord.notation || ''}`
+    seededFromDetected.value = false
     noValidChordMessage.value = null
     clearPreview()
     emit('declared')
+    autoAdvance()
     return
   }
   const v = voicing.value
@@ -1201,7 +1179,7 @@ function commitHarmony(opts?: { skipAutoAdvance?: boolean }): void {
     rootPc: rootPc.value,
     leadMidi: mel.midi,
     voicing: v,
-    spread: spread.value,
+    register: register.value,
     clefFamily: project.value?.clefFamily ?? 'ttbb',
     melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
   })
@@ -1220,15 +1198,13 @@ function commitHarmony(opts?: { skipAutoAdvance?: boolean }): void {
     quality: natureToSketchQuality(chord.id),
   }
   sketchMatchLabel.value = `${pcName(rootPc.value, preferFlats.value)}${chord.notation || ''}`
+  seededFromDetected.value = false
   noValidChordMessage.value = null
   clearPreview()
   emit('declared')
   // No audition on Apply (see sketch path above).
-  if (workspace.value === 'suggest') {
-    void refreshSuggest()
-    // Tab Sketch walk advances spans itself — skip moment auto-advance.
-    if (!opts?.skipAutoAdvance && prefs.tagRollChordWalkAutoAdvance) step(1)
-  }
+  if (workspace.value === 'suggest') void refreshSuggest()
+  autoAdvance()
 }
 
 async function holdHearChord(opt?: HarmonizeChordOption): Promise<void> {
@@ -1252,14 +1228,16 @@ async function holdHearChord(opt?: HarmonizeChordOption): Promise<void> {
   }
   // Sketch and Stack: concert closed/high-ring (avoids muddy bass under sung lead).
   const v =
-    applyMode.value === 'stack' ? voicing.value : bestClosedVoicing()
+    applyMode.value === 'stack'
+      ? (voicing.value ?? bestClosedVoicing() ?? defaultVoicingFor(chord, rootPc.value, mel.midi))
+      : (bestClosedVoicing() ?? defaultVoicingFor(chord, rootPc.value, mel.midi))
   if (v) {
     const hear = placeVoicingConcert({
       chord,
       rootPc: rootPc.value,
       leadMidi: mel.midi,
       voicing: v,
-      spread: applyMode.value === 'stack' ? spread.value : false,
+      register: applyMode.value === 'stack' ? register.value : 'closed',
       clefFamily: project.value?.clefFamily ?? 'ttbb',
       melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
     })
@@ -1277,53 +1255,17 @@ function stopHoldHear(): void {
   alternateSession += 1
   playingAlternates.value = false
   holdSession += 1
-  if (holdingCoachStack.value) {
-    stackHear.holdStop()
-    holdingCoachStack.value = false
-  }
   holding.value = false
   stopStab()
 }
 
-/** Cycle closed then spread inversions for the selected chord (preview only). */
+/** Cycle closed, spread and octave-register inversions for the selected chord (preview only). */
 async function playAlternates(): Promise<void> {
   stopHoldHear()
   const mel = melodyNote.value
   const chord = selectedChord.value
   if (!mel || !chord) return
-  const role = leadRole.value
-  if (role == null) return
-
-  const fitting = (VOICINGS_BY_CHORD[chord.id] ?? []).filter((v) =>
-    voicingFitsLead(v, role),
-  )
-  if (!fitting.length) return
-
-  const clefFamily = project.value?.clefFamily ?? 'ttbb'
-  const melodyStaff = melodyPart.value?.midiGroup ?? 'upper'
-  const closed = orderVoicingsClosedHighRing({
-    chord,
-    rootPc: rootPc.value,
-    leadMidi: mel.midi,
-    voicings: fitting,
-    spread: false,
-    clefFamily,
-    melodyStaff,
-  }).slice(0, 4)
-  const open = orderVoicingsClosedHighRing({
-    chord,
-    rootPc: rootPc.value,
-    leadMidi: mel.midi,
-    voicings: fitting,
-    spread: true,
-    clefFamily,
-    melodyStaff,
-  }).slice(0, 2)
-
-  const queue: Array<{ voicing: string; spread: boolean }> = [
-    ...closed.map((v) => ({ voicing: v, spread: false })),
-    ...open.map((v) => ({ voicing: v, spread: true })),
-  ]
+  const queue = alternatesQueue()
   if (!queue.length) return
 
   alternateSession += 1
@@ -1332,20 +1274,12 @@ async function playAlternates(): Promise<void> {
   try {
     for (const item of queue) {
       if (session !== alternateSession) return
-      const pitches = placeVoicingConcert({
-        chord,
-        rootPc: rootPc.value,
-        leadMidi: mel.midi,
-        voicing: item.voicing,
-        spread: item.spread,
-        clefFamily,
-        melodyStaff,
-      })
+      const pitches = placeFor(item.voicing, item.register)
       if (!pitches) continue
       // Reflect the shell being auditioned in Stack mode.
       if (applyMode.value === 'stack') {
         voicing.value = item.voicing
-        spread.value = item.spread
+        register.value = item.register
         publishPreview()
       }
       await soundPitches(pitches, false)
@@ -1375,19 +1309,6 @@ async function soundSketchStab(mel: TagRollNote, hold = false): Promise<void> {
   if (shared?.isTransportPlaying?.()) return
   const chord = selectedChord.value
   if (!chord) return
-  const session = holdSession
-  if (stabTimer) {
-    clearTimeout(stabTimer)
-    stabTimer = null
-  }
-  if (holdingCoachStack.value) {
-    holdingCoachStack.value = false
-    stackHear.holdStop()
-  }
-  if (!hold) holding.value = false
-  if (shared) shared.allNotesOff(true)
-  else localPlayer?.allNotesOff(true)
-
   const sketch = [...(project.value?.harmonySketch ?? [])]
     .filter((s) => s.locked)
     .sort((a, b) => a.startTick - b.startTick)
@@ -1406,34 +1327,7 @@ async function soundSketchStab(mel: TagRollNote, hold = false): Promise<void> {
     sequence: sequence.length ? sequence : undefined,
     tonality: project.value?.tonality ?? 0,
   })
-  const p = ensurePlayer()
-  await Promise.all(midis.map((m) => p.noteOn(midiToNote(m))))
-  if (hold && session !== holdSession) {
-    if (shared?.isTransportPlaying?.()) return
-    if (shared) shared.allNotesOff(true)
-    else p.allNotesOff(true)
-    holding.value = false
-    return
-  }
-  if (hold) {
-    holding.value = true
-    return
-  }
-  stabTimer = setTimeout(() => {
-    stabTimer = null
-    if (shared?.isTransportPlaying?.()) return
-    if (shared) shared.allNotesOff(true)
-    else p.allNotesOff(true)
-  }, 700)
-}
-
-/** Map sketch quality to a harmonizer chord id present in BARBERSHOP_CHORDS. */
-function sketchQualityToChordId(quality: string): string | null {
-  if (isBlankSketchQuality(quality)) return null
-  if (BARBERSHOP_CHORDS.some((c) => c.id === quality)) return quality
-  if (quality === 'dim') return 'dim'
-  if (quality === 'ninth') return 'ninth'
-  return 'major'
+  await playMidis(midis, hold)
 }
 
 /** Locked Sketch under the apply target — blank placeholders count as empty. */
@@ -1476,12 +1370,17 @@ function detectHitForTarget(
   target: SketchApplyTarget | null,
 ): { id: string; rootPc: number; quality: string } | null {
   if (!target) return null
-  const hit = (props.detectSegments ?? []).find(
+  const overlapping = (props.detectSegments ?? []).filter(
     (s) =>
       s.rootPc != null &&
       s.startTick < target.endTick &&
       target.startTick < s.endTick,
   )
+  // Prefer the guess sounding where the edit starts (not a later one in a long range).
+  const editAt = !melodyNote.value || !project.value ? target.startTick : chordsWalkMarkTick({ playheadTick: project.value.view.playheadTick, melodyStartTick: melodyNote.value.startTick, melodyDurationTicks: melodyNote.value.durationTicks, inspectRange: props.inspectRange, sketchSpan: store.selectedSketchSpans.length === 1 ? store.selectedSketchSpans[0]! : null })
+  const hit =
+    overlapping.find((s) => s.startTick <= editAt && editAt < s.endTick) ??
+    overlapping[0]
   if (!hit || hit.rootPc == null) return null
   return {
     id: hit.id,
@@ -1494,6 +1393,8 @@ function seedPanelFromChord(opts: {
   rootPc: number
   quality: string
   label?: string | null
+  /** Chord is only a Detected guess — Apply promotes it into Sketch. */
+  fromDetected?: boolean
 }): boolean {
   const natureId = sketchQualityToChordId(opts.quality)
   if (!natureId) return false
@@ -1503,9 +1404,16 @@ function seedPanelFromChord(opts: {
     quality: natureToSketchQuality(opts.quality),
   }
   syncingFromSketch.value = true
+  seededFromDetected.value = !!opts.fromDetected
   rootOffset.value = (((opts.rootPc - tonality) % 12) + 12) % 12
   chordId.value = natureId
-  voicing.value = null
+  const chord = BARBERSHOP_CHORDS.find((c) => c.id === natureId)
+  const mel = melodyNote.value
+  // Detected / Sketch seeds used to clear voicing and leave Stack Hear silent.
+  voicing.value =
+    applyMode.value === 'stack' && chord && mel
+      ? defaultVoicingFor(chord, opts.rootPc, mel.midi)
+      : null
   sketchMatchLabel.value =
     opts.label ??
     `${pcName(opts.rootPc, preferFlats.value)}${BARBERSHOP_CHORDS.find((c) => c.id === natureId)?.notation || ''}`
@@ -1556,10 +1464,11 @@ function preselectFromSketch(): void {
     return
   }
   const hit = sketchHitForTarget(target)
+  seededFromDetected.value = false
   // Blank / missing Sketch under inspect or selection → Detected seed, else wait for pick.
   if (hit?.blank || (!mel && !hit)) {
     const det = !hit || hit.blank ? detectHitForTarget(target) : null
-    if (det && seedPanelFromChord(det)) return
+    if (det && seedPanelFromChord({ ...det, fromDetected: true })) return
     armEmptyRangePick(target)
     return
   }
@@ -1571,12 +1480,11 @@ function preselectFromSketch(): void {
       return
     }
     const det = detectHitForTarget(target)
-    if (det && seedPanelFromChord(det)) return
+    if (det && seedPanelFromChord({ ...det, fromDetected: true })) return
     armEmptyRangePick(target)
     return
   }
-  const tick =
-    workspace.value === 'suggest' ? currentEditTick() : mel.startTick
+  const tick = chordsWalkMarkTick({ playheadTick: p.view.playheadTick, melodyStartTick: mel.startTick, melodyDurationTicks: mel.durationTicks, inspectRange: props.inspectRange, sketchSpan: store.selectedSketchSpans.length === 1 ? store.selectedSketchSpans[0]! : null })
   const melodyStaff = melodyPart.value?.midiGroup ?? 'upper'
   const recovered = recoverChordsSelection({
     notes: p.notes,
@@ -1592,12 +1500,16 @@ function preselectFromSketch(): void {
   if (!recovered) {
     sketchMatchLabel.value = null
     baseline.value = null
+    // Nothing in Sketch and no recognizable stack — but Detect may already have a
+    // guess here (often the one the user cycled with Alt). Start from that.
+    const det = detectHitForTarget(target)
+    if (det && seedPanelFromChord({ ...det, fromDetected: true })) return
     // Don't wipe an in-progress empty-range pick when the melody moves.
     if (!chordId.value) {
       chordId.value = null
       voicing.value = null
       noValidChordMessage.value =
-        'No valid chord at this note — pick a chord below (or lock a Sketch span first).'
+        'No chord here yet — pick one below, then Apply to add it to Sketch.'
       clearPreview()
     }
     return
@@ -1610,7 +1522,7 @@ function preselectFromSketch(): void {
   chordId.value = recovered.natureId
   voicing.value =
     applyMode.value === 'stack' ? recovered.voicing : null
-  spread.value = recovered.spread
+  register.value = recovered.register
   sketchMatchLabel.value = recovered.label
   noValidChordMessage.value = null
   void nextTick(() => {
@@ -1618,6 +1530,37 @@ function preselectFromSketch(): void {
     publishPreview()
   })
 }
+
+const walk = useChordsWalk({
+  store,
+  hearOnArrival: () => prefs.tagRollChordWalkHear,
+  detected: () => props.detectSegments ?? [],
+  editTick: () => { const p = project.value, mel = melodyNote.value; if (!p || !mel) return currentEditTick(); const spans = store.selectedSketchSpans; return chordsWalkMarkTick({ playheadTick: p.view.playheadTick, melodyStartTick: mel.startTick, melodyDurationTicks: mel.durationTicks, inspectRange: props.inspectRange, sketchSpan: spans.length === 1 ? spans[0]! : null }) },
+  melodyNotes: () => melodyNotesSorted.value,
+  leadMidi: () => melodyNote.value?.midi ?? null,
+  melodyFilter: () => melodyFilter.value,
+  picked: () => ({ rootPc: rootPc.value, rootOffset: rootOffset.value, chordId: chordId.value }),
+  tonality: () => project.value?.tonality ?? 0,
+  hasApplyTarget: () => !!resolveApplyTarget(),
+  commit: () => commitHarmony({ skipAutoAdvance: true }),
+  select: selectChordOption,
+  primaryOptions: () => primaryChordOptions.value,
+  selectedKey: () => selectedOptionKey.value,
+  clearPick: () => {
+    chordId.value = null
+    voicing.value = null
+  },
+  hear: briefHearSelection,
+  busy: () => suggestBusy.value,
+  releaseInspect: () => emit('releaseInspect'),
+  adoptDetected: () => emit('adoptDetected'),
+})
+
+const walkPos = walk.position
+const walkMeasureTicks = computed(() => {
+  const p = project.value
+  return p ? measureTicks(p.timeSignature, p.ppq || TAG_ROLL_PPQ) : 1920
+})
 
 watch(
   () =>
@@ -1628,8 +1571,10 @@ watch(
       props.open ? (props.inspectRange?.endTick ?? null) : null,
       // Sketch selection (incl. blank placeholders) retargets Apply / preview.
       props.open ? store.selectedSketchSpanIds.join(',') : '',
+      // Sketch content (Apply, undo / redo, lane edits) re-seeds the dock from what is there now.
+      props.open ? `${walk.sketchFingerprint.value}|${walk.position.value.current?.startTick ?? ''}` : '',
     ] as const,
-  async ([selId, selTick, inspectStart, inspectEnd, sketchIds], prev) => {
+  async ([selId, selTick, inspectStart, inspectEnd, sketchIds, sketchPrint], prev) => {
     if (!props.open) return
     const prevSelId = prev?.[0] ?? null
     const prevSelTick = prev?.[1] ?? null
@@ -1639,7 +1584,7 @@ watch(
     const posChanged = selId !== prevSelId || selTick !== prevSelTick
     const inspectChanged =
       inspectStart !== prevInspectStart || inspectEnd !== prevInspectEnd
-    const sketchChanged = sketchIds !== prevSketchIds
+    const sketchChanged = sketchIds !== prevSketchIds || sketchPrint !== (prev?.[5] ?? '')
     if (posChanged || inspectChanged || sketchChanged) {
       chordId.value = null
       voicing.value = null
@@ -1656,104 +1601,9 @@ watch(
   () =>
     props.open && workspace.value === 'suggest' ? (project.value?.view.playheadTick ?? null) : null,
   (tick, prev) => {
-    if (tick !== prev && (holding.value || holdingCoachStack.value)) stopHoldHear()
+    if (tick !== prev && holding.value) stopHoldHear()
   },
 )
-
-function step(dir: -1 | 1): void {
-  // Suggest walks harmonic moments (stack onsets under held Lead), not Lead note starts.
-  if (workspace.value === 'suggest') {
-    const tag = project.value
-    const mel = melodyNote.value
-    if (!tag || !mel) return
-    const melody = arrStore.current?.melody ?? []
-    const moments = listChordsSuggestMoments({
-      tag,
-      melody: melody.length ? melody : [melodyEventFromTagNote(mel)],
-    })
-    const next = stepChordsSuggestMoment(moments, currentEditTick(), dir)
-    if (!next) return
-    if (next.leadNoteId) store.selectNote(next.leadNoteId)
-    // Land on the moment onset, or keep measure grid if stepping within a hold.
-    store.setPlayheadTick(next.startTick)
-    chordId.value = null
-    voicing.value = null
-    emit('stepMelody', dir)
-    return
-  }
-
-  const sorted = melodyNotesSorted.value
-  if (!sorted.length) return
-  const idx = melodyIndex.value
-  const nextIdx =
-    idx < 0
-      ? dir > 0
-        ? 0
-        : sorted.length - 1
-      : Math.max(0, Math.min(sorted.length - 1, idx + dir))
-  const note = sorted[nextIdx]!
-  store.selectNote(note.id)
-  store.setPlayheadTick(note.startTick)
-  chordId.value = null
-  voicing.value = null
-  emit('stepMelody', dir)
-}
-
-/**
- * Chord Walk Tab / Shift+Tab: move among locked Sketch spans.
- * Optionally pin the departure span (Apply+next remembers the chord just written).
- */
-function stepSketchChord(
-  dir: -1 | 1,
-  from?: { spanId?: string | null; tick?: number },
-): void {
-  const p = project.value
-  if (!p) return
-  const tick = from?.tick ?? currentEditTick()
-  const spanId =
-    from?.spanId ??
-    store.selectedSketchSpanIds[0] ??
-    resolveApplyTarget()?.spanId ??
-    null
-  const next = stepAuthoritativeSketchSpan(
-    p.harmonySketch ?? [],
-    { spanId, tick },
-    dir,
-  )
-  if (!next) return
-  store.selectSketchSpans([next.id])
-  store.setPlayheadTick(next.startTick)
-  const mel =
-    melodyNotesSorted.value.find(
-      (n) => n.startTick < next.endTick && n.startTick + n.durationTicks > next.startTick,
-    ) ?? melodyNotesSorted.value.find((n) => n.startTick >= next.startTick)
-  if (mel) store.selectNote(mel.id)
-  else store.selectNote(null)
-  chordId.value = null
-  voicing.value = null
-  emit('focusRange', next.startTick, next.endTick)
-  void nextTick(async () => {
-    preselectFromSketch()
-    if (workspace.value === 'suggest') await refreshSuggest()
-  })
-}
-
-/** Tab: Apply current panel chord (when possible), then advance to the next Sketch span. */
-function applyNextSketch(): void {
-  const target = resolveApplyTarget()
-  const fromId =
-    store.selectedSketchSpanIds[0] ?? target?.spanId ?? null
-  const fromTick = target?.startTick ?? currentEditTick()
-  if (selectedChord.value && target) commitHarmony({ skipAutoAdvance: true })
-  void nextTick(() => {
-    stepSketchChord(1, { spanId: fromId, tick: fromTick })
-  })
-}
-
-/** Shift+Tab: previous Sketch span (never applies). */
-function prevSketch(): void {
-  stepSketchChord(-1)
-}
 
 watch(
   () => props.open,
@@ -1814,16 +1664,19 @@ onUnmounted(() => {
 })
 
 defineExpose({
-  step,
+  /** Cut anything the dock is sounding (another Hear is about to play). */
+  stopAudition: stopHoldHear,
   stepSuggest,
   stepVoicing,
   toggleSpread,
   applySelectedSuggest,
   hearSelectedSuggest,
-  stepNextEmpty,
-  applyNextSketch,
-  prevSketch,
-  stepSketchChord,
+  runWalk: walk.run,
+  getWalkStatus: () =>
+    formatWalkDockStatus(walk.position.value, {
+      measureTicks: walkMeasureTicks.value,
+      preferFlats: project.value?.preferFlats ?? false,
+    }),
   /** Lane / paint open — force Sketch write depth even if Stack was last used. */
   forceSketchApplyMode: () => setApplyMode('sketch'),
 })
@@ -1837,8 +1690,22 @@ defineExpose({
     aria-label="Chords"
   >
     <header class="hz-top">
-      <div class="hz-top-left">
+      <div class="hz-title-row">
         <h2 class="title">Chords</h2>
+        <InfoTips
+          label="How to use Chords"
+          title="How to use Chords — flows and philosophy"
+          @pointerdown.stop
+        >
+          <HarmonyHowToSections :sections="howToSections" />
+        </InfoTips>
+        <div class="hz-top-right">
+          <button v-if="showPopOut" type="button" class="btn ghost" title="Pop out" aria-label="Pop out" @click="emit('popOut')">↗</button>
+          <button type="button" class="btn ghost" :aria-label="tagRollTip('Close', 'Esc')" :title="tagRollTip('Close', 'Esc')" @click="onClose">✕</button>
+        </div>
+      </div>
+
+      <div class="hz-toolbar">
         <div class="seg" role="group" aria-label="Write depth">
           <button
             type="button"
@@ -1851,163 +1718,162 @@ defineExpose({
             type="button"
             class="seg-btn"
             :class="{ on: applyMode === 'stack' }"
-            title="Write Sketch and realize TTBB"
+            :disabled="preferSketchApplyMode"
+            :title="
+              preferSketchApplyMode
+                ? 'Stack writes TTBB under one melody note — select a single note (not a range or Sketch chord) to use it'
+                : 'Write Sketch and realize TTBB'
+            "
             @click="setApplyMode('stack')"
           >Stack</button>
         </div>
-        <InfoTips
-          label="How to use Chords"
-          title="How to use Chords — flows and philosophy"
-          @pointerdown.stop
-        >
-          <HarmonyHowToSections :sections="CHORDS_HOWTO" />
-        </InfoTips>
-        <label
-          class="hz-ranges"
-          :title="
-            tagRollTip(
-              'When on, Coach ranks and Stack inversions stay inside the Ranges strip bands',
-            )
-          "
-        >
-          <input v-model="useRangeFilter" type="checkbox" />
-          Use ranges
-        </label>
-        <label
-          class="hz-ranges"
-          :title="
-            tagRollTip(
-              melodyNote
-                ? 'When on, list only chords that contain the current melody note'
-                : 'When on, list only chords that contain the melody note (select a melody note first)',
-            )
-          "
-        >
-          <input
-            type="checkbox"
-            :checked="melodyFilter"
-            @change="setMelodyFilter(($event.target as HTMLInputElement).checked)"
-          />
-          Melody chords
-        </label>
+        <div class="hz-actions">
+          <button
+            type="button"
+            class="btn primary"
+            :disabled="!canApply"
+            :class="{ dirty: draftDirty }"
+            :title="
+              tagRollTip(
+                applyMode === 'sketch'
+                  ? 'Apply — declare into Sketch'
+                  : 'Apply — Sketch + TTBB with the selected inversion/spread',
+              )
+            "
+            @pointerdown="stopHoldHear"
+            @click="() => commitHarmony()"
+          >Apply</button>
+          <button
+            type="button"
+            class="btn"
+            :disabled="!draftDirty"
+            :title="tagRollTip('Reset — restore the Sketch chord under this note')"
+            @click="onReset"
+          >Reset</button>
+          <button
+            v-if="canRemoveSketch"
+            type="button"
+            class="btn"
+            :title="tagRollTip('Delete Sketch chord — leave empty space', '⌫')"
+            @pointerdown="stopHoldHear"
+            @click="onRemoveSketch"
+          >Delete</button>
+          <button
+            v-if="canSplitSketch"
+            type="button"
+            class="btn"
+            :title="tagRollTip('Split Sketch chord at playhead — same chord left + right', '|')"
+            @pointerdown="stopHoldHear"
+            @click="onSplitSketchAtPlayhead"
+          >Split</button>
+        </div>
       </div>
-      <div class="hz-top-right">
-        <button v-if="showPopOut" type="button" class="btn ghost" title="Pop out" aria-label="Pop out" @click="emit('popOut')">↗</button>
-        <button type="button" class="btn ghost" :aria-label="tagRollTip('Close', 'Esc')" :title="tagRollTip('Close', 'Esc')" @click="onClose">✕</button>
+
+      <div class="hz-secondary">
+        <div v-if="coachUiEnabled" class="hz-tabs" role="tablist" aria-label="Harmonize workspace">
+          <button
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ on: workspace === 'pick' }"
+            :aria-selected="workspace === 'pick'"
+            title="Full catalog — no Coach ranking"
+            @click="setWorkspace('pick')"
+          >Catalog</button>
+          <button
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ on: workspace === 'suggest' }"
+            :aria-selected="workspace === 'suggest'"
+            title="Same catalog with Coach ranking at the playhead moment"
+            @click="setWorkspace('suggest')"
+          >Coach</button>
+        </div>
+        <div class="hz-opts" role="group" aria-label="Chord filters">
+          <div
+            class="hz-opt"
+            :class="{ on: useRangeFilter }"
+            :title="
+              tagRollTip(
+                coachUiEnabled
+                  ? 'When on, Coach ranks and Stack inversions stay inside the Ranges strip bands'
+                  : 'When on, Stack inversions stay inside the Ranges strip bands',
+              )
+            "
+          >
+            <span>Ranges</span>
+            <UiSwitch v-model="useRangeFilter" aria-label="Use ranges" />
+          </div>
+          <div
+            class="hz-opt"
+            :class="{ on: melodyFilter }"
+            :title="
+              tagRollTip(
+                melodyNote
+                  ? 'When on, list only chords that contain the current melody note'
+                  : 'When on, list only chords that contain the melody note (select a melody note first)',
+              )
+            "
+          >
+            <span>Melody</span>
+            <UiSwitch
+              :model-value="melodyFilter"
+              aria-label="Melody chords"
+              @update:model-value="setMelodyFilter"
+            />
+          </div>
+        </div>
+        <div class="hz-more">
+          <button
+            type="button"
+            class="btn ghost sm"
+            :disabled="!canPlayAlternates"
+            :class="{ on: playingAlternates }"
+            :title="
+              tagRollTip(
+                'Play alternates — hear other closed/spread inversions for this chord',
+              )
+            "
+            @pointerdown="stopHoldHear"
+            @click="playAlternates"
+          >{{ playingAlternates ? 'Playing…' : 'Alternates' }}</button>
+          <button
+            v-if="showOpenInCoach"
+            type="button"
+            class="btn ghost sm"
+            :disabled="!canOpenInCoach"
+            :title="
+              tagRollTip(
+                canOpenInCoach
+                  ? 'Open in Coach — Choose at this chord'
+                  : 'Open in Coach — select a chord first',
+              )
+            "
+            @click="openInCoach"
+          >Open Coach</button>
+        </div>
       </div>
     </header>
 
-    <div class="hz-actions">
-      <button
-        type="button"
-        class="btn"
-        :disabled="!draftDirty"
-        :title="tagRollTip('Reset — restore the Sketch chord under this note')"
-        @click="onReset"
-      >Reset</button>
-      <button
-        type="button"
-        class="btn primary"
-        :disabled="!canApply"
-        :class="{ dirty: draftDirty }"
-        :title="
-          tagRollTip(
-            applyMode === 'sketch'
-              ? 'Apply — declare into Sketch'
-              : 'Apply — Sketch + TTBB with the selected inversion/spread',
-          )
-        "
-        @pointerdown="stopHoldHear"
-        @click="() => commitHarmony()"
-      >Apply</button>
-      <button
-        v-if="canRemoveSketch"
-        type="button"
-        class="btn"
-        :title="tagRollTip('Delete Sketch chord — leave empty space', '⌫')"
-        @pointerdown="stopHoldHear"
-        @click="onRemoveSketch"
-      >Delete</button>
-      <button
-        v-if="canSplitSketch"
-        type="button"
-        class="btn"
-        :title="tagRollTip('Split Sketch chord at playhead — same chord left + right', '|')"
-        @pointerdown="stopHoldHear"
-        @click="onSplitSketchAtPlayhead"
-      >Split</button>
-      <button
-        type="button"
-        class="btn"
-        :disabled="!canPlayAlternates"
-        :class="{ on: playingAlternates }"
-        :title="
-          tagRollTip(
-            'Play alternates — hear other closed/spread inversions for this chord',
-          )
-        "
-        @pointerdown="stopHoldHear"
-        @click="playAlternates"
-      >{{ playingAlternates ? 'Playing…' : 'Play alternates' }}</button>
-      <button
-        v-if="showOpenInCoach"
-        type="button"
-        class="btn"
-        :disabled="!canOpenInCoach"
-        :title="
-          tagRollTip(
-            canOpenInCoach
-              ? 'Open in Coach — Choose at this chord'
-              : 'Open in Coach — select a chord first',
-          )
-        "
-        @click="openInCoach"
-      >Open in Coach</button>
-    </div>
-
-    <div class="hz-tabs" role="tablist" aria-label="Harmonize workspace">
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ on: workspace === 'pick' }"
-        :aria-selected="workspace === 'pick'"
-        title="Full catalog — no Coach ranking"
-        @click="setWorkspace('pick')"
-      >Catalog</button>
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        :class="{ on: workspace === 'suggest' }"
-        :aria-selected="workspace === 'suggest'"
-        title="Same catalog with Coach ranking at the playhead moment"
-        @click="setWorkspace('suggest')"
-      >Coach</button>
-    </div>
-
     <div class="panel-body">
-      <div
-        class="step-row"
-        role="group"
-        :aria-label="workspace === 'suggest' ? 'Step harmonic moments' : 'Step melody notes'"
-      >
-        <button type="button" class="btn sm" :title="tipByShortcutId('harm-prev')" @click="step(-1)">← Prev</button>
-        <span class="step-meta">
-          <template v-if="melodyNote">
-            <template v-if="workspace === 'suggest' && suggestMoment">
-              Moment · {{ melodyPart?.name ?? 'Melody' }} {{ midiToNote(melodyNote.midi) }}
-              <span v-if="suggestMoment.heldLead"> · post</span>
-            </template>
-            <template v-else>
-              {{ melodyIndex + 1 }}/{{ melodyNotesSorted.length }} ·
-              {{ melodyPart?.name ?? 'Melody' }} {{ midiToNote(melodyNote.midi) }}
-            </template>
-          </template>
-          <template v-else>No {{ melodyPart?.name ?? 'melody' }} notes</template>
-        </span>
-        <button type="button" class="btn sm" :title="tipByShortcutId('harm-next')" @click="step(1)">Next →</button>
-      </div>
+      <TagRollChordsWalkStrip
+        :index="walkPos.index"
+        :total="walkPos.total"
+        :current="walkPos.current"
+        :prev="walkPos.prev"
+        :next="walkPos.next"
+        :empty="walkPos.empty"
+        :prefer-flats="preferFlats"
+        :measure-ticks="walkMeasureTicks"
+        :hear="prefs.tagRollChordWalkHear"
+        :auto-advance="prefs.tagRollChordWalkAutoAdvance"
+        @step="(d) => walk.stepMoment(d)"
+        @jump="(m) => walk.goTo(m)"
+        @next-empty="walk.nextGap()"
+        @update:hear="prefs.setTagRollChordWalkHear"
+        @update:auto-advance="prefs.setTagRollChordWalkAutoAdvance"
+      />
 
       <p v-if="!melodyNote" class="warn">
         Add a {{ melodyPart?.name ?? 'melody' }} note or move the playhead onto one.
@@ -2015,7 +1881,7 @@ defineExpose({
       </p>
 
       <template v-else>
-        <p v-if="noValidChordMessage" class="warn" role="status">{{ noValidChordMessage }}</p>
+        <p v-if="noValidChordMessage" class="empty" role="status">{{ noValidChordMessage }}</p>
         <p class="meta">
           <template v-if="workspace === 'suggest'">
             Coach-ranked chords
@@ -2027,21 +1893,27 @@ defineExpose({
             <span v-else class="sec-note"> · no ranks yet — full catalog still works</span>
           </template>
           <template v-else>
-            Catalog (no ranking)
+            {{ coachUiEnabled ? 'Catalog (no ranking)' : 'All chords' }}
             <span v-if="selectedChord" class="root-chip">
               {{ pcName(rootPc, preferFlats) }}{{ selectedChord.notation || 'maj' }}
             </span>
-            <span v-if="sketchMatchLabel" class="sketch-chip" title="Chord under this note">
-              Current: {{ sketchMatchLabel }}
-            </span>
           </template>
           <span
-            v-if="workspace === 'suggest' && sketchMatchLabel"
+            v-if="sketchMatchLabel"
             class="sketch-chip"
-            title="Chord under this note"
+            :title="seededFromDetected ? 'Detected guess under this note' : 'Chord under this note'"
           >
-            Current: {{ sketchMatchLabel }}
+            {{ seededFromDetected ? 'Detected' : 'Current' }}: {{ sketchMatchLabel }}
           </span>
+        </p>
+        <p v-if="seededFromDetected" class="detected-note" role="status">
+          This is a Detected guess, not in your Sketch yet. Apply adds it to Sketch.
+          <button
+            type="button"
+            class="btn sm"
+            title="Lock every Detected chord in scope into Sketch so you can edit them here"
+            @click="emit('adoptDetected')"
+          >Adopt all Detected</button>
         </p>
 
         <section class="block" aria-label="Chords">
@@ -2090,6 +1962,7 @@ defineExpose({
             :label-mode="chordLabelMode"
             :lead-label="melodyNote ? midiToNote(melodyNote.midi) : null"
             :rank-hints="chordRankHints"
+            :marks="walkMarks"
             :tonality="project?.tonality ?? 0"
             interaction="hold"
             :section-by-lead="false"
@@ -2112,130 +1985,36 @@ defineExpose({
           />
         </section>
 
-        <section class="block" :class="{ dimmed: applyMode === 'sketch' }" aria-label="Voicing">
-          <h3 class="sec">
-            Inversion / spread
-            <span v-if="applyMode === 'sketch'" class="sec-note">
-              — switch to Stack to place TTBB
-            </span>
-            <span v-else class="sec-note">(hold to hear)</span>
-          </h3>
-          <div class="spread-row">
-            <button
-              type="button"
-              class="btn sm"
-              :class="{ on: !spread }"
-              :disabled="applyMode === 'sketch'"
-              title="Closed voicing — hold to hear"
-              @pointerdown="onSpreadPointerDown(false, $event)"
-              @pointerup="stopHoldHear"
-              @pointercancel="stopHoldHear"
-              @lostpointercapture="stopHoldHear"
-              @pointerleave="stopHoldHear"
-            >
-              Closed
-            </button>
-            <button
-              type="button"
-              class="btn sm"
-              :class="{ on: spread }"
-              :disabled="applyMode === 'sketch'"
-              title="Spread voicing — hold to hear"
-              @pointerdown="onSpreadPointerDown(true, $event)"
-              @pointerup="stopHoldHear"
-              @pointercancel="stopHoldHear"
-              @lostpointercapture="stopHoldHear"
-              @pointerleave="stopHoldHear"
-            >
-              Spread
-            </button>
-          </div>
-          <div class="grid voicing-grid">
-            <button
-              v-for="chip in voicingChips"
-              :key="chip.v"
-              type="button"
-              class="cell mono inv stack"
-              :class="{ on: voicing === chip.v }"
-              :disabled="applyMode === 'sketch'"
-              :title="tagRollTip(`${chip.title} — hold to hear`)"
-              :aria-label="chip.aria"
-              @pointerdown="onVoicingPointerDown(chip.v, $event)"
-              @pointerup="stopHoldHear"
-              @pointercancel="stopHoldHear"
-              @lostpointercapture="stopHoldHear"
-              @pointerleave="stopHoldHear"
-            >
-              <template v-if="chip.stack">
-                <span class="vr">{{ chip.stack.tenor }}</span>
-                <span class="vr lead">{{ chip.stack.lead }}</span>
-                <span class="vr">{{ chip.stack.bari }}</span>
-                <span class="vr">{{ chip.stack.bass }}</span>
-              </template>
-              <template v-else>{{ chip.aria }}</template>
-            </button>
-          </div>
-          <p v-if="chordId && applyMode === 'stack' && !availableVoicings.length" class="empty">
-            {{
-              useRangeFilter
-                ? 'No inversions fit this melody within Ranges — widen bands or turn off Use ranges.'
-                : 'No voicings for this melody role.'
-            }}
-          </p>
-        </section>
+        <TagRollChordsVoicingRow
+          :stack-mode="applyMode !== 'sketch'"
+          :register="register"
+          :register-options="registerOptions"
+          :chips="voicingChips"
+          :voicing="voicing"
+          :show-empty="!!chordId && applyMode === 'stack' && !availableVoicings.length"
+          :range-filter-on="useRangeFilter"
+          :tag-preset="prefs.tagRollPathOptimizePrefs.voicingProfile?.presetId === 'tag'"
+          @pick-register="onRegisterPointerDown"
+          @pick-voicing="onVoicingPointerDown"
+          @stop-hear="stopHoldHear"
+        />
       </template>
 
-      <details
-        v-if="passingOps.length"
-        class="passing-details"
-        aria-label="Lead notes that don’t fit Sketch"
-      >
-        <summary class="passing-summary">
-          Melody mismatches
-          <span class="sec-note">· {{ passingOps.length }}</span>
-        </summary>
-        <div class="passing-block">
-          <div class="sec-row">
-            <p class="passing-hint">
-              Lead tones outside the Sketch chord — Apply carves short non-pillar chords + stacks
-              (color, home+melody, or passing).
-            </p>
-            <button
-              type="button"
-              class="btn sm"
-              title="Carve Sketch chords and realize TTBB for all proposed color / home+melody / passing fixes"
-              @pointerdown="stopHoldHear"
-              @click="applyAllPassingStacks"
-            >Apply all</button>
-          </div>
-          <ul class="passing-list">
-            <li v-for="op in passingOps" :key="op.melodyNoteId + '-' + op.mismatch.startTick">
-              <button
-                type="button"
-                class="passing-row"
-                :class="{ on: passingFocusNoteId === op.melodyNoteId }"
-                :title="
-                  op.kind === 'sameRootColor'
-                    ? 'Same-root color that contains the Lead'
-                    : op.kind === 'melodyLockedVariant'
-                      ? 'Keep home chord tones; force Lead to the melody note'
-                      : 'Passing / SCF chord that contains the Lead'
-                "
-                @click="selectPassingOp(op)"
-              >
-                <span class="passing-note">{{ midiToNote(op.pitches.lead) }}</span>
-                <span class="passing-arrow">→</span>
-                <span class="passing-chord">{{ passingChordLabel(op) }}</span>
-                <span class="passing-kind">{{ op.kind === 'sameRootColor' ? 'color' : 'passing' }}</span>
-              </button>
-            </li>
-          </ul>
-        </div>
-      </details>
+      <TagRollChordsPassingList
+        :ops="passingOps"
+        :focus-id="passingFocusNoteId"
+        :prefer-flats="preferFlats"
+        @select="selectPassingOp"
+        @apply-all="applyAllPassingStacks"
+        @stop-hear="stopHoldHear"
+      />
 
       <p class="credit">
-        Catalog = plain chord list · Coach = same list ranked for this moment · Sketch = map only ·
-        Stack = map + TTBB · Open in Coach = full Choose dock.
+        <template v-if="coachUiEnabled">
+          Catalog = plain chord list · Coach = same list ranked for this moment · Sketch = map only ·
+          Stack = map + TTBB · Open in Coach = full Choose dock.
+        </template>
+        <template v-else>Sketch = harmony map only · Stack = map + TTBB under the melody note.</template>
         Undo is global (Ctrl+Z).
       </p>
     </div>
@@ -2260,55 +2039,77 @@ defineExpose({
 }
 .hz-top {
   display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  flex: 0 0 auto;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+.hz-title-row {
+  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.hz-title-row .title {
   flex: 0 0 auto;
 }
-.hz-top-left {
+.hz-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-left: auto;
+  flex: none;
+}
+.hz-toolbar {
   display: flex;
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
   flex-wrap: wrap;
 }
-.hz-top-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  flex: none;
-}
 .hz-actions {
   display: flex;
-  gap: 0.4rem;
-  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 1 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
 }
 .hz-actions .btn {
-  flex: 1 1 auto;
-  min-height: 2rem;
+  min-height: 1.85rem;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.8rem;
 }
 .hz-actions .btn.primary {
-  flex: 1.4 1 auto;
+  min-width: 4.2rem;
+}
+.hz-secondary {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  flex-wrap: wrap;
 }
 .hz-tabs {
-  display: grid;
+  display: inline-grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.25rem;
+  gap: 0.15rem;
   flex: 0 0 auto;
-  padding: 0.15rem;
+  min-width: 8.5rem;
+  padding: 0.12rem;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--bg) 70%, var(--surface));
 }
 .tab {
-  min-height: 1.85rem;
+  min-height: 1.55rem;
+  padding: 0 0.45rem;
   border: none;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.72rem;
   font-weight: 650;
   cursor: pointer;
 }
@@ -2316,6 +2117,47 @@ defineExpose({
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent);
+}
+.hz-opts {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.hz-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.hz-opt.on {
+  color: var(--text);
+}
+.hz-opt :deep(.ui-switch) {
+  width: 2.1rem;
+  height: 1.2rem;
+}
+.hz-opt :deep(.ui-switch::after) {
+  width: calc(1.2rem - 5px);
+  height: calc(1.2rem - 5px);
+}
+.hz-opt :deep(.ui-switch.on::after) {
+  transform: translateX(0.9rem);
+}
+.hz-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-left: auto;
+}
+.hz-more .btn.sm {
+  min-height: 1.55rem;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.72rem;
 }
 .seg {
   display: inline-flex;
@@ -2325,7 +2167,7 @@ defineExpose({
   flex: none;
 }
 .seg-btn {
-  min-height: 1.7rem;
+  min-height: 1.85rem;
   padding: 0 0.55rem;
   border: none;
   border-right: 1px solid var(--border);
@@ -2341,19 +2183,6 @@ defineExpose({
   background: color-mix(in srgb, var(--accent, #1d6a9f) 16%, var(--surface));
   color: var(--text);
 }
-.hz-ranges {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.72rem;
-  font-weight: 650;
-  color: var(--muted);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.hz-ranges:has(input:checked) {
-  color: var(--text);
-}
 
 .panel-body {
   display: grid;
@@ -2363,7 +2192,6 @@ defineExpose({
   overflow: auto;
   align-content: start;
 }
-
 
 
 .sketch-chip {
@@ -2415,17 +2243,6 @@ defineExpose({
   font: inherit;
   font-size: 0.9rem;
 }
-.step-row {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-.step-meta {
-  flex: 1;
-  font-size: 0.85rem;
-  font-weight: 600;
-  text-align: center;
-}
 .meta,
 .warn,
 .empty,
@@ -2437,6 +2254,19 @@ defineExpose({
 .warn {
   color: var(--danger, #b42318);
 }
+.detected-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  margin: 0;
+  padding: 0.35rem 0.5rem;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  font-size: 0.82rem;
+  color: var(--text);
+}
 .block {
   display: grid;
   gap: 0.35rem;
@@ -2447,95 +2277,6 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem 0.55rem;
-}
-.passing-details {
-  margin-top: 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
-}
-.passing-summary {
-  cursor: pointer;
-  list-style: none;
-  padding: 0.35rem 0.5rem;
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: var(--muted);
-  user-select: none;
-}
-.passing-summary::-webkit-details-marker { display: none; }
-.passing-summary::before {
-  content: '▸ ';
-  color: var(--muted);
-}
-.passing-details[open] > .passing-summary {
-  color: var(--text);
-  border-bottom: 1px solid var(--border);
-}
-.passing-details[open] > .passing-summary::before {
-  content: '▾ ';
-}
-.passing-block {
-  padding: 0.4rem 0.5rem 0.5rem;
-  display: grid;
-  gap: 0.35rem;
-}
-.passing-hint {
-  margin: 0;
-  flex: 1 1 auto;
-  font-size: 0.72rem;
-  color: var(--muted);
-  line-height: 1.35;
-}
-.passing-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 0.2rem;
-  max-height: 7.5rem;
-  overflow: auto;
-}
-.passing-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  width: 100%;
-  min-height: 1.75rem;
-  padding: 0.2rem 0.4rem;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 650;
-  cursor: pointer;
-  text-align: left;
-}
-.passing-row:hover {
-  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
-}
-.passing-row.on {
-  border-color: color-mix(in srgb, var(--accent, #1d6a9f) 55%, var(--border));
-  background: color-mix(in srgb, var(--accent, #1d6a9f) 14%, var(--surface));
-}
-.passing-note {
-  min-width: 1.6rem;
-  font-variant-numeric: tabular-nums;
-}
-.passing-arrow {
-  color: var(--muted);
-}
-.passing-chord {
-  flex: 1 1 auto;
-}
-.passing-kind {
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
 }
 .sec {
   margin: 0;
@@ -2566,44 +2307,6 @@ defineExpose({
 .cell.mono {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
-}
-.cell.inv {
-  font-size: 0.72rem;
-  min-width: 4.8rem;
-  letter-spacing: 0.02em;
-}
-.voicing-grid {
-  gap: 0.28rem;
-}
-.cell.inv.stack {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.02rem;
-  min-width: 1.85rem;
-  min-height: 4.1rem;
-  padding: 0.28rem 0.35rem;
-  font-size: 0.78rem;
-  font-weight: 650;
-  line-height: 1.05;
-  letter-spacing: 0;
-}
-.cell.inv.stack .vr {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.cell.inv.stack .vr.lead {
-  color: var(--text);
-  font-weight: 800;
-  font-size: 0.88rem;
-}
-.cell.inv.stack.on .vr {
-  color: inherit;
-  opacity: 0.8;
-}
-.cell.inv.stack.on .vr.lead {
-  opacity: 1;
 }
 .chord-opt {
   display: flex;
@@ -2641,10 +2344,6 @@ defineExpose({
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
   color: var(--accent);
-}
-.spread-row {
-  display: flex;
-  gap: 0.3rem;
 }
 
 .btn {

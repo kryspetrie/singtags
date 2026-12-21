@@ -41,6 +41,17 @@ describe('buildHarmonizeChordOptions', () => {
     expect(more.some((o) => o.chordId === 'half-dim' || o.chordId === 'dim')).toBe(true)
   })
 
+  it('melody filter without a lead note stays empty (does not open the full catalog)', () => {
+    const { primary, more } = buildHarmonizeChordOptions({
+      tonality: 0,
+      preferFlats: false,
+      leadMidi: null,
+      chordOnly: false,
+    })
+    expect(primary).toEqual([])
+    expect(more).toEqual([])
+  })
+
   it('marks natural-minor diatonic roots (not major III/vi)', () => {
     // A minor (tonality 9): C (+3) is III; C♯ (+4) is chromatic ♯iii.
     const { primary, more } = buildHarmonizeChordOptions({

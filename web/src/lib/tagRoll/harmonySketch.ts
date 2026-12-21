@@ -38,6 +38,15 @@ export function natureToSketchQuality(natureId: string): HarmonySketchQuality {
   return trySketchQualityFromNature(natureId) ?? 'major'
 }
 
+/** Map sketch quality to a harmonizer chord id present in BARBERSHOP_CHORDS. */
+export function sketchQualityToChordId(quality: string): string | null {
+  if (isBlankSketchQuality(quality)) return null
+  if (BARBERSHOP_CHORDS.some((c) => c.id === quality)) return quality
+  if (quality === 'dim') return 'dim'
+  if (quality === 'ninth') return 'ninth'
+  return 'major'
+}
+
 /**
  * Map nature → sketch quality, or null when unrecognized / blank / empty.
  * Use for Complete-from-parts / Lock gates so unknown never becomes major.

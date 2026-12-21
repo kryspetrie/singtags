@@ -136,6 +136,8 @@ const fontAwesomeStub = {
 describe('view smoke tests', () => {
   beforeEach(() => {
     localStorage.clear()
+    // Earlier Home mounts stamp html[data-narrow]; drop it so each test starts unstamped.
+    delete document.documentElement.dataset.narrow
     document.body.innerHTML = ''
     setActivePinia(createPinia())
     vi.restoreAllMocks()
@@ -848,6 +850,9 @@ describe('view smoke tests', () => {
     await continueBtn!.click()
     await flushPromises()
     expect(usePreferencesStore().browseWelcomeDismissed).toBe(true)
+    // Let the prefs watcher persist the dismissal now, not during the next test.
+    await flushPromises()
+    await w.vm.$nextTick()
     // Closing welcome must clear the sheets toast so it does not stack with the splash.
     expect(dismissSheets).toHaveBeenCalled()
     expect(dismissSync).toHaveBeenCalled()
@@ -856,6 +861,8 @@ describe('view smoke tests', () => {
   })
 
   it('HomeView does not show welcome on Browse deep links', async () => {
+    // A prior test's dismissal may persist late; this test needs a fresh first run.
+    localStorage.removeItem('singtags.browseWelcomeDismissed.v1')
     const pinia = createPinia()
     setActivePinia(pinia)
     const catalog = useCatalogStore()

@@ -33,6 +33,16 @@ export const HARMONIZE_PANEL_HOWTO: readonly HarmonyHowToSection[] = [
       'Catalog lists chords flat. Coach ranks the same list for the moment under focus. Apply always writes the chord you selected — not a different Coach MIDI stack.',
   },
   {
+    title: 'Keyboard pass',
+    body:
+      'Walk the whole piece without the mouse. The strip shows where you are among chord moments (Sketch chords, Detected guesses and bare melody notes). The chord list marks the sounding stack (St), Sketch (Sk), Detected (Det), and a tritone substitute (Tri) when Lead allows the swap.',
+    steps: [
+      'Same bones as Note Entry: Tab advances (here: apply + next), Shift+Tab goes back, Shift+←/→ jump a measure. Alt+←/→ step moments without writing — plain ←/→ still move notes.',
+      "↑/↓ cycle the chord list (like Entry ↑/↓ for the current item), + / − nudge the root, ; / ' change quality, D repeats the previous chord.",
+      'Q finds the next empty Sketch moment, F/Enter applies here, H hears, Ctrl+Enter adopts every Detected chord in scope. On Sketch chords write depth stays Sketch; on Detected or empty spots Stack stays available.',
+    ],
+  },
+  {
     title: 'Workflow',
     body:
       'Optional: paint or Lock a Sketch map, audition, then Realize (batch) or Stack (one moment) for sung parts. Path Optimize on Coach → Auto can fill/revoice a range. Undo is global (Ctrl+Z).',
@@ -74,7 +84,7 @@ export const HARMONY_STRIP_HOWTO: readonly HarmonyHowToSection[] = [
     body: 'Optional harmony map you paint or Lock from Detect. Realize turns it into TTBB under Lead. Collapse it anytime — Coach does not force it open.',
   },
   {
-    title: 'Detect',
+    title: 'Detected',
     body: 'Automatic chord guesses in Sketch holes. Lock All promotes every guess in scope; Lock Chord promotes the one open in Chords.',
   },
   {
@@ -90,6 +100,32 @@ export const HARMONY_STRIP_HOWTO: readonly HarmonyHowToSection[] = [
     body: 'Tempo changes, fermatas, and ramps that shape playback feel.',
   },
 ]
+
+/** Chords panel how-to; Coach copy only when Coach is available (beta). */
+export function chordsHowTo(coach: boolean): readonly HarmonyHowToSection[] {
+  if (coach) return HARMONIZE_PANEL_HOWTO
+  return HARMONIZE_PANEL_HOWTO.filter((s) => s.title !== 'Catalog vs Coach').map((s) =>
+    s.title === 'Workflow'
+      ? {
+          ...s,
+          body: 'Optional: paint or Lock a Sketch map, audition, then Realize (batch) or Stack (one moment) for sung parts. Undo is global (Ctrl+Z).',
+        }
+      : s,
+  )
+}
+
+/** Bottom-lane overview; Coach copy only when Coach is available (beta). */
+export function harmonyStripHowTo(coach: boolean): readonly HarmonyHowToSection[] {
+  if (coach) return HARMONY_STRIP_HOWTO
+  return HARMONY_STRIP_HOWTO.filter((s) => s.title !== 'Coach').map((s) =>
+    s.title === 'Sketch'
+      ? {
+          ...s,
+          body: 'Optional harmony map you paint or Lock from Detected. Realize turns it into TTBB under Lead. Collapse it anytime.',
+        }
+      : s,
+  )
+}
 
 export function formatHowToPlain(sections: readonly HarmonyHowToSection[]): string {
   return sections

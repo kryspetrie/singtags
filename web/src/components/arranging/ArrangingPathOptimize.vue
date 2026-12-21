@@ -2,6 +2,7 @@
 /**
  * Coach Optimize — mode-first Path Optimizer (one operation, matching controls).
  */
+import { VOICING_PRESET_CHIPS } from '../../domain/arranging/voicingPresetChips'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { midiPitchLabel } from '../../lib/tagRoll/keySignature'
 import { voicingDisplayLabel } from '../../lib/tagRoll/harmonizer/inversionLabel'
@@ -86,10 +87,8 @@ const autoAdvance = computed({
   set: (on: boolean) => prefs.setTagRollChordWalkAutoAdvance(on),
 })
 
-const presetChips: { id: VoicingPresetId; label: string }[] = [
-  { id: 'ttbb', label: 'TTBB' },
-  { id: 'satb', label: 'SATB' },
-  { id: 'ssaa', label: 'SSAA' },
+const presetChips: readonly { id: VoicingPresetId; label: string; title?: string }[] = [
+  ...VOICING_PRESET_CHIPS,
   { id: 'custom', label: 'Custom' },
 ]
 
@@ -521,6 +520,7 @@ onUnmounted(() => {
               class="chip"
               :class="{ on: voicingProfile.presetId === p.id }"
               :disabled="!!busy"
+              :title="p.title"
               :aria-pressed="voicingProfile.presetId === p.id"
               @click="applyPreset(p.id)"
             >

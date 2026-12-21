@@ -72,7 +72,11 @@ export function sheetAutoFixScope(opts: {
   return mergeMeasureIndexSets(opts.trouble)
 }
 
-/** Widespread trouble → worth a mild global baseline bump. */
+/**
+ * Widespread trouble → worth a mild global baseline bump: ≥2 bars or ≥15% of
+ * the chart. Single source of truth for the threshold used by
+ * `proposeSheetGlobalBaselineFromPressure` (deliberately eased from 25%/3).
+ */
 export function sheetTroubleIsWidespread(
   troubleCount: number,
   measureCount: number,

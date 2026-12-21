@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useRecorderStore } from './recorder'
 import { DEFAULT_RECORDER_CAPTURE } from '../types/recorder'
+import { SHORT_ID_LENGTH } from '../lib/shortId'
 
 describe('recorder store', () => {
   beforeEach(() => {
@@ -20,7 +21,8 @@ describe('recorder store', () => {
       labels: ['lead'],
       capture: DEFAULT_RECORDER_CAPTURE,
     })
-    expect(session.id).toMatch(/^rs_/)
+    // Local ids are opaque short ids now (no `rs_` prefix).
+    expect(session.id).toHaveLength(SHORT_ID_LENGTH)
     await store.refresh()
     expect(store.sessions.some((s) => s.id === session.id)).toBe(true)
 

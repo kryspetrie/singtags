@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { PRIMARY_NAV_PIN_COUNT, PRIMARY_NAV_PIN_COUNT_MAX } from '../lib/primaryNav'
-import { usePreferencesStore } from './preferences'
+import { TAG_ROLL_METRONOME_VOLUME_MAX, usePreferencesStore } from './preferences'
 
 describe('preferences store', () => {
   beforeEach(() => {
@@ -329,5 +329,63 @@ describe('preferences store', () => {
     const prefs = usePreferencesStore()
     expect(prefs.primaryNavDesktopSidebar).toBe(true)
     expect(prefs.primaryNavDesktopSidebarCollapsed).toBe(true)
+  })
+
+  describe('Chord Walk / Chords-dock prefs', () => {
+    it('Hear on arrival defaults on, persists, and reloads', () => {
+      const prefs = usePreferencesStore()
+      expect(prefs.tagRollChordWalkHear).toBe(true)
+      prefs.setTagRollChordWalkHear(false)
+      expect(localStorage.getItem('singtags.labs.tagRoll.chordWalkHear.v1')).toBe('0')
+      setActivePinia(createPinia())
+      expect(usePreferencesStore().tagRollChordWalkHear).toBe(false)
+    })
+
+    it('auto-advance defaults off; dock collapse defaults expanded; both persist', () => {
+      const prefs = usePreferencesStore()
+      expect(prefs.tagRollChordWalkAutoAdvance).toBe(false)
+      expect(prefs.tagRollChordWalkDockCollapsed).toBe(false)
+      prefs.setTagRollChordWalkAutoAdvance(true)
+      prefs.setTagRollChordWalkDockCollapsed(true)
+      setActivePinia(createPinia())
+      const again = usePreferencesStore()
+      expect(again.tagRollChordWalkAutoAdvance).toBe(true)
+      expect(again.tagRollChordWalkDockCollapsed).toBe(true)
+    })
+
+    it('Use ranges filter persists', () => {
+      const prefs = usePreferencesStore()
+      prefs.setTagRollVoicingRangeFilter(true)
+      expect(localStorage.getItem('singtags.labs.tagRoll.voicingRangeFilter.v1')).toBe('1')
+      setActivePinia(createPinia())
+      expect(usePreferencesStore().tagRollVoicingRangeFilter).toBe(true)
+    })
+
+    it('metronome volume goes up to the overdrive max and clamps junk', () => {
+      const prefs = usePreferencesStore()
+      prefs.setTagRollMetronomeVolume(1.8)
+      expect(prefs.tagRollMetronomeVolume).toBe(1.8)
+      prefs.setTagRollMetronomeVolume(50)
+      expect(prefs.tagRollMetronomeVolume).toBe(TAG_ROLL_METRONOME_VOLUME_MAX)
+      prefs.setTagRollMetronomeVolume(-1)
+      expect(prefs.tagRollMetronomeVolume).toBe(0)
+      prefs.setTagRollMetronomeVolume(0.4)
+      prefs.setTagRollMetronomeVolume(Number.NaN)
+      expect(prefs.tagRollMetronomeVolume).toBe(0.4)
+    })
+
+    it('Overall volume and Normalize persist across reloads', () => {
+      const prefs = usePreferencesStore()
+      expect(prefs.tagRollMixNormalize).toBe(true)
+      expect(prefs.tagRollOverallVolume).toBe(1)
+      prefs.setTagRollMixNormalize(false)
+      prefs.setTagRollOverallVolume(0.7)
+      expect(localStorage.getItem('singtags.labs.tagRoll.mixNormalize.v1')).toBe('0')
+      expect(localStorage.getItem('singtags.labs.tagRoll.overallVolume.v1')).toBe('0.7')
+      setActivePinia(createPinia())
+      const again = usePreferencesStore()
+      expect(again.tagRollMixNormalize).toBe(false)
+      expect(again.tagRollOverallVolume).toBe(0.7)
+    })
   })
 })

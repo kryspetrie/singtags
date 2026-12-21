@@ -8,7 +8,9 @@ import {
   VOICINGS_BY_CHORD,
   voicingFitsLead,
   type VoicingPitches,
+  type VoicingRegister,
 } from './harmonizer/chords'
+import { VOICING_REGISTERS } from '../../domain/arranging/chords/register'
 import { isBlankSketchQuality, natureToSketchQuality, sketchSpanAtTick } from './harmonySketch'
 import { hearStackNotesAtTick } from './notesAtTick'
 import type { HarmonySketchQuality, HarmonySketchSpan, TagRollClefFamily, TagRollMidiGroup, TagRollNote, TagRollPart } from './types'
@@ -20,6 +22,8 @@ export type RecoveredChordsSelection = {
   /** Catalogue voicing string when a full stack was matched; null for sketch-only. */
   voicing: string | null
   spread: boolean
+  /** Register variant that reproduces the sounding stack (spread ⇒ 'spread'). */
+  register: VoicingRegister
   /** Human label for the Sketch chip. */
   label: string
   source: 'stack' | 'sketch'
@@ -70,33 +74,31 @@ export function matchConcertStackVoicing(opts: {
   natureId: string
   clefFamily?: TagRollClefFamily
   melodyStaff?: TagRollMidiGroup
-}): { voicing: string; spread: boolean; score: number } | null {
+}): { voicing: string; spread: boolean; register: VoicingRegister; score: number } | null {
   const chord = BARBERSHOP_CHORDS.find((c) => c.id === opts.natureId)
   if (!chord) return null
   const role = leadRoleInChord(chord, opts.rootPc, opts.midi.lead)
   if (role == null) return null
-  let best: { voicing: string; spread: boolean; score: number } | null = null
+  let best: { voicing: string; spread: boolean; register: VoicingRegister; score: number } | null =
+    null
   for (const voicing of VOICINGS_BY_CHORD[opts.natureId] ?? []) {
     if (!voicingFitsLead(voicing, role)) continue
-    for (const spread of [false, true]) {
+    for (const register of VOICING_REGISTERS) {
+      const spread = register === 'spread'
       const placed = placeVoicingConcert({
         chord,
         rootPc: opts.rootPc,
         leadMidi: opts.midi.lead,
         voicing,
-        spread,
+        register,
         clefFamily: opts.clefFamily ?? 'ttbb',
         melodyStaff: opts.melodyStaff ?? 'upper',
       })
       if (!placed) continue
       const score = midiMatchScore(placed, opts.midi)
-      // Prefer closed when settle collapses spread to the same concert MIDI.
-      if (
-        !best ||
-        score > best.score ||
-        (score === best.score && best.spread && !spread)
-      ) {
-        best = { voicing, spread, score }
+      // Prefer closed (earlier register) when settle collapses to the same concert MIDI.
+      if (!best || score > best.score) {
+        best = { voicing, spread, register, score }
       }
     }
   }
@@ -147,6 +149,7 @@ export function recoverChordsSelection(opts: {
         quality: natureToSketchQuality(natureId),
         voicing: matched?.voicing ?? null,
         spread: matched?.spread ?? false,
+        register: matched?.register ?? 'closed',
         label: `${opts.pcName(locked.rootPc, opts.preferFlats)}${chord?.notation || ''}`,
         source: matched ? 'stack' : 'sketch',
       }
@@ -158,6 +161,7 @@ export function recoverChordsSelection(opts: {
       rootPc: number
       voicing: string
       spread: boolean
+      register: VoicingRegister
       score: number
     } | null = null
     for (const chord of BARBERSHOP_CHORDS) {
@@ -176,6 +180,7 @@ export function recoverChordsSelection(opts: {
             rootPc,
             voicing: matched.voicing,
             spread: matched.spread,
+            register: matched.register,
             score: matched.score,
           }
         }
@@ -189,6 +194,7 @@ export function recoverChordsSelection(opts: {
         quality: natureToSketchQuality(best.natureId),
         voicing: best.voicing,
         spread: best.spread,
+        register: best.register,
         label: `${opts.pcName(best.rootPc, opts.preferFlats)}${chord?.notation || ''}`,
         source: 'stack',
       }
@@ -206,6 +212,7 @@ export function recoverChordsSelection(opts: {
       quality: natureToSketchQuality(natureId),
       voicing: null,
       spread: false,
+      register: 'closed',
       label: `${opts.pcName(locked.rootPc, opts.preferFlats)}${chord?.notation || ''}`,
       source: 'sketch',
     }

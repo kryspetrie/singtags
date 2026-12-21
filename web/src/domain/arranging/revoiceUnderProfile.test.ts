@@ -3,9 +3,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createEmptyArrangement } from './types'
-import { listRevoiceAlternatives } from './revoiceUnderProfile'
+import { applyRevoiceAlternative, listRevoiceAlternatives } from './revoiceUnderProfile'
 import { revoiceStackList } from './pathOptimize/candidates'
-import { voicingProfileFromPreset } from './voicingProfile'
+import { midiFitsPartBands, voicingProfileFromPreset } from './voicingProfile'
 
 function fixtureTwoStacks() {
   const p = createEmptyArrangement('revoice-profile')
@@ -128,5 +128,48 @@ describe('revoiceUnderProfile', () => {
       // Prefer diversity when both moved — not a hard fail if path converges
       expect(typeof key(a.project)).toBe('string')
     }
+  })
+})
+
+describe('revoiceUnderProfile registers', () => {
+  it('offers octave registers under the Tag preset that TTBB bands rule out', () => {
+    const p = fixtureTwoStacks()
+    const tag = listRevoiceAlternatives(p, 480, voicingProfileFromPreset('tag'), { limit: 64 })
+    const ttbb = listRevoiceAlternatives(p, 480, voicingProfileFromPreset('ttbb'), { limit: 64 })
+    const octave = (r: string) => r === 'lowBass' || r === 'lowPair' || r === 'highTenor'
+    expect(tag.some((a) => octave(a.register))).toBe(true)
+    expect(ttbb.some((a) => octave(a.register))).toBe(false)
+  })
+
+  it('every alt keeps Lead locked, fits the bands, and its spread flag matches its register', () => {
+    const p = fixtureTwoStacks()
+    const profile = voicingProfileFromPreset('tag')
+    for (const a of listRevoiceAlternatives(p, 480, profile, { limit: 64 })) {
+      expect(a.midi.lead).toBe(62)
+      expect(midiFitsPartBands(a.midi, profile)).toBe(true)
+      expect(a.spread).toBe(a.register === 'spread')
+    }
+  })
+
+  it('lists each sound once, whatever register produced it', () => {
+    const p = fixtureTwoStacks()
+    const alts = listRevoiceAlternatives(p, 480, voicingProfileFromPreset('tag'), { limit: 200 })
+    const sigs = alts.map((a) => `${a.midi.bass}.${a.midi.bari}.${a.midi.lead}.${a.midi.tenor}`)
+    expect(new Set(sigs).size).toBe(sigs.length)
+  })
+
+  it('applyRevoiceAlternative rewrites only the target stack', () => {
+    const p = fixtureTwoStacks()
+    const alt = listRevoiceAlternatives(p, 480, voicingProfileFromPreset('tag'), { limit: 64 }).find(
+      (a) => a.register === 'lowBass',
+    )!
+    expect(alt).toBeDefined()
+    const next = applyRevoiceAlternative(p, 's1', alt)
+    expect(next.stacks[1]!.midi).toEqual(alt.midi)
+    expect(next.stacks[1]!.voicing).toBe(alt.voicing)
+    expect(next.stacks[1]!.spread).toBe(false)
+    expect(next.stacks[0]).toEqual(p.stacks[0])
+    expect(next.stacks[1]!.rootPc).toBe(p.stacks[1]!.rootPc)
+    expect(p.stacks[1]!.voicing).toBe('5317') // input not mutated
   })
 })

@@ -5,7 +5,13 @@ import { MONO_ANALYSIS_SAMPLES, TunerDspEngine } from './tunerDspEngine'
 describe('TunerDspEngine', () => {
   it('estimates mono F0 from 1024 hops via sliding 4096 window (incl. C2)', () => {
     const eng = new TunerDspEngine()
-    eng.setConfig({ analyze: 'none', a4Hz: 440, monoAnalysisSamples: MONO_ANALYSIS_SAMPLES })
+    // The default reaction band floors at 70 Hz; open it up to reach C2.
+    eng.setConfig({
+      analyze: 'none',
+      a4Hz: 440,
+      monoAnalysisSamples: MONO_ANALYSIS_SAMPLES,
+      analysisFMinHz: 55,
+    })
     const sr = 48000
     const hop = 1024
     const target = 65.41 // C2 — needs multi-hop window

@@ -1,26 +1,55 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyOpenMixDefaults,
+  applyOverallMixGain,
+  chordLayerVoiceGain,
+  detectedMixGain,
   defaultMixForPart,
   hydrateProjectMix,
   isDetectedAudible,
   isPartAudible,
   isSketchAudible,
+  mixAudiblePeakVolume,
   mixForPart,
+  mixRelativeVolume,
+  mixVolumeToGain,
+  partMixGain,
   projectHasDefinedChords,
   sheetPartVisibilityMixPatch,
+  sketchMixGain,
   syncProjectMix,
+  TAG_ROLL_CHORD_VOICE_PAD,
+  TAG_ROLL_VOLUME_GAIN_CEILING,
+  TAG_ROLL_VOLUME_MAX,
 } from './mix'
 
 describe('tagRoll mix', () => {
-  it('defaults TLBB pan/volume', () => {
+  it('defaults TLBB pan/volume at unity', () => {
     expect(defaultMixForPart({ id: 't', name: 'Tenor' }).pan).toBeCloseTo(-0.6)
     expect(defaultMixForPart({ id: 'l', name: 'Lead' }).pan).toBeCloseTo(-0.2)
     expect(defaultMixForPart({ id: 'b', name: 'Bass' }).pan).toBeCloseTo(0.2)
     expect(defaultMixForPart({ id: 'r', name: 'Bari' }).pan).toBeCloseTo(0.6)
-    expect(defaultMixForPart({ id: 'l', name: 'Lead' }).volume).toBeGreaterThan(
-      defaultMixForPart({ id: 't', name: 'Tenor' }).volume,
-    )
+    expect(defaultMixForPart({ id: 'l', name: 'Lead' }).volume).toBe(1)
+    expect(defaultMixForPart({ id: 't', name: 'Tenor' }).volume).toBe(1)
+  })
+
+  it('maps fader to soft-knee overdrive past unity', () => {
+    expect(mixVolumeToGain(0)).toBe(0)
+    expect(mixVolumeToGain(0.5)).toBeCloseTo(0.5)
+    expect(mixVolumeToGain(1)).toBe(1)
+    expect(mixVolumeToGain(1.5)).toBeGreaterThan(1)
+    expect(mixVolumeToGain(1.5)).toBeLessThan(1.5)
+    expect(mixVolumeToGain(TAG_ROLL_VOLUME_MAX)).toBeCloseTo(TAG_ROLL_VOLUME_GAIN_CEILING)
+    // Still louder as you push further into OD.
+    expect(mixVolumeToGain(1.75)).toBeGreaterThan(mixVolumeToGain(1.25))
+    expect(chordLayerVoiceGain(1)).toBeCloseTo(TAG_ROLL_CHORD_VOICE_PAD)
+    expect(sketchMixGain([{
+      partId: 'mix:harmony-sketch',
+      volume: 1,
+      pan: 0,
+      mute: false,
+      solo: false,
+    }])).toBeCloseTo(TAG_ROLL_CHORD_VOICE_PAD)
   })
 
   it('solo gates audible parts', () => {
@@ -209,5 +238,77 @@ describe('tagRoll mix', () => {
       harmonySketch: [],
     })
     expect(melodyOnly.find((m) => m.partId === 'mix:harmony-sketch')!.mute).toBe(false)
+  })
+
+  describe('audible gain helpers', () => {
+    const row = (partId: string, o: Partial<{ volume: number; mute: boolean; solo: boolean }> = {}) => ({
+      partId,
+      volume: 1,
+      pan: 0,
+      mute: false,
+      solo: false,
+      ...o,
+    })
+
+    it('mixVolumeToGain clamps junk input and never decreases', () => {
+      expect(mixVolumeToGain(-3)).toBe(0)
+      expect(mixVolumeToGain(99)).toBeCloseTo(TAG_ROLL_VOLUME_GAIN_CEILING)
+      let prev = -1
+      for (let v = 0; v <= TAG_ROLL_VOLUME_MAX; v += 0.05) {
+        const g = mixVolumeToGain(v)
+        expect(g).toBeGreaterThanOrEqual(prev)
+        prev = g
+      }
+    })
+
+    it('partMixGain is 0 when muted or outside the solo bus, else the soft-knee gain', () => {
+      expect(partMixGain('a', [row('a', { volume: 1.5 })])).toBeCloseTo(mixVolumeToGain(1.5))
+      expect(partMixGain('a', [row('a', { mute: true })])).toBe(0)
+      expect(partMixGain('a', [row('a'), row('b', { solo: true })])).toBe(0)
+      expect(partMixGain('b', [row('a'), row('b', { solo: true })])).toBe(1)
+    })
+
+    it('detectedMixGain pads the chord layer and respects mute / solo gating', () => {
+      const id = 'mix:harmony-detected'
+      expect(detectedMixGain([row(id, { volume: 1 })])).toBeCloseTo(TAG_ROLL_CHORD_VOICE_PAD)
+      expect(detectedMixGain([row(id, { volume: 2 })])).toBeCloseTo(
+        TAG_ROLL_VOLUME_GAIN_CEILING * TAG_ROLL_CHORD_VOICE_PAD,
+      )
+      expect(detectedMixGain([row(id, { mute: true })])).toBe(0)
+      expect(detectedMixGain([row(id), row('lead', { solo: true })])).toBe(0)
+    })
+
+    it('a full four-note chord at unity stays below four times one hot part (no pile-up)', () => {
+      expect(4 * chordLayerVoiceGain(1)).toBeLessThan(4)
+      expect(chordLayerVoiceGain(0)).toBe(0)
+    })
+
+    it('normalize scales ratios so the loudest audible strip hits unity, then Overall Volume multiplies', () => {
+      const mix = [
+        row('tenor', { volume: 0.5 }),
+        row('lead', { volume: 1 }),
+        row('bass', { volume: 0.25, mute: true }),
+        row('mix:metronome', { volume: 2 }),
+      ]
+      expect(mixAudiblePeakVolume(mix)).toBe(1)
+      expect(mixRelativeVolume(0.5, mix, { normalize: true })).toBeCloseTo(0.5)
+      expect(mixRelativeVolume(1, mix, { normalize: true })).toBe(1)
+      // Muted bass is ignored for the peak even if its fader is high.
+      expect(mixAudiblePeakVolume([row('a', { volume: 0.4 }), row('b', { volume: 2, mute: true })])).toBe(
+        0.4,
+      )
+      expect(mixRelativeVolume(0.4, [row('a', { volume: 0.4 })], { normalize: true })).toBe(1)
+
+      expect(partMixGain('tenor', mix, { normalize: true })).toBeCloseTo(0.5)
+      expect(partMixGain('lead', mix, { normalize: true })).toBe(1)
+      expect(partMixGain('tenor', mix, { normalize: true, overall: 0.5 })).toBeCloseTo(0.25)
+      expect(applyOverallMixGain(1, TAG_ROLL_VOLUME_MAX)).toBeCloseTo(TAG_ROLL_VOLUME_GAIN_CEILING)
+
+      const sk = [row('mix:harmony-sketch', { volume: 0.8 }), row('lead', { volume: 0.4 })]
+      expect(sketchMixGain(sk, { normalize: true })).toBeCloseTo(TAG_ROLL_CHORD_VOICE_PAD)
+      expect(sketchMixGain(sk, { normalize: true, overall: 0.5 })).toBeCloseTo(
+        TAG_ROLL_CHORD_VOICE_PAD * 0.5,
+      )
+    })
   })
 })
