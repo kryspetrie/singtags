@@ -25,7 +25,6 @@ import InfoTips from '../InfoTips.vue'
 import UiSwitch from '../UiSwitch.vue'
 import TagRollMetronomeClickDetails from './TagRollMetronomeClickDetails.vue'
 import TagRollSoundEngineDetails from './TagRollSoundEngineDetails.vue'
-import TagRollSoundSwingSection from './TagRollSoundSwingSection.vue'
 import TagRollStageDock from './TagRollStageDock.vue'
 
 defineProps<{ open: boolean }>()
@@ -409,7 +408,6 @@ function onBlowPitchMidi(e: Event): void {
 
     <div v-else-if="tab === 'metronome'" class="pane" role="tabpanel" aria-label="Metronome">
       <h3 class="sec-title">Metronome Settings</h3>
-      <TagRollSoundSwingSection />
       <TagRollMetronomeClickDetails />
     </div>
     <div v-else class="pane" role="tabpanel" aria-label="Instrument">

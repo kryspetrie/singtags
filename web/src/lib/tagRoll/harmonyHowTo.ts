@@ -15,7 +15,7 @@ export const HARMONIZE_PANEL_HOWTO: readonly HarmonyHowToSection[] = [
   {
     title: 'What this panel is for',
     body:
-      'Chords picks a root and quality for the current Lead note or Sketch/Detected span. Preview by ear, then Apply — Sketch writes the map; Stack also places TTBB under Lead.',
+      'Chords picks a root and quality for the current Lead note or Sketch/Detected span. Picks stay as drafts while you walk, so Play can hear the progression. Apply or Apply all writes Sketch; Stack also places TTBB under Lead. Reset all drops the drafts.',
   },
   {
     title: 'Melody handoff',
@@ -35,9 +35,9 @@ export const HARMONIZE_PANEL_HOWTO: readonly HarmonyHowToSection[] = [
   {
     title: 'Keyboard pass',
     body:
-      'Walk the whole piece without the mouse. The strip shows where you are among chord moments (Sketch chords, Detected guesses and bare melody notes). The chord list marks the sounding stack (St), Sketch (Sk), Detected (Det), and a tritone substitute (Tri) when Lead allows the swap.',
+      'Walk the whole piece without the mouse. The overlay bar shows keys and where you are among chord moments (Sketch chords, Detected guesses and bare melody notes). Changed chords appear on the Drafts lane until you Apply or Reset one, Apply all, or Reset all. The chord list marks the sounding stack (St), Sketch (Sk), Detected (Det), and a tritone substitute (Tri) when Lead allows the swap.',
     steps: [
-      'Same bones as Note Entry: Tab advances (here: apply + next), Shift+Tab goes back, ←/→ (or Alt+←/→) step moments without writing, Shift+←/→ jump a measure.',
+      'Same bones as Note Entry: Tab keeps the auditioned chord and advances, Shift+Tab goes back, ←/→ (or Alt+←/→) step moments, Shift+←/→ jump a measure. Play hears every draft. On the Drafts lane, Original hears the previous chord for a moment without dropping the draft. Finish with Apply all or Reset all before closing.',
       "↑/↓ cycle the chord list (like Entry ↑/↓ for the current item), ; / ' change quality, [ / ] change inversion, + / − move among roots that contain the melody, D repeats the previous chord.",
       'Q finds the next empty Sketch moment, F/Enter applies here, H hears, A is Lock All (every Detected chord in scope into Sketch). On Sketch chords write depth stays Sketch; on Detected or empty spots Stack stays available.',
     ],

@@ -179,7 +179,7 @@ const hintGroups = computed(() => {
     <div class="head">
       <span
         class="badge"
-        title="Keyboard chord pass — Tab advances (apply + next), like Note Entry; ←/→ walk chord moments"
+        title="Keyboard chord pass — Tab keeps the draft and advances; F / Enter Apply here; ←/→ walk chord moments"
       >
         <span class="rec" aria-hidden="true" />
         CHORD WALK
@@ -369,5 +369,8 @@ const hintGroups = computed(() => {
   border-color: var(--accent);
   color: #fff;
   transform: translateY(1px);
+}
+@media (max-width: 52rem) {
+  .hints { max-height: 3.4rem; overflow: auto; }
 }
 </style>

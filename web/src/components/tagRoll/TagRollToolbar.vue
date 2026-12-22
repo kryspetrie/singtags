@@ -1,8 +1,5 @@
 <script setup lang="ts">
-/**
- * Tag Studio chrome: modes + edit strip. Tools wrap onto a second line when needed.
- * Transport / mixer / sound live on the persistent media bar.
- */
+/** Tag Studio chrome: modes + edit strip. Transport and sound live on the media bar. */
 import TagRollNoteEntryToggle from './TagRollNoteEntryToggle.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
@@ -35,6 +32,7 @@ import { usePreferencesStore } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
 import TagRollApplyScopeDialog from '../TagRollApplyScopeDialog.vue'
 import TagRollBpmInput from './TagRollBpmInput.vue'
+import TagRollSwingControl from './TagRollSwingControl.vue'
 import TagRollToolbarOverflow from './TagRollToolbarOverflow.vue'
 
 const props = defineProps<{
@@ -701,6 +699,8 @@ function modeTip(id: TagRollEditorMode, label: string): string {
           <span class="lbl">BPM</span>
           <TagRollBpmInput :model-value="project.bpm" aria-label="Tempo BPM" @change="onBpm" />
         </label>
+
+        <TagRollSwingControl />
 
         <label class="inline-check" :title="tagRollTip('Lock piano tote scroll')">
           <input

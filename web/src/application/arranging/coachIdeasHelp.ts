@@ -227,7 +227,7 @@ const BY_STEP: Record<GuidedStepId, CoachIdeasHelp> = {
       {
         title: 'Chord Walk keys',
         body:
-          'On Chords (or Harmonize): ← → moments, ↑ ↓ cycle Suggest, F apply here, Tab apply + next, H hear, Q next empty.',
+          'On Chords (or Harmonize): ← → moments, ↑ ↓ cycle Suggest, F apply here, Tab keeps the draft and steps, H hear, Q next empty.',
         glossaryIds: ['strong_voicing'],
       },
     ],

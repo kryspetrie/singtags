@@ -73,10 +73,12 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     }
     /** Carve remnants when the write window sits inside a longer Sketch span. */
     carve?: boolean
+    /** Apply-all batches history on the first write only. */
+    history?: boolean
   }): string | null {
     const p = current.value
     if (!p) return null
-    pushHistory()
+    if (opts.history !== false) pushHistory()
     const write = {
       id: opts.id,
       startTick: opts.startTick,

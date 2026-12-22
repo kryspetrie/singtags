@@ -7,8 +7,6 @@ import type { ChordAnalysisMode, ChordAnalysisSegment } from '../../domain/arran
 import {
   HARMONY_ENTRY_BROWSE_LIMIT,
   natureToSketchQuality,
-  sketchLabel,
-  sketchRomanDisplay,
   suggestHarmonyEntries,
   type HarmonyAbsorbNeighbor,
   type HarmonyEntrySuggestion,
@@ -20,7 +18,8 @@ import { clampFixedPanelRect, placePopoverNearAnchor } from '../../lib/tagRoll/p
 import { useDeclaredStripGestures } from '../../composables/useDeclaredStripGestures'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 import type { HarmonyPreviewDraft } from '../../lib/tagRoll/harmonyPreviewDraft'
-import { previewDraftDirty } from '../../lib/tagRoll/harmonyPreviewDraft'
+import { chordsSessionDrafts } from '../../composables/useChordsSession'
+import { lanePreviewDrafts, orphanPreviewDrafts, previewDraftForSeg, previewLabelOfDraft } from '../../lib/tagRoll/declaredLanePreview'
 import { sketchLaneClickEditAction } from '../../lib/tagRoll/sketchChordsWiring'
 import type { TagRollProject } from '../../lib/tagRoll/types'
 import { SKETCH_LANE_HOWTO } from '../../lib/tagRoll/harmonyHowTo'
@@ -161,56 +160,36 @@ function labelOf(seg: ChordAnalysisSegment): string {
   return props.mode === 'roman' ? seg.displayRoman : seg.displayName
 }
 
+const previewingDrafts = computed(() => lanePreviewDrafts(props.previewDraft, chordsSessionDrafts.value))
+
+function previewDraftOf(seg: ChordAnalysisSegment): HarmonyPreviewDraft | null {
+  return previewDraftForSeg(previewingDrafts.value, seg)
+}
+
 function labelTitle(seg: ChordAnalysisSegment): string {
-  const draft = props.previewDraft
-  const base =
-    isPreviewingSeg(seg) && draft
-      ? `Preview: ${previewLabelOf(draft)} (not applied)`
-      : `Chord: ${labelOf(seg)} — double-click to type`
+  const draft = previewDraftOf(seg)
+  const base = draft
+    ? `Preview: ${previewLabelOf(draft)} (not applied)`
+    : `Chord: ${labelOf(seg)} — double-click to type`
   const teach = props.mode === 'roman' ? seg.labelTeach : undefined
   return teach ? `${base} — ${teach}` : base
 }
 
 function previewLabelOf(d: HarmonyPreviewDraft): string {
-  if (props.mode === 'roman') {
-    const nextRoot =
-      (props.project.harmonySketch ?? [])
-        .filter((s) => s.locked && s.startTick >= d.endTick)
-        .sort((a, b) => a.startTick - b.startTick)[0]?.rootPc ?? null
-    return sketchRomanDisplay(
-      d,
-      props.project.tonality,
-      props.project.tonalityMode ?? 'major',
-      nextRoot,
-    )
-  }
-  return sketchLabel(
-    d,
-    props.project.preferFlats,
-    props.project.tonality,
-    props.project.tonalityMode ?? 'major',
-  )
+  return previewLabelOfDraft(d, props.project, props.mode)
 }
 
 function isPreviewingSeg(seg: ChordAnalysisSegment): boolean {
-  const p = props.previewDraft
-  if (!p || !previewDraftDirty(p)) return false
-  if (p.id === seg.id) return true
-  return p.startTick < seg.endTick && seg.startTick < p.endTick
+  return !!previewDraftOf(seg)
 }
 
-/** Preview window that does not sit on an existing Sketch cell (Detected / Harmonize). */
-const orphanPreviewStyle = computed(() => {
-  const p = props.previewDraft
-  if (!p) return null
-  if (props.segments.some((s) => s.startTick < p.endTick && p.startTick < s.endTick)) {
-    // Overlaps a locked cell — only chrome via isPreviewingSeg when dirty.
-    return null
-  }
+function orphanPreviewStyleFor(p: HarmonyPreviewDraft) {
   const x = stripSegX(p.startTick, scrollX.value, cellW.value, ppq.value)
   const w = stripSegW(p.startTick, p.endTick, cellW.value, ppq.value)
   return { transform: `translate3d(${x}px, 0, 0)`, width: `${w}px` }
-})
+}
+
+const orphanPreviewList = computed(() => orphanPreviewDrafts(previewingDrafts.value, props.segments))
 
 function openInlineEditor(opts: {
   id?: string
@@ -308,17 +287,11 @@ function onTrackFocus(): void {
 }
 
 /** Harmonize/Coach preview for the painted (uncommitted) range — dismiss empty typeahead. */
-watch(
-  () => props.previewDraft,
-  (p) => {
-    const edit = inlineEdit.value
-    if (!p || !edit || edit.id) return
-    if (!previewDraftDirty(p)) return
-    const overlaps =
-      edit.startTick < p.endTick && p.startTick < edit.endTick
-    if (overlaps) closeInline()
-  },
-)
+watch(previewingDrafts, (list) => {
+  const edit = inlineEdit.value
+  if (!edit || edit.id) return
+  if (list.some((p) => edit.startTick < p.endTick && p.startTick < edit.endTick)) closeInline()
+})
 
 const inlineSuggestions = computed((): HarmonyEntrySuggestion[] =>
   suggestHarmonyEntries(
@@ -800,14 +773,15 @@ watch(inlineEdit, (edit, _p, onCleanup) => {
             aria-hidden="true"
           />
           <div
-            v-if="orphanPreviewStyle"
+            v-for="p in orphanPreviewList"
+            :key="`pv-${p.id}-${p.startTick}`"
             class="cell preview-ghost"
-            :style="orphanPreviewStyle"
-            :title="previewDraft ? `Preview: ${previewLabelOf(previewDraft)}` : 'Preview'"
+            :style="orphanPreviewStyleFor(p)"
+            :title="`Preview: ${previewLabelOf(p)}`"
             aria-hidden="true"
           >
             <div class="lab">
-              <span class="txt">{{ previewDraft ? previewLabelOf(previewDraft) : '' }}</span>
+              <span class="txt">{{ previewLabelOf(p) }}</span>
             </div>
           </div>
           <div
@@ -835,8 +809,8 @@ watch(inlineEdit, (edit, _p, onCleanup) => {
             >
               <span class="txt">
                 {{
-                  isPreviewingSeg(seg) && previewDraft
-                    ? previewLabelOf(previewDraft)
+                  previewDraftOf(seg)
+                    ? previewLabelOf(previewDraftOf(seg)!)
                     : labelOf(seg)
                 }}
               </span>

@@ -11,6 +11,7 @@ import { midiToNote } from '../audio/pianoSamples'
 import { resolvePitchPipeVoiceById } from '../audio/pitchPipeVoice'
 import TagRollExpressionLane from '../components/tagRoll/TagRollExpressionLane.vue'
 import TagRollDeclaredLane from '../components/tagRoll/TagRollDeclaredLane.vue'
+import TagRollChordsDraftLane from '../components/tagRoll/TagRollChordsDraftLane.vue'
 import TagRollDetectedLane from '../components/tagRoll/TagRollDetectedLane.vue'
 import TagRollCompleteFromPartsResults from '../components/tagRoll/TagRollCompleteFromPartsResults.vue'
 import TagRollChordsPanel from '../components/tagRoll/TagRollChordsPanel.vue'
@@ -56,7 +57,7 @@ import {
   provideTagRollAudio,
   type TagRollAudioApi,
 } from '../composables/useTagRollAudio'
-import { notesForColumnAudition, notesForPreviewTransport } from '../lib/tagRoll/columnAudition'
+import { notesForColumnAudition, notesForPreviewTransport, previewDraftAtTransportTick, previewOverlapsTransportRange, sketchSpansForPreviewTransport } from '../lib/tagRoll/columnAudition'
 import { melodyPartAtTick } from '../lib/tagRoll/melodyPass'
 import { tieSelectionState } from '../lib/tagRoll/noteTies'
 import {
@@ -85,6 +86,7 @@ import {
   viewPatchFromEditorQuery,
 } from '../lib/tagRoll/editorUrlQuery'
 import { useAssignNoteRoles } from '../composables/useAssignNoteRoles'
+import { chordsSessionCloseBlocked, chordsSessionDirtyCount } from '../composables/useChordsSession'
 import { downloadMidi, type MidiExportMode } from '../application/tagRoll/downloadMidi'
 import { downloadMusicXml } from '../application/tagRoll/downloadMusicXml'
 import { downloadAudio } from '../application/tagRoll/downloadAudio'
@@ -151,11 +153,7 @@ import {
   resolveCompleteFromPartsRange,
   type CompleteFromPartsItem,
 } from '../lib/tagRoll/completeFromParts'
-import {
-  previewOverlapsRange,
-  sketchSpansForAudition,
-  type HarmonyPreviewDraft,
-} from '../lib/tagRoll/harmonyPreviewDraft'
+import type { HarmonyPreviewDraft } from '../lib/tagRoll/harmonyPreviewDraft'
 import {
   shouldOpenChordsAfterSketchCommit,
   shouldToggleCloseLaneChord,
@@ -174,7 +172,6 @@ const snackbar = useSnackbarStore()
 const arrStore = useArrangementStore()
 const router = useRouter()
 const route = useRoute()
-/** Skip writing URL while applying query → view (avoids loops). */
 let applyingEditorQuery = false
 
 function applyEditorQueryFromRoute(): void {
@@ -211,7 +208,6 @@ const stageViewportH = computed(() =>
   readExposedCssSize(viewportRef.value?.cssH ?? sheetViewportRef.value?.cssH, stageH.value),
 )
 const harmonizeRef = ref<InstanceType<typeof TagRollChordsPanel> | null>(null)
-/** Lane cell being edited in the Chords panel (chrome + toggle-same-cell). */
 const laneChordSession = ref<LaneChordSession | null>(null)
 const titleEditing = ref(false)
 const editorHeaderRef = ref<{ cancelTitleEdit: () => void } | null>(null)
@@ -224,16 +220,12 @@ const keyChangeOpen = ref(false)
 const tweaksOpen = ref(false)
 const sheetFormatOpen = ref(false)
 const sheetPrintOpen = ref(false)
-/** Session-only sheet “Edit layout” submode (lane + mark chrome + Format). */
 const sheetLayoutEdit = ref(false)
-/** NLE measure-layout strip selection (synced with sheet highlights). */
 const sheetSelectedMeasures = ref<number[]>([])
 const sheetTroubleMeasures = ref<number[]>([])
-/** Live chord preview (dock / Harmonize) — Sketch lane chrome + transport audition. */
 const harmonyPreview = ref<HarmonyPreviewDraft | null>(null)
 const arrangingEnabled = computed(() => !!prefs.arrangingEnabled)
 const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
-/** Coach dock / Open in Coach — Tag Studio on + beta. */
 const coachFeaturesEnabled = computed(() => arrangingEnabled.value && betaFeatures.value)
 const projectIdRef = computed(() => store.current?.id ?? props.id)
 const shortcutsOpen = ref(false)
@@ -256,7 +248,6 @@ const {
   executeInspectRangeDelete,
 } = coachFocus
 const pendingInspectDeleteMessage = ref<string | null>(null)
-/** After Realize: offer to clear the Sketch map (lane already closing). */
 const pendingClearSketchAfterRealize = ref(false)
 
 function requestInspectRangeDelete(): boolean {
@@ -301,7 +292,6 @@ const {
   onRemoteTransportState: (active, model) => publishCoachRollTransport({ active, model }),
 })
 
-/** While Chords is open or working in Sketch, cursor moves must not steal Sketch selection. */
 const inspectSelectNone = computed(
   () => harmonizeOpen.value || store.chordsLaneFocused || laneChordSession.value != null,
 )
@@ -660,10 +650,10 @@ function rebuildScheduler(): void {
     getSwing: () => store.current?.swing ?? { enabled: false, unit: 'eighth', style: 'triplet', amount: 0 },
     getMetronomeEnabled: () => metronomeClicksAudible(),
     getHarmonySketch: () =>
-      sketchSpansForAudition(store.current?.harmonySketch ?? [], harmonyPreview.value),
+      sketchSpansForPreviewTransport(store.current?.harmonySketch ?? [], harmonyPreview.value),
     getDetectedSpans: () =>
       chordDetectSegments.value
-        .filter((s) => s.rootPc != null && !previewOverlapsRange(harmonyPreview.value, s.startTick, s.endTick))
+        .filter((s) => s.rootPc != null && !previewOverlapsTransportRange(harmonyPreview.value, s.startTick, s.endTick))
         .map((s) => ({
           id: s.id,
           startTick: s.startTick,
@@ -1431,11 +1421,8 @@ async function auditionTick(
     })
   }
 
-  // While Chords is previewing here, the preview *is* the chord: don't stack the
-  // existing Sketch / Detected pads on top of it (that is what sounded muddy).
-  const previewDraft = previewOverlapsRange(harmonyPreview.value, tick, tick + 1)
-    ? harmonyPreview.value
-    : null
+  // While a draft covers this tick, hear that chord instead of stacking Sketch / Detected pads.
+  const previewDraft = previewDraftAtTransportTick(harmonyPreview.value, tick)
   const ghostHere = ghostNotes.value.some(
     (g) => g.startTick <= tick && tick < g.startTick + Math.max(1, g.durationTicks),
   )
@@ -2089,6 +2076,7 @@ function onGhost(
 }
 
 function onHarmonizeClose(): void {
+  if (harmonizeRef.value?.requestClose?.() === false) return
   if (isPopoutWindow.value) {
     onHarmonizeCloseFromPopout()
     return
@@ -2105,7 +2093,6 @@ function revealSketchLane(): void {
 }
 
 function onChordsDeclared(): void {
-  revealSketchLane()
   syncSketchToCoachPillars()
   // Detected promote → treat as Sketch cell for lane chrome.
   const id = store.selectedSketchSpanIds[0]
@@ -2731,6 +2718,12 @@ const { onKeyDown } = useTagRollEditorKeys({
               <ArrangingCoachRollNav v-if="showCoachRollNav" />
             </div>
           </div>
+          <TagRollChordsDraftLane
+            v-if="harmonizeOpen && chordsSessionDirtyCount && showPianoTote && project.view.mode !== 'view'"
+            :project="project" :left-gutter-px="leftGutterPx" :blocked="chordsSessionCloseBlocked"
+            @apply="(id) => harmonizeRef?.applySessionDraft?.(id)" @reset="(id) => harmonizeRef?.resetSessionDraft?.(id)" @toggle="(id) => harmonizeRef?.toggleSessionDraftAudition?.(id)"
+            @apply-all="() => harmonizeRef?.applyAllDrafts?.()" @reset-all="() => harmonizeRef?.resetAllDrafts?.()"
+          />
           <TagRollDeclaredLane
             v-if="showPianoTote && !prefs.tagRollChordsLaneCollapsed"
             :project="project"
@@ -2998,27 +2991,13 @@ const { onKeyDown } = useTagRollEditorKeys({
 
 <style scoped>
 .tr-ed {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  padding: 0.55rem 0.7rem 0;
-  overflow: hidden;
-  background: var(--bg, var(--surface));
-  min-height: 100dvh;
+  position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column;
+  gap: 0.4rem; padding: 0.55rem 0.7rem 0; overflow: hidden;
+  background: var(--bg, var(--surface)); min-height: 100dvh;
 }
 .stage {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--surface);
+  position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface);
 }
 .stage-main {
   display: flex;
@@ -3125,9 +3104,18 @@ const { onKeyDown } = useTagRollEditorKeys({
   padding: 0;
 }
 .roll-col :deep(.viewport) { flex: 1 1 auto; }
-/* Keep Melody roles HUD above Coach transport when both sit on the roll. */
-.roll-col:has(.roll-nav) :deep(.hud) {
-  bottom: 3.1rem;
+.roll-col:has(.roll-nav) :deep(.hud) { bottom: 3.1rem; }
+@media (max-width: 52rem) {
+  .stage-main { flex-direction: column; }
+  .stage-left { min-height: 24rem; overflow: auto; }
+  .roll-col, .stage-body { min-width: 0; min-height: 8rem; }
+  .stage-main > :deep(.coach-shell),
+  .stage-main > :deep(.tr-stage-dock),
+  .stage-main > :deep(.chord-edit-dock) {
+    width: 100%; height: auto; min-width: 0; max-width: none;
+    max-height: min(30vh, 16rem);
+    border-left: 0; border-top: 1px solid var(--border);
+  }
 }
 .roll-hud {
   position: absolute; right: 0.55rem; top: 0.45rem; z-index: 5; pointer-events: none;
@@ -3140,14 +3128,7 @@ const { onKeyDown } = useTagRollEditorKeys({
 .err { margin: 0; color: var(--danger, #b42318); }
 .hint, .loading { margin: 0; color: var(--muted); font-size: 0.9rem; }
 .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
 </style>

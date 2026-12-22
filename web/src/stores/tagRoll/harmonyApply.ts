@@ -195,6 +195,7 @@ export function createTagRollHarmonyApplyActions(deps: StoreDeps) {
     window?: { startTick: number; durationTicks: number }
     /** Prefer this Sketch span id when replacing a selection. */
     spanId?: string
+    history?: boolean
   }): void {
     const p = current.value
     if (!p) return
@@ -225,6 +226,7 @@ export function createTagRollHarmonyApplyActions(deps: StoreDeps) {
       id: patch.id,
       windowKind: opts.window ? 'freeSpan' : 'melodyNote',
       carve,
+      history: opts.history,
       alsoRealize:
         opts.mode === 'chord+stack' && opts.pitches
           ? {

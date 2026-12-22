@@ -5,6 +5,7 @@ import {
   swingPerformanceTick,
   swingScoreTickRate,
   swingSplitRatio,
+  swingToolbarLabel,
   swingUnitTicks,
   TAG_ROLL_DEFAULT_SWING,
   TAG_ROLL_SWING_SHUFFLE_AMOUNT,
@@ -23,6 +24,15 @@ describe('swingMap', () => {
     const s = swing({ enabled: true, amount: 0 })
     expect(swingPerformanceTick(240, s, ts)).toBe(240)
     expect(swingPerformanceTick(240, TAG_ROLL_DEFAULT_SWING, ts)).toBe(240)
+  })
+
+  it('labels the toolbar button from the current swing', () => {
+    expect(swingToolbarLabel(TAG_ROLL_DEFAULT_SWING)).toBe('Straight')
+    expect(swingToolbarLabel(swing({ enabled: true, amount: 0 }))).toBe('Straight')
+    expect(swingToolbarLabel(swing({ enabled: true, amount: TAG_ROLL_SWING_SHUFFLE_AMOUNT, unit: 'eighth' }))).toBe(
+      '8th 67%',
+    )
+    expect(swingToolbarLabel(swing({ enabled: true, amount: 1, unit: 'sixteenth' }))).toBe('16th 100%')
   })
 
   it('eighth pair is one quarter; sixteenth pair is one eighth', () => {

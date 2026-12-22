@@ -190,7 +190,7 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   {
     id: 'chord-walk-tab',
     keys: 'Tab',
-    label: 'Chord Walk: apply + next moment (like Entry Tab advance; Detected seed → Sketch)',
+    label: 'Chord Walk: keep the draft and step to the next moment (Apply stays on F / Enter)',
     group: 'harmonize',
   },
   {

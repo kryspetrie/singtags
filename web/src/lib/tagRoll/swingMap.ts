@@ -20,6 +20,13 @@ export const TAG_ROLL_SWING_SHUFFLE_AMOUNT = 2 / 3
 const STRAIGHT_SPLIT = 0.5
 const TRIPLET_SPLIT = 2 / 3
 
+/** Compact toolbar readout: Straight, or unit plus amount. */
+export function swingToolbarLabel(swing: TagRollSwing | null | undefined): string {
+  if (!swing?.enabled || !(swing.amount > 0)) return 'Straight'
+  const unit = swing.unit === 'sixteenth' ? '16th' : '8th'
+  return `${unit} ${Math.round(swing.amount * 100)}%`
+}
+
 export function normalizeSwing(raw: unknown): TagRollSwing {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
   if (!o) return { ...TAG_ROLL_DEFAULT_SWING }

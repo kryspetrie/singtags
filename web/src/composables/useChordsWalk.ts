@@ -47,7 +47,7 @@ export interface ChordsWalkHost {
   picked: () => { rootPc: number; rootOffset: number; chordId: string | null }
   tonality: () => number
   hasApplyTarget: () => boolean
-  /** Write the picked chord. Tab then steps; F / Apply stay on this moment. */
+  /** Write the picked chord. F / Apply stay on this moment; Tab only steps. */
   commit: () => void
   select: (opt: HarmonizeChordOption) => void
   primaryOptions: () => readonly HarmonizeChordOption[]
@@ -118,7 +118,7 @@ function optionFor(rootPc: number, chordId: string, tonality: number): Harmonize
 
 /**
  * Chords dock keyboard walk: step chord moments (Sketch / Detected / bare melody),
- * apply + advance, and tweak the pick (list, root, quality, ditto) without the mouse.
+ * keep drafts while stepping, and tweak the pick (list, root, quality, ditto) without the mouse.
  */
 export function useChordsWalk(host: ChordsWalkHost) {
   const { store } = host
@@ -225,11 +225,10 @@ export function useChordsWalk(host: ChordsWalkHost) {
     return true
   }
 
-  /** Tab: write the picked chord (promoting a Detected seed), then go to the next moment. */
+  /** Tab: keep the drafted pick and go to the next moment. Apply stays on F / Enter. */
   function applyAndNext(): void {
     const cur = position.value.current
     const from = { tick: cur?.startTick ?? host.editTick(), id: cur?.id ?? origin().id }
-    if (host.picked().chordId && host.hasApplyTarget()) host.commit()
     const next = stepWalkMoment(moments.value, from, 1)
     if (next) goTo(next)
   }

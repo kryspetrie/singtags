@@ -105,6 +105,11 @@ describe('TagRollChordsWalkStrip', () => {
     expect(w.text()).not.toContain('Auto-advance')
   })
 
+  it('shows how many unapplied drafts are waiting', () => {
+    expect(mountStrip({ draftCount: 2 }).find('.drafts').text()).toBe('2 drafts')
+    expect(mountStrip().find('.drafts').exists()).toBe(false)
+  })
+
   it('contains no raw checkboxes', () => {
     expect(mountStrip().find('input[type="checkbox"]').exists()).toBe(false)
   })

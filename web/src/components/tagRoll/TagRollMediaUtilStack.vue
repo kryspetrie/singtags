@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Opens the unified Sound Settings dock (levels, blow pitch, swing, engine). */
+/** Opens the unified Sound Settings dock (levels, blow pitch, metronome, engine). */
 import { computed } from 'vue'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
 
@@ -20,7 +20,7 @@ const on = computed(() => !!props.mixerOpen)
     class="sound-settings"
     :class="{ on }"
     :aria-expanded="on"
-    :title="tagRollTip('Sound — levels, blow pitch, swing, and playback')"
+    :title="tagRollTip('Sound — levels, blow pitch, metronome, and playback')"
     aria-label="Sound"
     @click="emit('mixer')"
   >

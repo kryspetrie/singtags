@@ -5,7 +5,7 @@
  * letter keys — Chord Walk letters only when assign-roles is off.
  *
  * Keyboard-first chord pass: ↑↓ chords, [/] inversion, W spread, F/Enter apply,
- * Tab apply + next moment / Shift+Tab previous, H hear, Q next empty.
+ * Tab keep draft + next moment / Shift+Tab previous, H hear, Q next empty.
  * Chords panel only (`chordsPanel`): ←→ / Alt+←→ step moments, Shift+←→ measures,
  * ;/' quality, +/- visible roots, D ditto, A / Ctrl+Enter adopt Detected.
  * Plain `<`/`>` stay with the editor (dotted duration).

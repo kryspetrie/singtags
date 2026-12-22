@@ -130,17 +130,17 @@ describe('useChordsWalk', () => {
     expect(state.selectedNoteId).toBe('n2')
   })
 
-  it('Tab applies the picked chord and then moves on', () => {
+  it('Tab keeps the picked chord as a draft and then moves on', () => {
     const { walk, state, commit } = setup({})
     walk.goTo(walk.moments.value[0]!)
     state.picked = { rootPc: 7, rootOffset: 7, chordId: 'seventh' }
     walk.applyAndNext()
-    expect(commit).toHaveBeenCalledTimes(1)
-    expect(state.current.harmonySketch).toHaveLength(1)
+    expect(commit).not.toHaveBeenCalled()
+    expect(state.current.harmonySketch).toHaveLength(0)
     expect(state.playhead).toBe(480)
   })
 
-  it('promotes a Detected seed on Tab (keeps its id) and continues past it', () => {
+  it('Tab leaves a Detected seed unapplied and steps to the next moment', () => {
     const { walk, state, commit } = setup({
       starts: [0, 960],
       detected: [{ id: 'd1', startTick: 0, endTick: 960, rootPc: 7, quality: 'seventh' }],
@@ -150,11 +150,10 @@ describe('useChordsWalk', () => {
     walk.goTo(first)
     state.picked = { rootPc: 7, rootOffset: 7, chordId: 'seventh' }
     walk.applyAndNext()
-    expect(commit).toHaveBeenCalled()
-    expect(state.current.harmonySketch[0]!.id).toBe('d1')
-    expect(walk.moments.value[0]).toMatchObject({ id: 'd1', kind: 'sketch' })
-    // Unwritten Detected remainder on the same hold stays the next moment.
-    expect(state.playhead).toBe(480)
+    expect(commit).not.toHaveBeenCalled()
+    expect(state.current.harmonySketch).toHaveLength(0)
+    expect(walk.moments.value[0]).toMatchObject({ id: 'd1', kind: 'detected' })
+    expect(state.playhead).toBe(960)
   })
 
   it('Shift+Tab / ← (stepMoment back) never writes', () => {

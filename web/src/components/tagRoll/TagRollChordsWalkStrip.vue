@@ -25,6 +25,8 @@ const props = defineProps<{
   hear: boolean
   /** Realized stack label at the current moment, when notes already name a chord. */
   soundingLabel?: string | null
+  /** Unapplied picks still waiting for Apply all / Reset all. */
+  draftCount?: number
 }>()
 
 const emit = defineEmits<{
@@ -101,6 +103,7 @@ const positionText = computed(() => {
           :title="tipByShortcutId('chord-walk-empty')"
           @click="emit('nextEmpty')"
         >{{ empty ? `${empty} empty` : 'Filled' }}</button>
+        <span v-if="draftCount" class="drafts">{{ draftCount }} draft{{ draftCount === 1 ? '' : 's' }}</span>
         <div class="opts" role="group" aria-label="Walk options">
           <div
             class="opt"
@@ -233,6 +236,11 @@ const positionText = computed(() => {
   font-weight: 650;
   cursor: pointer;
   white-space: nowrap;
+}
+.drafts {
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: var(--accent);
 }
 .empty:disabled {
   opacity: 0.45;

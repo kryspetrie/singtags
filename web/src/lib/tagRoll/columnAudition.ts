@@ -3,8 +3,16 @@
  * Prefer the suggestion (ghosts) over written TTBB so both don't sound together.
  */
 import { hearStackNotesAtTick } from './notesAtTick'
-import { previewDraftDirty, type HarmonyPreviewDraft } from './harmonyPreviewDraft'
-import type { TagRollNote } from './types'
+import type { HarmonyPreviewDraft } from './harmonyPreviewDraft'
+import {
+  auditionDraftAtTick,
+  auditionPreviewDrafts,
+  notesForSessionPreviewTransport,
+  sessionPreviewOverlapsRange,
+  sketchSpansForSessionAudition,
+} from './chordsSessionDraft'
+import { chordsSessionDrafts } from '../../composables/useChordsSession'
+import type { HarmonySketchSpan, TagRollNote } from './types'
 
 export type AuditionGhost = {
   midi: number
@@ -47,28 +55,45 @@ export function notesForColumnAudition(opts: {
   return [...melody, ...ghostNotes]
 }
 
-function noteOverlaps(
-  note: { startTick: number; durationTicks: number },
-  range: { startTick: number; endTick: number },
-): boolean {
-  const end = note.startTick + Math.max(1, note.durationTicks)
-  return note.startTick < range.endTick && range.startTick < end
-}
-
 /**
  * Transport notes while a chord preview is active. The preview voicing is
  * played from Sketch, so written harmony in that span stays silent. Melody
  * notes stay so the tune does not drop out.
  */
+function transportDrafts(preview: HarmonyPreviewDraft | null): HarmonyPreviewDraft[] {
+  return auditionPreviewDrafts(chordsSessionDrafts.value, preview)
+}
+
 export function notesForPreviewTransport(opts: {
   notes: readonly TagRollNote[]
   preview: HarmonyPreviewDraft | null
   melodyAt: (tick: number) => string | null
 }): TagRollNote[] {
-  const preview = opts.preview
-  if (!preview || !previewDraftDirty(preview)) return [...opts.notes]
-  return opts.notes.filter((note) => {
-    if (!noteOverlaps(note, preview)) return true
-    return opts.melodyAt(note.startTick) === note.partId
+  return notesForSessionPreviewTransport({
+    notes: opts.notes,
+    drafts: transportDrafts(opts.preview),
+    melodyAt: opts.melodyAt,
   })
+}
+
+export function sketchSpansForPreviewTransport(
+  spans: readonly HarmonySketchSpan[],
+  preview: HarmonyPreviewDraft | null,
+): HarmonySketchSpan[] {
+  return sketchSpansForSessionAudition(spans, transportDrafts(preview))
+}
+
+export function previewOverlapsTransportRange(
+  preview: HarmonyPreviewDraft | null,
+  startTick: number,
+  endTick: number,
+): boolean {
+  return sessionPreviewOverlapsRange(transportDrafts(preview), startTick, endTick)
+}
+
+export function previewDraftAtTransportTick(
+  preview: HarmonyPreviewDraft | null,
+  tick: number,
+): HarmonyPreviewDraft | null {
+  return auditionDraftAtTick(transportDrafts(preview), tick)
 }

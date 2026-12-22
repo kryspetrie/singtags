@@ -22,6 +22,7 @@ import { createEmptyTagRollProject } from '../../lib/tagRoll/normalize'
 import { useTagRollStore } from '../../stores/tagRoll'
 import { usePreferencesStore } from '../../stores/preferences'
 import TagRollChordsPanel from './TagRollChordsPanel.vue'
+import { clearChordsSessionDrafts, chordsSessionDirtyCount } from '../../composables/useChordsSession'
 
 let wrapper: VueWrapper | null = null
 
@@ -66,6 +67,7 @@ describe('TagRollChordsPanel (integration)', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
+    clearChordsSessionDrafts()
   })
 
   it('mounts with the Chords header and no raw checkboxes', async () => {
@@ -253,6 +255,42 @@ describe('TagRollChordsPanel (integration)', () => {
     expect(wrapper.find('[aria-label="Chord marks"]').text()).toMatch(/Tritone substitute/)
     const marked = wrapper.findAll('button.chord').find((b) => b.find('.mk.mark-tritone').exists())
     expect(marked, 'a tritone-marked chip').toBeTruthy()
+    wrapper.unmount()
+    wrapper = null
+  })
+
+  it('keeps a picked chord as a draft, restores it on return, and blocks close until Apply all', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useTagRollStore()
+    const project = createEmptyTagRollProject({ title: 'Session' })
+    const lead = project.parts.find((p) => p.name === 'Lead')!
+    project.notes = [
+      { id: 'n1', partId: lead.id, midi: 67, startTick: 0, durationTicks: 480 },
+      { id: 'n2', partId: lead.id, midi: 65, startTick: 480, durationTicks: 480 },
+    ] as never
+    store.current = project
+    store.selectNote('n1')
+    wrapper = mount(TagRollChordsPanel, {
+      props: { open: true, arrangingEnabled: false },
+      global: { plugins: [pinia] },
+    })
+    await flushPromises()
+    await pickFirstChord(wrapper)
+    expect(chordsSessionDirtyCount.value).toBeGreaterThan(0)
+    expect(wrapper.find('[aria-label="Hear as I walk"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="Chord walk"]').exists()).toBe(false)
+    ;(wrapper.vm as unknown as { runWalk(a: string): void }).runWalk('applyNext')
+    await flushPromises()
+    expect(store.current?.harmonySketch ?? []).toHaveLength(0)
+    store.selectNote('n1')
+    await flushPromises()
+    expect(wrapper.find('button.chord[aria-selected="true"]').exists()).toBe(true)
+    expect((wrapper.vm as unknown as { requestClose(): boolean }).requestClose()).toBe(false)
+    ;(wrapper.vm as unknown as { applyAllDrafts(): void }).applyAllDrafts()
+    await flushPromises()
+    expect(chordsSessionDirtyCount.value).toBe(0)
+    expect((store.current?.harmonySketch ?? []).length).toBeGreaterThan(0)
     wrapper.unmount()
     wrapper = null
   })

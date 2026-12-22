@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Melody-anchored chord entry dock: pick/hold to preview, Apply commits. */
+/** Chord entry dock: pick to preview, Apply commits. */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { midiToNote } from '../../audio/pianoSamples'
 import { createPitchTonePlayer, type PitchTonePlayer } from '../../audio/pitchTone'
@@ -12,6 +12,8 @@ import {
 import { DEFAULT_CONTEST_PROFILE } from '../../domain/arranging/contestProfile'
 import { createChordAudition } from '../../lib/tagRoll/chordAudition'
 import { chordPickMoreOpen } from '../../composables/chordPickMoreOpen'
+import { chordsSessionDraftAt, dropChordsSessionDraft } from '../../composables/useChordsSession'
+import { useChordsSessionPanel } from '../../composables/useChordsSessionPanel'
 import { formatWalkDockStatus, useChordsWalk } from '../../composables/useChordsWalk'
 import { useTagRollAudio } from '../../composables/useTagRollAudio'
 import InfoTips from '../InfoTips.vue'
@@ -95,7 +97,6 @@ import TagRollChordsVoicingRow from './TagRollChordsVoicingRow.vue'
 import { useChordsVoicingList } from '../../composables/useChordsVoicingList'
 import TagRollChordPickList from './TagRollChordPickList.vue'
 import TagRollChordsPassingList from './TagRollChordsPassingList.vue'
-import TagRollChordsWalkStrip from './TagRollChordsWalkStrip.vue'
 
 export type TagRollGhostNote = {
   role: 'tenor' | 'bari' | 'bass'
@@ -156,6 +157,7 @@ const spread = computed({
     register.value = on ? 'spread' : 'closed'
   },
 })
+const sessionUserEdited = ref(false)
 const applyMode = ref<ChordsApplyMode>(loadChordsApplyMode('stack'))
 const workspace = ref<ChordsWorkspace>(
   props.arrangingEnabled === false ? 'pick' : loadChordsWorkspace('suggest'),
@@ -268,7 +270,6 @@ const walk = useChordsWalk({
   adoptDetected: () => emit('adoptDetected'),
 })
 
-const walkPos = walk.position
 const walkMeasureTicks = computed(() => {
   const p = project.value
   return p ? measureTicks(p.timeSignature, p.ppq || TAG_ROLL_PPQ) : 1920
@@ -380,18 +381,6 @@ const { availableVoicings, registerOptions, nextRegister, voicingChips, alternat
       useRangeFilter.value ? (prefs.tagRollPathOptimizePrefs.voicingProfile ?? null) : null,
   })
 
-function ghostsFromPlaced(pitches: VoicingPitches, mel: TagRollNote): TagRollGhostNote[] {
-  const parts = project.value?.parts ?? []
-  const colorFor = (name: string, fallback: string) =>
-    parts.find((p) => p.name === name)?.color ?? fallback
-  const base = { startTick: mel.startTick, durationTicks: mel.durationTicks }
-  return [
-    { role: 'tenor', midi: pitches.tenor, ...base, color: colorFor('Tenor', '#c45c26') },
-    { role: 'bari', midi: pitches.bari, ...base, color: colorFor('Bari', '#2f7d4a') },
-    { role: 'bass', midi: pitches.bass, ...base, color: colorFor('Bass', '#5b3d8f') },
-  ]
-}
-
 function ensurePlayer(): PitchTonePlayer {
   if (shared) return shared.ensurePlayer()
   if (!localPlayer) {
@@ -447,57 +436,8 @@ function soundCandidate(c: HarmonizeCandidate): Promise<void> {
   return playMidis([c.midi.bass, c.midi.bari, c.midi.lead, c.midi.tenor])
 }
 
-function clearPreview(): void {
-  emit('update:preview', null)
-  emit('clearGhost')
-}
-
-function publishPreview(): void {
-  if (syncingFromSketch.value) return
-  const chord = selectedChord.value
-  const target = resolveApplyTarget()
-  if (!chord || !target) {
-    clearPreview()
-    return
-  }
-  const mel = melodyNote.value
-  const quality = natureToSketchQuality(chord.id)
-  // Prefer real Sketch span id so the lane can chrome the cell (incl. blank → filled).
-  emit('update:preview', {
-    id: target.spanId ?? `harm:${mel?.id ?? 'span'}:${target.startTick}`,
-    startTick: target.startTick,
-    endTick: target.endTick,
-    rootPc: rootPc.value,
-    quality,
-    baseline: baseline.value,
-    source: 'harmonize',
-  })
-
-  if (applyMode.value === 'stack' && voicing.value && mel) {
-    const pitches = placeVoicingConcert({
-      chord,
-      rootPc: rootPc.value,
-      leadMidi: mel.midi,
-      voicing: voicing.value,
-      register: register.value,
-      clefFamily: project.value?.clefFamily ?? 'ttbb',
-      melodyStaff: melodyPart.value?.midiGroup ?? 'upper',
-    })
-    if (pitches) {
-      emit(
-        'previewGhost',
-        ghostsFromPlaced(pitches, {
-          ...mel,
-          startTick: target.startTick,
-          durationTicks: target.durationTicks,
-        }),
-      )
-      if (workspace.value === 'suggest') pulseSuggestHighlight(target.startTick)
-    } else emit('clearGhost')
-  } else {
-    emit('clearGhost')
-    if (workspace.value === 'suggest') pulseSuggestHighlight(target.startTick)
-  }
+function currentMomentId(): string | null {
+  return walk.position.value.current?.id ?? null
 }
 
 function resolveApplyTarget(): SketchApplyTarget | null {
@@ -522,6 +462,16 @@ function resolveApplyTarget(): SketchApplyTarget | null {
   })
 }
 
+const { clearPreview, publishPreview, restoreSessionDraft, applyAllDrafts, applySessionDraft, resetSessionDraft, resetAllDrafts, requestClose, toggleSessionDraftAudition } = useChordsSessionPanel({
+  syncingFromSketch, selectedChord, resolveApplyTarget, currentMomentId, melodyNote, melodyPart, rootPc, baseline, applyMode, voicing, register, userEdited: sessionUserEdited, project, workspace, preferFlats, rootOffset, chordId, sketchMatchLabel, seededFromDetected, noValidChordMessage, spread, store,
+  emitPreview: (draft) => emit('update:preview', draft),
+  emitGhosts: (ghosts) => emit('previewGhost', ghosts as TagRollGhostNote[]),
+  emitClearGhost: () => emit('clearGhost'),
+  emitDeclared: () => emit('declared'),
+  pulseSuggest: pulseSuggestHighlight,
+  preselectFromSketch: () => preselectFromSketch(),
+})
+
 /** Sketch selection or L/R inspect → Sketch write; otherwise Stack (melody/moment). */
 const preferSketchApplyMode = computed(() => {
   if (store.selectedSketchSpanIds.length > 0) return true
@@ -541,7 +491,7 @@ const draftDirty = computed(() => {
     baseline: baseline.value,
     source: 'harmonize',
   }
-  return previewDraftDirty(draft)
+  return previewDraftDirty(draft) || sessionUserEdited.value
 })
 
 const canApply = computed(() => {
@@ -619,6 +569,7 @@ watch(
 )
 
 function applyCandidateToLocalUi(c: HarmonizeCandidate): void {
+  sessionUserEdited.value = true
   const tonality = project.value?.tonality ?? 0
   rootOffset.value = (((c.rootPc - tonality) % 12) + 12) % 12
   chordId.value = c.natureId
@@ -713,6 +664,7 @@ function commitPassingStackOnly(): boolean {
 }
 
 function onClose(): void {
+  if (!requestClose()) return
   stopHoldHear()
   clearCoachHighlight()
   clearPreview()
@@ -991,6 +943,7 @@ function hearSelectedSuggest(): void {
 }
 
 function selectChordOption(opt: HarmonizeChordOption): void {
+  sessionUserEdited.value = true
   passingFocusNoteId.value = null
   // Allow empty-range / sketch-only charts: inspect or measure target is enough.
   const mel = melodyNote.value
@@ -1047,11 +1000,13 @@ function selectChordOption(opt: HarmonizeChordOption): void {
 
 function selectVoicing(v: string): void {
   if (applyMode.value === 'sketch') return
+  sessionUserEdited.value = true
   voicing.value = v
   publishPreview()
 }
 
 function setRegister(r: VoicingRegister): void {
+  sessionUserEdited.value = true
   register.value = r
   publishPreview()
 }
@@ -1075,6 +1030,9 @@ function onVoicingPointerDown(v: string, e: PointerEvent): void {
 function onReset(): void {
   stopHoldHear()
   passingFocusNoteId.value = null
+  sessionUserEdited.value = false
+  const momentId = currentMomentId()
+  if (momentId) dropChordsSessionDraft(momentId)
   const mel = melodyNote.value
   const b = baseline.value
   if (!b) {
@@ -1165,6 +1123,8 @@ function commitHarmony(): void {
     sketchMatchLabel.value = `${pcName(rootPc.value, preferFlats.value)}${chord.notation || ''}`
     seededFromDetected.value = false
     noValidChordMessage.value = null
+    dropChordsSessionDraft(currentMomentId() ?? '')
+    sessionUserEdited.value = false
     clearPreview()
     emit('declared')
     // No audition on Apply — hold-to-hear already covers preview; playing here
@@ -1192,6 +1152,8 @@ function commitHarmony(): void {
     sketchMatchLabel.value = `${pcName(rootPc.value, preferFlats.value)}${chord.notation || ''}`
     seededFromDetected.value = false
     noValidChordMessage.value = null
+    dropChordsSessionDraft(currentMomentId() ?? '')
+    sessionUserEdited.value = false
     clearPreview()
     emit('declared')
     return
@@ -1227,6 +1189,8 @@ function commitHarmony(): void {
   sketchMatchLabel.value = `${pcName(rootPc.value, preferFlats.value)}${chord.notation || ''}`
   seededFromDetected.value = false
   noValidChordMessage.value = null
+  dropChordsSessionDraft(currentMomentId() ?? '')
+  sessionUserEdited.value = false
   clearPreview()
   emit('declared')
   // No audition on Apply (see sketch path above).
@@ -1479,6 +1443,12 @@ function onSplitSketchAtPlayhead(): void {
 }
 
 function preselectFromSketch(): void {
+  const saved = chordsSessionDraftAt(currentMomentId(), walk.position.value.current?.startTick)
+  if (saved) {
+    restoreSessionDraft(saved)
+    return
+  }
+  sessionUserEdited.value = false
   const mel = melodyNote.value
   const p = project.value
   const target = resolveApplyTarget()
@@ -1661,7 +1631,6 @@ onUnmounted(() => {
 })
 
 defineExpose({
-  /** Cut anything the dock is sounding (another Hear is about to play). */
   stopAudition: stopHoldHear,
   stepSuggest,
   stepVoicing,
@@ -1670,8 +1639,9 @@ defineExpose({
   hearSelectedSuggest,
   runWalk: walk.run,
   getWalkStatus: () => formatWalkDockStatus(walk.position.value, { measureTicks: walkMeasureTicks.value, preferFlats: project.value?.preferFlats ?? false, sounding: walkMarks.value.find((m) => m.kind === 'stack') ?? null }),
-  /** Lane / paint open — force Sketch write depth even if Stack was last used. */
   forceSketchApplyMode: () => setApplyMode('sketch'),
+  requestClose,
+  applyAllDrafts, applySessionDraft, resetSessionDraft, resetAllDrafts, toggleSessionDraftAudition,
 })
 </script>
 
@@ -1815,6 +1785,18 @@ defineExpose({
               @update:model-value="setMelodyFilter"
             />
           </div>
+          <div
+            class="hz-opt"
+            :class="{ on: prefs.tagRollChordWalkHear }"
+            :title="tagRollTip('Briefly sound the chord when you step onto a moment')"
+          >
+            <span>Hear</span>
+            <UiSwitch
+              :model-value="prefs.tagRollChordWalkHear"
+              aria-label="Hear as I walk"
+              @update:model-value="prefs.setTagRollChordWalkHear"
+            />
+          </div>
         </div>
         <div class="hz-more">
           <button
@@ -1849,23 +1831,6 @@ defineExpose({
     </header>
 
     <div class="panel-body">
-      <TagRollChordsWalkStrip
-        :index="walkPos.index"
-        :total="walkPos.total"
-        :current="walkPos.current"
-        :prev="walkPos.prev"
-        :next="walkPos.next"
-        :empty="walkPos.empty"
-        :prefer-flats="preferFlats"
-        :measure-ticks="walkMeasureTicks"
-        :sounding-label="walkMarks.find((m) => m.kind === 'stack')?.label ?? null"
-        :hear="prefs.tagRollChordWalkHear"
-        @step="(d) => walk.stepMoment(d)"
-        @jump="(m) => walk.goTo(m)"
-        @next-empty="walk.nextGap()"
-        @update:hear="prefs.setTagRollChordWalkHear"
-      />
-
       <p v-if="!melodyNote" class="warn">
         Add a {{ melodyPart?.name ?? 'melody' }} note or move the playhead onto one.
         Lead carries the tune until a Melody handoff.
