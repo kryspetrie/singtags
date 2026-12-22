@@ -58,9 +58,11 @@ describe('Chord Walk shortcuts', () => {
     expect(tipByShortcutId('chord-walk-tab')).toMatch(/Tab/)
     expect(tipByShortcutId('entry-back')).toMatch(/Shift\+Tab/)
     expect(tipByShortcutId('chord-walk-shift-tab')).toMatch(/Shift\+Tab/)
-    expect(tipByShortcutId('chord-walk-moment-prev')).toMatch(/Alt\+←/)
-    expect(tipByShortcutId('chord-walk-moment-next')).toMatch(/Alt\+→/)
-    // Stale strip labels that claimed plain ←/→ for moments are gone.
+    expect(tipByShortcutId('chord-walk-moment-prev')).toMatch(/←/)
+    expect(tipByShortcutId('chord-walk-moment-next')).toMatch(/→/)
+    expect(tipByShortcutId('chord-walk-quality')).toMatch(/;/)
+    expect(tipByShortcutId('chord-walk-root')).toMatch(/visible root/)
+    expect(tipByShortcutId('chord-walk-adopt')).toMatch(/\(A\)$/)
     expect(TAG_ROLL_SHORTCUTS.some((s) => s.id === 'harm-prev' || s.id === 'harm-next')).toBe(
       false,
     )

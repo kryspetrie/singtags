@@ -14,10 +14,10 @@ export type MetronomeSoundPair = {
 }
 
 export const METRONOME_SOUND_PAIRS: readonly MetronomeSoundPair[] = [
-  { id: '3000', label: '3000', downFile: '3000-down.wav', upFile: '3000-up.wav' },
-  { id: 'asrx', label: 'ASRX', downFile: 'asrx-down.wav', upFile: 'asrx-up.wav' },
-  { id: 'sp1200', label: 'SP-1200', downFile: 'sp1200-down.wav', upFile: 'sp1200-up.wav' },
-  { id: 'zoom-st', label: 'Zoom ST', downFile: 'zoom-st-down.wav', upFile: 'zoom-st-up.wav' },
+  { id: '3000', label: 'Akai MPC3000', downFile: '3000-down.wav', upFile: '3000-up.wav' },
+  { id: 'asrx', label: 'Ensoniq ASR-X', downFile: 'asrx-down.wav', upFile: 'asrx-up.wav' },
+  { id: 'sp1200', label: 'E-mu SP-1200', downFile: 'sp1200-down.wav', upFile: 'sp1200-up.wav' },
+  { id: 'zoom-st', label: 'Zoom ST-224', downFile: 'zoom-st-down.wav', upFile: 'zoom-st-up.wav' },
 ]
 
 export const DEFAULT_METRONOME_SOUND_ID: MetronomeSoundId = 'sp1200'

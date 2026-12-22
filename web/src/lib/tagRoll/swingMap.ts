@@ -19,7 +19,6 @@ export const TAG_ROLL_SWING_SHUFFLE_AMOUNT = 2 / 3
 
 const STRAIGHT_SPLIT = 0.5
 const TRIPLET_SPLIT = 2 / 3
-const HEAVY_SPLIT = 0.75
 
 export function normalizeSwing(raw: unknown): TagRollSwing {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
@@ -62,8 +61,7 @@ export function swingPairTicks(
 /** Split ratio inside a pair: first-note share of the pair (0.5 = straight). */
 export function swingSplitRatio(swing: Pick<TagRollSwing, 'style' | 'amount'>): number {
   const amount = clamp01(swing.amount)
-  const target = swing.style === 'ratio' ? HEAVY_SPLIT : TRIPLET_SPLIT
-  return STRAIGHT_SPLIT + amount * (target - STRAIGHT_SPLIT)
+  return STRAIGHT_SPLIT + amount * (TRIPLET_SPLIT - STRAIGHT_SPLIT)
 }
 
 /**

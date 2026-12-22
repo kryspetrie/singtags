@@ -48,6 +48,40 @@ describe('tagRoll normalize', () => {
     expect(p.view.scoreSurface).toBe('roll')
     expect(p.soundEngine).toBe('synth')
     expect(p.pitchPipeSoundId).toBe('mellow')
+    expect(p.leadInMeasureEnabled).toBe(false)
+    expect(p.soundEnvelopes.synth.attackSec).toBe(p.soundEnvelope.attackSec)
+  })
+
+  it('defaults missing lead-in measure and round-trips the flag', () => {
+    const p = createEmptyTagRollProject()
+    const legacy = { ...p } as Record<string, unknown>
+    delete legacy.leadInMeasureEnabled
+    expect(normalizeTagRollProject(legacy)!.leadInMeasureEnabled).toBe(false)
+    const on = normalizeTagRollProject({ ...p, leadInMeasureEnabled: true })
+    expect(on!.leadInMeasureEnabled).toBe(true)
+  })
+
+  it('keeps per-engine envelopes and mirrors the active engine', () => {
+    const p = createEmptyTagRollProject()
+    const n = normalizeTagRollProject({
+      ...p,
+      soundEngine: 'samples',
+      soundEnvelopes: {
+        synth: { attackSec: 0.25, decaySec: 0.08, phraseDecaySec: 0.5 },
+        samples: { attackSec: 0.05, decaySec: 0.12, phraseDecaySec: 0.33 },
+        soundfont: { attackSec: 0.05, decaySec: 0.05, phraseDecaySec: 0.45 },
+      },
+    })
+    expect(n!.soundEnvelope.decaySec).toBe(0.12)
+    expect(n!.soundEnvelopes.synth.attackSec).toBe(0.25)
+    const legacy = normalizeTagRollProject({
+      ...p,
+      soundEngine: 'synth',
+      soundEnvelope: { attackSec: 0.2, decaySec: 0.1, phraseDecaySec: 0.7 },
+      soundEnvelopes: undefined,
+    })
+    expect(legacy!.soundEnvelopes.samples.attackSec).toBe(0.2)
+    expect(legacy!.soundEnvelope.phraseDecaySec).toBe(0.7)
   })
 
   it('normalizes clefFamily and defaults missing to ttbb', () => {
@@ -165,6 +199,16 @@ describe('tagRoll normalize', () => {
     expect(n!.notes).toHaveLength(1)
     expect(n!.notes[0]!.lyric).toBe('Hi')
     expect(n!.notes[0]!.midi).toBe(60)
+  })
+
+  it('keeps blowPitchMidi null unless a pay-the-key MIDI is stored', () => {
+    const p = createEmptyTagRollProject()
+    expect(normalizeTagRollProject(JSON.parse(JSON.stringify(p)))!.blowPitchMidi).toBeNull()
+    expect(normalizeTagRollProject({ ...p, blowPitchMidi: null })!.blowPitchMidi).toBeNull()
+    expect(normalizeTagRollProject({ ...p, blowPitchMidi: 0 })!.blowPitchMidi).toBeNull()
+    expect(normalizeTagRollProject({ ...p, blowPitchMidi: 55 })!.blowPitchMidi).toBe(55)
+    expect(normalizeTagRollProject({ ...p, blowPitchMidi: 64 })!.blowPitchMidi).toBe(64)
+    expect(normalizeTagRollProject({ ...p, blowPitchMidi: 65 })!.blowPitchMidi).toBeNull()
   })
 
   it('drops notes for unknown parts', () => {

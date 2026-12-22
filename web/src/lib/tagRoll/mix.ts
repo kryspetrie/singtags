@@ -8,7 +8,7 @@ import type { TagRollPart, TagRollPartMix } from './types'
 export const TAG_ROLL_SKETCH_MIX_ID = 'mix:harmony-sketch'
 /** Virtual mix channel for Detected-lane hole fills (defaults muted). */
 export const TAG_ROLL_DETECTED_MIX_ID = 'mix:harmony-detected'
-/** Virtual mix channel for metronome clicks (shown in mixer only when enabled). */
+/** Virtual mix channel for metronome clicks (always listed in Sound Settings). */
 export const TAG_ROLL_METRONOME_MIX_ID = 'mix:metronome'
 
 /** User-requested defaults: T 60%L, Lead 20%L, Bass 20%R, Bari 60%R. */
@@ -216,12 +216,12 @@ export type MixGainOpts = {
   overall?: number
 }
 
-/** Build {@link MixGainOpts} from Tag Studio mixer prefs. */
+/** Build {@link MixGainOpts} from Tag Studio mixer prefs. Strip ratios always normalize. */
 export function mixGainOptsFromPrefs(prefs: {
-  tagRollMixNormalize: boolean
+  tagRollMixNormalize?: boolean
   tagRollOverallVolume: number
 }): MixGainOpts {
-  return { normalize: prefs.tagRollMixNormalize, overall: prefs.tagRollOverallVolume }
+  return { normalize: true, overall: prefs.tagRollOverallVolume }
 }
 
 /** Peak fader among audible music strips (parts + Sketch + Detected; not metronome). */

@@ -6,9 +6,9 @@
  *
  * Keyboard-first chord pass: ↑↓ chords, [/] inversion, W spread, F/Enter apply,
  * Tab apply + next moment / Shift+Tab previous, H hear, Q next empty.
- * Chords panel only (`chordsPanel`): Alt+←→ step moments (plain ←→ keep note
- * stepping), Shift+←→ measures, +/- root, ;/' quality, D ditto, Ctrl+Enter
- * adopt Detected. Plain `<`/`>` stay with the editor (dotted duration).
+ * Chords panel only (`chordsPanel`): ←→ / Alt+←→ step moments, Shift+←→ measures,
+ * ;/' quality, +/- visible roots, D ditto, A / Ctrl+Enter adopt Detected.
+ * Plain `<`/`>` stay with the editor (dotted duration).
  */
 
 export type ChordWalkAction =
@@ -47,6 +47,14 @@ export type ChordWalkKeyContext = {
   metaKey?: boolean
   /** Key from KeyboardEvent.key */
   key: string
+  /** KeyboardEvent.code — Alt can rewrite `key` on some layouts. */
+  code?: string
+}
+
+function arrowKey(ctx: ChordWalkKeyContext): string {
+  if (ctx.key === 'ArrowLeft' || ctx.key === 'ArrowRight') return ctx.key
+  if (ctx.code === 'ArrowLeft' || ctx.code === 'ArrowRight') return ctx.code
+  return ctx.key
 }
 
 /**
@@ -56,16 +64,17 @@ export function matchChordWalkKey(ctx: ChordWalkKeyContext): ChordWalkAction | n
   if (!ctx.chordWalkActive || ctx.typingTarget) return null
   if (ctx.metaKey) return null
 
-  // Alt+←/→: skip chord moments without writing. Plain ←/→ stay with note nav.
+  // Alt+←/→: skip chord moments without writing.
   if (ctx.altKey) {
     if (ctx.chordsPanel && !ctx.shiftKey && !ctx.ctrlKey) {
-      if (ctx.key === 'ArrowLeft') return 'prevMoment'
-      if (ctx.key === 'ArrowRight') return 'nextMoment'
+      const arrow = arrowKey(ctx)
+      if (arrow === 'ArrowLeft') return 'prevMoment'
+      if (arrow === 'ArrowRight') return 'nextMoment'
     }
     return null
   }
 
-  // Ctrl+Enter: adopt every Detected chord in scope into Sketch (Chords panel).
+  // Ctrl+Enter still adopts; A is the easy Chords-dock binding.
   if (ctx.ctrlKey) {
     return ctx.chordsPanel && ctx.key === 'Enter' ? 'adoptDetected' : null
   }
@@ -78,15 +87,20 @@ export function matchChordWalkKey(ctx: ChordWalkKeyContext): ChordWalkAction | n
   if (ctx.chordsPanel) {
     // Shift+←→ jump measures (silent) — same idea as Sheet view.
     if (ctx.shiftKey) {
-      if (ctx.key === 'ArrowLeft') return 'prevMeasure'
-      if (ctx.key === 'ArrowRight') return 'nextMeasure'
+      const arrow = arrowKey(ctx)
+      if (arrow === 'ArrowLeft') return 'prevMeasure'
+      if (arrow === 'ArrowRight') return 'nextMeasure'
       // Shift+= is '+'. Do not bind Shift+, / Shift+. (`<>`) — those toggle dotted.
       if (ctx.key === '+') return 'rootUp'
     } else {
+      // Plain ←/→ walk which chord moment we are on (same as Alt+←/→).
+      const arrow = arrowKey(ctx)
+      if (arrow === 'ArrowLeft') return 'prevMoment'
+      if (arrow === 'ArrowRight') return 'nextMoment'
       // Root nudge while the dock owns the keyboard (Note Entry is suspended).
       if (ctx.key === '=') return 'rootUp'
       if (ctx.key === '-') return 'rootDown'
-      // Quality cycle — ; / ' do not collide with dotted duration or playhead.
+      // Quality cycle — choosing stays on ; / ' (and ↑/↓ for the list).
       if (ctx.key === ';') return 'prevQuality'
       if (ctx.key === "'") return 'nextQuality'
     }
@@ -117,6 +131,7 @@ export function matchChordWalkKey(ctx: ChordWalkKeyContext): ChordWalkAction | n
   if (k === 'h') return 'hear'
   if (k === 'q') return 'nextEmpty'
   if (ctx.chordsPanel && k === 'd') return 'ditto'
+  if (ctx.chordsPanel && k === 'a') return 'adoptDetected'
   return null
 }
 

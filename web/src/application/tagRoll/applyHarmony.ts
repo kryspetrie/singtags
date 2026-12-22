@@ -11,6 +11,7 @@ export type ApplyHarmonyInput = {
   pitches: HarmonyPitches
   idGen: IdGenerator
   cursorTick?: number
+  durationTicks?: number
 }
 
 export type ApplyHarmonyResult =
@@ -27,6 +28,7 @@ export function applyHarmony(input: ApplyHarmonyInput): ApplyHarmonyResult {
     melody,
     pitches: input.pitches,
     cursorTick: input.cursorTick,
+    durationTicks: input.durationTicks,
     idGen: input.idGen,
   })
   return { ok: true, notes }

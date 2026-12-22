@@ -33,7 +33,6 @@ function mountRow(props: Record<string, unknown> = {}) {
       voicing: '5317',
       showEmpty: false,
       rangeFilterOn: false,
-      tagPreset: false,
       ...props,
     },
   })
@@ -43,41 +42,22 @@ const regLabels = (w: ReturnType<typeof mountRow>) =>
   w.findAll('.reg-row .btn').map((b) => b.text())
 
 describe('TagRollChordsVoicingRow — register buttons', () => {
-  it('shows Closed and Spread, collapses the tag registers behind More', () => {
+  it('shows every register that sounds different from Closed', () => {
     const w = mountRow()
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'More'])
-  })
-
-  it('More reveals Low bass / Low pair / High tenor and Less hides them again', async () => {
-    const w = mountRow()
-    const more = () => w.findAll('.reg-row .btn').find((b) => /More|Less/.test(b.text()))!
-    await more().trigger('click')
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'Low bass', 'Low pair', 'High tenor', 'Less'])
-    expect(more().attributes('aria-expanded')).toBe('true')
-    await more().trigger('click')
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'More'])
+    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'Low bass', 'Low pair', 'High tenor'])
   })
 
   it('never lists a register that sounds the same as Closed / is out of Ranges', () => {
     const w = mountRow({ registerOptions: options({ spread: false, lowPair: false }) })
-    expect(regLabels(w)).toEqual(['Closed', 'More'])
+    expect(regLabels(w)).toEqual(['Closed', 'Low bass', 'High tenor'])
   })
 
-  it('omits More when no tag register is available', () => {
+  it('keeps the active register visible even when it would otherwise be hidden', () => {
     const w = mountRow({
-      registerOptions: options({ lowBass: false, lowPair: false, highTenor: false }),
+      register: 'highTenor',
+      registerOptions: options({ highTenor: false }),
     })
-    expect(regLabels(w)).toEqual(['Closed', 'Spread'])
-  })
-
-  it('always shows the tag registers (and no More) under the Tag preset', () => {
-    const w = mountRow({ tagPreset: true })
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'Low bass', 'Low pair', 'High tenor'])
-  })
-
-  it('keeps the active tag register visible even while collapsed', () => {
-    const w = mountRow({ register: 'highTenor' })
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'High tenor', 'More'])
+    expect(regLabels(w)).toContain('High tenor')
     expect(w.find('.reg-row .btn.on').text()).toBe('High tenor')
   })
 

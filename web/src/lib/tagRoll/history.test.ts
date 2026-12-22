@@ -36,6 +36,20 @@ describe('tagRoll history', () => {
     expect(restored.view.sheetChordOffsetY).toBe(-7)
   })
 
+  it('restores lead-in measure with other playback flags', () => {
+    const p = createEmptyTagRollProject({ title: 'Intro' })
+    p.blowPitchEnabled = true
+    p.leadInMeasureEnabled = true
+    p.metronomeEnabled = true
+    const restored = applyDocumentSnapshot(
+      createEmptyTagRollProject({ title: 'Other' }),
+      captureDocumentSnapshot(p),
+    )
+    expect(restored.blowPitchEnabled).toBe(true)
+    expect(restored.leadInMeasureEnabled).toBe(true)
+    expect(restored.metronomeEnabled).toBe(true)
+  })
+
   it('dedupes identical undo pushes', () => {
     const p = createEmptyTagRollProject()
     const snap = captureDocumentSnapshot(p)

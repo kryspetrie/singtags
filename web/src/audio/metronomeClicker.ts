@@ -1,5 +1,6 @@
 /**
- * Plays metronome click samples (downbeat vs upbeat) through Web Audio.
+ * Plays metronome click samples (downbeat vs other beats) through Web Audio.
+ * Both samples come from the selected device kit.
  */
 import { getSharedAudioContext, resumeAudioContextBestEffort } from './channelSolo'
 import { decodeAudioDataExclusive } from './decodeLock'
@@ -17,6 +18,9 @@ export class MetronomeClicker {
   private loading: Promise<PairBuffers> | null = null
   private enabled = false
   private gain = 0.85
+  private sameSample = false
+  private measureGain = 1
+  private beatGain = 1
 
   constructor(soundId?: string) {
     this.soundId = metronomeSoundPair(soundId).id
@@ -37,6 +41,15 @@ export class MetronomeClicker {
 
   getSoundId(): MetronomeSoundId {
     return this.soundId
+  }
+
+  setSameSample(same: boolean): void {
+    this.sameSample = !!same
+  }
+
+  setAccentGains(measureGain: number, beatGain: number): void {
+    this.measureGain = clampGain(measureGain)
+    this.beatGain = clampGain(beatGain)
   }
 
   setGain(gain: number): void {
@@ -81,28 +94,38 @@ export class MetronomeClicker {
     }
   }
 
-  /** Fire a single click (`downbeat` chooses the sample). */
+  private playBuffers(buffers: PairBuffers, downbeat: boolean): void {
+    const ctx = getSharedAudioContext()
+    const src = ctx.createBufferSource()
+    src.buffer = downbeat || this.sameSample ? buffers.down : buffers.up
+    const g = ctx.createGain()
+    g.gain.value = this.gain * (downbeat ? this.measureGain : this.beatGain)
+    src.connect(g)
+    g.connect(ctx.destination)
+    src.start()
+    src.onended = () => {
+      try {
+        src.disconnect()
+        g.disconnect()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  /** Fire a single click (`downbeat` chooses the sample unless same-sample is on). */
   async click(downbeat: boolean): Promise<void> {
     if (!this.enabled) return
     try {
-      const buffers = await this.loadPair(this.soundId)
+      const cached = this.cache.get(this.soundId)
       const ctx = getSharedAudioContext()
-      await resumeAudioContextBestEffort(ctx)
-      const src = ctx.createBufferSource()
-      src.buffer = downbeat ? buffers.down : buffers.up
-      const g = ctx.createGain()
-      g.gain.value = this.gain
-      src.connect(g)
-      g.connect(ctx.destination)
-      src.start()
-      src.onended = () => {
-        try {
-          src.disconnect()
-          g.disconnect()
-        } catch {
-          /* ignore */
-        }
+      if (cached && ctx.state === 'running') {
+        this.playBuffers(cached, downbeat)
+        return
       }
+      const buffers = await this.loadPair(this.soundId)
+      await resumeAudioContextBestEffort(ctx)
+      this.playBuffers(buffers, downbeat)
     } catch {
       /* missing samples / decode — skip click */
     }
@@ -113,4 +136,9 @@ export class MetronomeClicker {
     this.cache.clear()
     this.loading = null
   }
+}
+
+function clampGain(n: number): number {
+  if (!Number.isFinite(n)) return 1
+  return Math.max(0, Math.min(1, n))
 }

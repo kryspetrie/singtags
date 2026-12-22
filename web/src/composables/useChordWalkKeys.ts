@@ -100,6 +100,7 @@ export function useChordWalkKeys(host: ChordWalkKeysHost) {
       altKey: e.altKey,
       ctrlKey: !!opts?.mod,
       key: e.key,
+      code: e.code,
     })
     if (!walk) return false
     const chords = host.chordsOpen()

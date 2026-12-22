@@ -49,7 +49,6 @@ import {
   TAG_ROLL_CELL_H_KEY,
   TAG_ROLL_CELL_W_KEY,
   TAG_ROLL_CHORDS_LANE_COLLAPSED_KEY,
-  TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY,
   TAG_ROLL_CHORD_WALK_HEAR_KEY,
   TAG_ROLL_COACH_GUIDED_STEP_KEY,
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
@@ -62,6 +61,9 @@ import {
   TAG_ROLL_EXPRESSION_LANE_COLLAPSED_KEY,
   TAG_ROLL_LYRICS_LANE_COLLAPSED_KEY,
   TAG_ROLL_METRONOME_SOUND_KEY,
+  TAG_ROLL_METRONOME_SAME_SAMPLE_KEY,
+  TAG_ROLL_METRONOME_MEASURE_GAIN_KEY,
+  TAG_ROLL_METRONOME_BEAT_GAIN_KEY,
   TAG_ROLL_OVERALL_VOLUME_DEFAULT,
   TAG_ROLL_OVERALL_VOLUME_KEY,
   TAG_ROLL_OVERALL_VOLUME_MAX,
@@ -236,6 +238,13 @@ export const usePreferencesStore = defineStore('preferences', () => {
       return isMetronomeSoundId(raw) ? raw : DEFAULT_METRONOME_SOUND_ID
     })(),
   )
+  const tagRollMetronomeSameSample = ref(loadBool(TAG_ROLL_METRONOME_SAME_SAMPLE_KEY, false))
+  const tagRollMetronomeMeasureGain = ref(
+    Math.min(1, Math.max(0, loadNumber(TAG_ROLL_METRONOME_MEASURE_GAIN_KEY, 1))),
+  )
+  const tagRollMetronomeBeatGain = ref(
+    Math.min(1, Math.max(0, loadNumber(TAG_ROLL_METRONOME_BEAT_GAIN_KEY, 1))),
+  )
   const tagRollMetronomeVolume = ref(
     Math.min(
       TAG_ROLL_METRONOME_VOLUME_MAX,
@@ -267,8 +276,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
   const tagRollCoachGuidedStep = ref(
     loadString(TAG_ROLL_COACH_GUIDED_STEP_KEY, 'home') || 'home',
   )
-  /** After Chord Walk Apply, step to next empty (else next moment). */
-  const tagRollChordWalkAutoAdvance = ref(loadBool(TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY, false))
   const tagRollChordWalkHear = ref(loadBool(TAG_ROLL_CHORD_WALK_HEAR_KEY, true))
   /** Piano-side ensemble Ranges strip (global arranging tool). */
   const tagRollVoicingRangesOpen = ref(loadBool(TAG_ROLL_VOICING_RANGES_OPEN_KEY, false))
@@ -381,6 +388,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollCellW,
     tagRollCellH,
     tagRollMetronomeSound,
+    tagRollMetronomeSameSample,
+    tagRollMetronomeMeasureGain,
+    tagRollMetronomeBeatGain,
     tagRollMetronomeVolume,
     tagRollOverallVolume,
     tagRollMixNormalize,
@@ -390,7 +400,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollNoteEntryDockCollapsed,
     tagRollChordWalkDockCollapsed,
     tagRollCoachGuidedStep,
-    tagRollChordWalkAutoAdvance,
     tagRollChordWalkHear,
     tagRollVoicingRangesOpen,
     tagRollVoicingRangeFilter,
@@ -483,6 +492,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setTagRollBetaFeaturesEnabled,
     setTagRollCellSize,
     setTagRollMetronomeSound,
+    setTagRollMetronomeSameSample,
+    setTagRollMetronomeMeasureGain,
+    setTagRollMetronomeBeatGain,
     setTagRollMetronomeVolume,
     setTagRollOverallVolume,
     setTagRollMixNormalize,
@@ -493,7 +505,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setTagRollNoteEntryDockCollapsed,
     setTagRollChordWalkDockCollapsed,
     setTagRollCoachGuidedStep,
-    setTagRollChordWalkAutoAdvance,
     setTagRollChordWalkHear,
     setTagRollVoicingRangesOpen,
     toggleTagRollVoicingRangesOpen,
@@ -588,6 +599,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollCellW,
     tagRollCellH,
     tagRollMetronomeSound,
+    tagRollMetronomeSameSample,
+    tagRollMetronomeMeasureGain,
+    tagRollMetronomeBeatGain,
     tagRollMetronomeVolume,
     tagRollOverallVolume,
     tagRollMixNormalize,
@@ -597,7 +611,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
     tagRollNoteEntryDockCollapsed,
     tagRollChordWalkDockCollapsed,
     tagRollCoachGuidedStep,
-    tagRollChordWalkAutoAdvance,
     tagRollChordWalkHear,
     tagRollVoicingRangesOpen,
     tagRollVoicingRangeFilter,
@@ -666,6 +679,9 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setTagRollBetaFeaturesEnabled,
     setTagRollCellSize,
     setTagRollMetronomeSound,
+    setTagRollMetronomeSameSample,
+    setTagRollMetronomeMeasureGain,
+    setTagRollMetronomeBeatGain,
     setTagRollMetronomeVolume,
     setTagRollOverallVolume,
     setTagRollMixNormalize,
@@ -676,7 +692,6 @@ export const usePreferencesStore = defineStore('preferences', () => {
     setTagRollNoteEntryDockCollapsed,
     setTagRollChordWalkDockCollapsed,
     setTagRollCoachGuidedStep,
-    setTagRollChordWalkAutoAdvance,
     setTagRollChordWalkHear,
     setTagRollVoicingRangesOpen,
     toggleTagRollVoicingRangesOpen,

@@ -1,6 +1,7 @@
 /**
  * Blow-pitch intro: one measure of centered pitch-pipe tone immediately before
- * the first content measure. Decay (voice release) finishes before notes start.
+ * the first content measure. The tone fades in from silence and fades out before
+ * notes start. The metronome stays silent during this measure.
  */
 import { createAudioBuffer } from '../../audio/audioBufferFactory'
 import { midiToNote, noteToMidi } from '../../audio/pianoSamples'
@@ -14,13 +15,18 @@ import { bpmAtTick, measureTicks, secondsAtTick, ticksToSecondsAtBpm } from './t
 import type { TagRollProject } from './types'
 import { TAG_ROLL_DEFAULT_BPM, TAG_ROLL_PPQ } from './types'
 
-function firstContentTick(project: TagRollProject): number {
+export function firstContentTick(project: TagRollProject): number {
   if (!project.notes.length) return 0
   let min = Infinity
   for (const n of project.notes) min = Math.min(min, n.startTick)
   if (!Number.isFinite(min)) return 0
   return measureStartTick(min, project.timeSignature, project.ppq || TAG_ROLL_PPQ)
 }
+
+/** Minimum swell into the blown pitch, so the tone does not start at full level. */
+export const BLOW_PITCH_FADE_IN_SEC = 0.4
+/** Minimum fade out of the blown pitch, so the tone does not cut off. */
+export const BLOW_PITCH_FADE_OUT_SEC = 0.55
 
 export type BlowPitchPlan = {
   /** MIDI tonic in the pay-the-key range. */
@@ -31,7 +37,9 @@ export type BlowPitchPlan = {
   /** Wall-clock length of one measure at the content-start tempo. */
   measureSec: number
   measureTicks: number
-  /** Pitch-pipe release; decay completes by the end of the pitch measure. */
+  /** Fade in from silence at the start of the pitch measure. */
+  attackSec: number
+  /** Fade out; decay completes by the end of the pitch measure. */
   releaseSec: number
   /** Sustain before release starts (`measureSec - releaseSec`, floored by attack). */
   holdSec: number
@@ -100,12 +108,25 @@ export function planBlowPitch(project: TagRollProject): BlowPitchPlan | null {
   }
   if (!(measureSec > 0.05)) return null
 
-  const releaseSec = Math.min(voice.releaseSec, measureSec * 0.85)
-  const attackSec = Math.min(voice.attackSec, measureSec * 0.25)
+  const attackSec = Math.min(
+    Math.max(voice.attackSec, BLOW_PITCH_FADE_IN_SEC),
+    measureSec * 0.35,
+  )
+  const releaseSec = Math.min(
+    Math.max(voice.releaseSec, BLOW_PITCH_FADE_OUT_SEC),
+    measureSec * 0.45,
+  )
   const holdSec = Math.max(attackSec, measureSec - releaseSec)
   if (holdSec + releaseSec > measureSec + 1e-6) return null
 
-  const midi = tonicMidiForPitchClass(project.tonality)
+  const override =
+    project.blowPitchMidi != null && Number.isFinite(project.blowPitchMidi)
+      ? Math.round(project.blowPitchMidi)
+      : null
+  const midi =
+    override != null
+      ? Math.min(noteToMidi(PAY_KEY_MAX_NOTE), Math.max(noteToMidi(PAY_KEY_MIN_NOTE), override))
+      : tonicMidiForPitchClass(project.tonality)
   return {
     midi,
     noteName: midiToNote(midi),
@@ -113,6 +134,7 @@ export function planBlowPitch(project: TagRollProject): BlowPitchPlan | null {
     voice,
     measureSec,
     measureTicks: mt,
+    attackSec,
     releaseSec,
     holdSec,
     contentStartTick,
@@ -127,18 +149,19 @@ export function shouldBlowPitchOnPlay(
 ): boolean {
   const plan = planBlowPitch(project)
   if (!plan) return false
-  return fromTick <= plan.contentStartTick
+  // Only when starting from the beginning of the song (not mid-piece).
+  return fromTick <= 0
 }
 
 /**
  * Offline stereo render of one blow-pitch measure (equal L/R, pitch-pipe voice).
- * Decay reaches silence by `measureSec`.
+ * The tone fades in from silence and reaches silence by `measureSec`.
  */
 export async function renderBlowPitchBufferAsync(
   plan: BlowPitchPlan,
   sampleRate: number,
 ): Promise<AudioBuffer> {
-  const { voice, midi, measureSec, holdSec, releaseSec } = plan
+  const { voice, midi, measureSec, holdSec, releaseSec, attackSec } = plan
   const length = Math.max(1, Math.ceil(measureSec * sampleRate))
   const offline = new OfflineAudioContext(2, length, sampleRate)
   const overall = offline.createGain()
@@ -157,7 +180,7 @@ export async function renderBlowPitchBufferAsync(
   }
 
   const freq = 440 * 2 ** ((midi - 69) / 12)
-  const attack = Math.min(voice.attackSec, holdSec * 0.9)
+  const attack = Math.min(attackSec, holdSec * 0.9)
   const stopAt = Math.min(measureSec, holdSec + releaseSec)
 
   for (const partial of voice.partials) {

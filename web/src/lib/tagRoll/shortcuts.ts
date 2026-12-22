@@ -148,9 +148,9 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
     group: 'transport',
   },
   // Chord Walk mirrors Note Entry: Tab/Shift+Tab step the pass, ↑↓ change the
-  // current item, Shift+←→ jump measures. Plain ←→ stay with note/slot nav so
-  // moment skip uses Alt+←→ (Chords dock). Shared letters (H, [/], Enter, +/-)
-  // are owned by Chord Walk while the Chords dock / walk is active.
+  // current item, Shift+←→ jump measures. Plain ←→ (and Alt+←→) walk moments
+  // without writing. Shared letters (H, [/], Enter, +/-) are owned by Chord Walk
+  // while the Chords dock / walk is active.
   {
     id: 'chord-walk-up',
     keys: '↑',
@@ -201,14 +201,14 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   },
   {
     id: 'chord-walk-moment-prev',
-    keys: 'Alt+←',
-    label: 'Chord Walk: previous moment, no write (plain ← still moves notes / Entry slots)',
+    keys: '← / Alt+←',
+    label: 'Chord Walk: previous moment, no write',
     group: 'harmonize',
   },
   {
     id: 'chord-walk-moment-next',
-    keys: 'Alt+→',
-    label: 'Chord Walk: next moment, no write (plain → still moves notes / Entry slots)',
+    keys: '→ / Alt+→',
+    label: 'Chord Walk: next moment, no write',
     group: 'harmonize',
   },
   {
@@ -226,13 +226,13 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   {
     id: 'chord-walk-root',
     keys: '+ / −',
-    label: 'Chord Walk: root up / down a semitone (same keys as Entry accidental)',
+    label: 'Chord Walk: next / previous visible root (Chromatic stays out while collapsed)',
     group: 'harmonize',
   },
   {
     id: 'chord-walk-quality',
     keys: "; / '",
-    label: 'Chord Walk: previous / next chord quality',
+    label: 'Chord Walk: previous / next chord quality (same root)',
     group: 'harmonize',
   },
   {
@@ -243,8 +243,8 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   },
   {
     id: 'chord-walk-adopt',
-    keys: 'Ctrl+Enter',
-    label: 'Chord Walk: adopt all Detected in scope',
+    keys: 'A',
+    label: 'Chord Walk: Lock All — write every Detected chord in scope into Sketch (Ctrl+Enter also works)',
     group: 'harmonize',
   },
   {
@@ -313,7 +313,7 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   {
     id: 'melody-pass',
     keys: 'Roles',
-    label: 'Melody part + Strong/Passing (toolbar Roles; sheet outlines the tune)',
+    label: 'Melody part + Strong/Passing (media-bar Melody; sheet outlines the tune)',
     group: 'edit',
   },
   {
@@ -361,7 +361,7 @@ export const TAG_ROLL_SHORTCUTS: readonly TagRollShortcut[] = [
   { id: 'part-cycle', keys: 'C', label: 'Cycle to next part (Clear role in Roles mode)', group: 'parts' },
   { id: 'part-custom', keys: 'Parts…', label: 'Assign keys for extra parts', group: 'parts' },
   { id: 'harmonize', keys: 'M', label: 'Open Chords (Melody part in Roles mode)', group: 'harmonize' },
-  { id: 'roles', keys: 'Melody', label: 'Hand the melody to another part (toolbar)', group: 'harmonize' },
+  { id: 'roles', keys: 'Melody', label: 'Hand the melody to another part (media bar)', group: 'harmonize' },
   { id: 'assign-roles-melody', keys: 'M', label: 'Set Melody part (Roles mode)', group: 'harmonize' },
   { id: 'shortcuts', keys: '?', label: 'Show keyboard shortcuts', group: 'nav' },
   { id: 'zoom-time', keys: 'Scroll', label: 'Zoom time', group: 'nav' },

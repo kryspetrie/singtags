@@ -26,6 +26,7 @@ import { focusPartGhosts } from './partGhosts'
 import { listAuthoredTieLinks } from './noteTies'
 import { easeInOutCosine, listPortamentoLinks } from './portamento'
 import { melodyPartAtTick, strokeMelodyPassLinks } from './melodyPass'
+import { noteHiddenByChordPreview } from './previewHiddenNotes'
 import { isTupletMemberNote } from './tupletContainers'
 import { paintTupletBands } from './tupletChrome'
 
@@ -283,18 +284,9 @@ export function paintPianoRoll(args: PaintPianoRollArgs): void {
     }
   }
 
-  for (const g of ghostNotes ?? []) {
-    if (g.overlay) continue
-    const r = noteRect(g)
-    if (r.x + r.w < 0 || r.x > cssW || r.y + r.h < 0 || r.y > cssH) continue
-    ctx.globalAlpha = 0.38
-    ctx.fillStyle = g.color || accent
-    ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2)
-    ctx.globalAlpha = 1
-  }
-
   // Other-part reference ghosts when "Current only" is on (dashed).
   for (const g of focusPartGhosts(project)) {
+    if (noteHiddenByChordPreview(g, ghostNotes, project)) continue
     const r = noteRect(g)
     if (r.x + r.w < 0 || r.x > cssW || r.y + r.h < 0 || r.y > cssH) continue
     ctx.globalAlpha = 0.2
@@ -327,6 +319,7 @@ export function paintPianoRoll(args: PaintPianoRollArgs): void {
   const drawn: DrawnNote[] = []
   const visibleNotes = project.notes.filter((n) => {
     if (focusActive && !!activePartId && n.partId !== activePartId) return false
+    if (noteHiddenByChordPreview(n, ghostNotes, project)) return false
     return true
   })
   for (const n of sortNotesForOverlapPaint(visibleNotes, {
@@ -378,10 +371,14 @@ export function paintPianoRoll(args: PaintPianoRollArgs): void {
   }
 
   for (const g of ghostNotes ?? []) {
-    if (!g.overlay) continue
     const r = noteRect(g)
-    ctx.globalAlpha = 0.82; ctx.fillStyle = ctx.strokeStyle = g.color || accent; ctx.lineWidth = 1.5
-    ctx.fillRect(r.x + 2, r.y + 2, Math.max(1, r.w - 4), Math.max(1, r.h - 4)); ctx.globalAlpha = 1; ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1)
+    if (r.x + r.w < 0 || r.x > cssW || r.y + r.h < 0 || r.y > cssH) continue
+    ctx.globalAlpha = g.overlay ? 0.82 : 0.88
+    ctx.fillStyle = ctx.strokeStyle = g.color || accent
+    ctx.lineWidth = 1.5
+    ctx.fillRect(r.x + 2, r.y + 2, Math.max(1, r.w - 4), Math.max(1, r.h - 4))
+    ctx.globalAlpha = 1
+    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1)
   }
 
   // 2) Role / melody chrome — left-edge stripes on every note.
@@ -423,6 +420,12 @@ export function paintPianoRoll(args: PaintPianoRollArgs): void {
 
   // Authored ties — soft bridge under the abutting note pair.
   for (const link of listAuthoredTieLinks(project.notes)) {
+    if (
+      noteHiddenByChordPreview(link.from, ghostNotes, project) ||
+      noteHiddenByChordPreview(link.to, ghostNotes, project)
+    ) {
+      continue
+    }
     const faded =
       focusActive && !!activePartId && link.from.partId !== activePartId
     const part = project.parts.find((p) => p.id === link.from.partId)
@@ -449,6 +452,12 @@ export function paintPianoRoll(args: PaintPianoRollArgs): void {
 
   // Portamento overlays — ease-in-out curves across each same-part overlap.
   for (const link of listPortamentoLinks(project.notes)) {
+    if (
+      noteHiddenByChordPreview(link.from, ghostNotes, project) ||
+      noteHiddenByChordPreview(link.to, ghostNotes, project)
+    ) {
+      continue
+    }
     const faded =
       focusActive && !!activePartId && link.to.partId !== activePartId
     const part = project.parts.find((p) => p.id === link.to.partId)

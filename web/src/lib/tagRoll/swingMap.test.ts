@@ -32,6 +32,12 @@ describe('swingMap', () => {
     expect(swingPairTicks('sixteenth', ts)).toBe(TAG_ROLL_PPQ / 2)
   })
 
+  it('amount is the only swing strength; stored style does not change the split', () => {
+    const shuffle = swing({ enabled: true, style: 'triplet', amount: 1, unit: 'eighth' })
+    const heavy = swing({ enabled: true, style: 'ratio', amount: 1, unit: 'eighth' })
+    expect(swingSplitRatio(heavy)).toBeCloseTo(swingSplitRatio(shuffle), 6)
+  })
+
   it('full triplet shuffle places the offbeat at 2/3 of the pair', () => {
     const s = swing({ enabled: true, style: 'triplet', amount: 1, unit: 'eighth' })
     expect(swingSplitRatio(s)).toBeCloseTo(2 / 3, 6)

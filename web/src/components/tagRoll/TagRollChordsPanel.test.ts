@@ -112,11 +112,18 @@ describe('TagRollChordsPanel (integration)', () => {
     expect(activeReg(w)).toBe('Spread')
   })
 
-  it('Tag preset shows the tag registers without pressing More', async () => {
-    const { w, prefs } = await setup()
-    prefs.setTagRollPathOptimizePrefs({ voicingProfile: { presetId: 'tag' } as never })
+  it('lists every distinct register for the picked chord', async () => {
+    const { w } = await setup()
     await pickFirstChord(w)
     expect(regLabels(w)).toEqual(['Closed', 'Spread', 'Low bass', 'Low pair', 'High tenor'])
+  })
+
+  it('styles Alternates as a regular button', async () => {
+    const { w } = await setup()
+    const alt = w.findAll('button').find((b) => b.text() === 'Alternates')
+    expect(alt).toBeTruthy()
+    expect(alt!.classes()).toContain('btn')
+    expect(alt!.classes()).not.toContain('ghost')
   })
 
   it('marks the locked Sketch chord on the walk list', async () => {
@@ -250,11 +257,4 @@ describe('TagRollChordsPanel (integration)', () => {
     wrapper = null
   })
 
-  it('without the Tag preset the tag registers stay behind More', async () => {
-    const { w } = await setup()
-    await pickFirstChord(w)
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'More'])
-    await w.findAll('.reg-row .btn').find((b) => b.text() === 'More')!.trigger('click')
-    expect(regLabels(w)).toEqual(['Closed', 'Spread', 'Low bass', 'Low pair', 'High tenor', 'Less'])
-  })
 })

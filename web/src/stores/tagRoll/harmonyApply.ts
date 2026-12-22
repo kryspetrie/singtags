@@ -202,16 +202,20 @@ export function createTagRollHarmonyApplyActions(deps: StoreDeps) {
     if (!melody) return
     const startTick = opts.window?.startTick ?? melody.startTick
     const durationTicks = opts.window?.durationTicks ?? melody.durationTicks
+    const writeEnd = startTick + durationTicks
     const existing =
       (opts.spanId
         ? (p.harmonySketch ?? []).find((s: any) => s.id === opts.spanId)
         : null) ?? sketchSpanAtTick(p.harmonySketch ?? [], startTick)
+    const carve =
+      !!existing?.locked &&
+      (existing.startTick < startTick || existing.endTick > writeEnd)
     const patch = sketchPatchFromMelodyNote({
       melodyStartTick: startTick,
       melodyDurationTicks: durationTicks,
       rootPc: opts.rootPc,
       quality: opts.quality,
-      id: existing?.id,
+      id: carve ? undefined : existing?.id,
     })
     declareHarmonySpan({
       startTick: patch.startTick,
@@ -220,9 +224,15 @@ export function createTagRollHarmonyApplyActions(deps: StoreDeps) {
       quality: patch.quality,
       id: patch.id,
       windowKind: opts.window ? 'freeSpan' : 'melodyNote',
+      carve,
       alsoRealize:
         opts.mode === 'chord+stack' && opts.pitches
-          ? { melodyNoteId: opts.melodyNoteId, pitches: opts.pitches }
+          ? {
+              melodyNoteId: opts.melodyNoteId,
+              pitches: opts.pitches,
+              cursorTick: startTick,
+              durationTicks,
+            }
           : undefined,
     })
   }

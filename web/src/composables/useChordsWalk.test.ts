@@ -24,6 +24,8 @@ function setup(opts: {
   busy?: boolean
   /** Reseed the pick after goTo clears it (what the panel's watcher does). */
   reseedPickOnClear?: boolean
+  melodyFilter?: boolean
+  leadMidi?: number
   primaryOptions?: { rootPc: number; rootOffset: number; chordId: string }[]
 }) {
   const notes = (opts.starts ?? [0, 480, 960, 1920, 2400]).map((s, i) => ({
@@ -86,8 +88,8 @@ function setup(opts: {
     detected: () => (opts.detected ?? []) as never,
     editTick: () => state.inspect?.startTick ?? state.playhead,
     melodyNotes: () => notes as never,
-    leadMidi: () => 60,
-    melodyFilter: () => false,
+    leadMidi: () => opts.leadMidi ?? 60,
+    melodyFilter: () => opts.melodyFilter ?? false,
     picked: () => state.picked,
     tonality: () => 0,
     hasApplyTarget: () => true,
@@ -151,7 +153,8 @@ describe('useChordsWalk', () => {
     expect(commit).toHaveBeenCalled()
     expect(state.current.harmonySketch[0]!.id).toBe('d1')
     expect(walk.moments.value[0]).toMatchObject({ id: 'd1', kind: 'sketch' })
-    expect(state.playhead).toBe(960)
+    // Unwritten Detected remainder on the same hold stays the next moment.
+    expect(state.playhead).toBe(480)
   })
 
   it('Shift+Tab / ← (stepMoment back) never writes', () => {
@@ -199,6 +202,57 @@ describe('useChordsWalk', () => {
     expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ rootPc: 0, chordId: 'seventh' }))
   })
 
+  it('skips roots with no melody-valid chord when the melody filter is on', () => {
+    const { walk, state, select } = setup({ melodyFilter: true, leadMidi: 60 })
+    // F# dim contains Lead C; G has no catalogue chord that does.
+    state.picked = { rootPc: 6, rootOffset: 6, chordId: 'dim' }
+    expect(walk.nudgeRoot(1)).toBe(true)
+    const next = select.mock.calls.at(-1)![0] as { rootPc: number; chordId: string }
+    expect(next.rootPc).toBe(8)
+    expect(next.rootPc).not.toBe(7)
+  })
+
+  it('keeps the quality only when the new root still contains the melody', () => {
+    const { walk, state, select } = setup({ melodyFilter: true, leadMidi: 60 })
+    state.picked = { rootPc: 0, rootOffset: 0, chordId: 'major' }
+    expect(walk.nudgeRoot(1)).toBe(true)
+    // C# major does not contain C; C#maj7 does.
+    expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ rootPc: 1, chordId: 'maj7' }))
+  })
+
+  it('does not cycle onto chromatic roots while More is collapsed', () => {
+    const visible = [
+      { rootPc: 0, rootOffset: 0, chordId: 'major' },
+      { rootPc: 2, rootOffset: 2, chordId: 'minor' },
+      { rootPc: 7, rootOffset: 7, chordId: 'seventh' },
+    ]
+    const { walk, state, select } = setup({
+      melodyFilter: true,
+      leadMidi: 60,
+      primaryOptions: visible,
+    })
+    state.picked = { rootPc: 0, rootOffset: 0, chordId: 'major' }
+    expect(walk.nudgeRoot(1)).toBe(true)
+    expect(select).toHaveBeenLastCalledWith(visible[1])
+    expect((select.mock.calls.at(-1)![0] as { rootPc: number }).rootPc).not.toBe(1)
+  })
+
+  it('from a hidden chromatic root, + steps onto the next visible root', () => {
+    const visible = [
+      { rootPc: 0, rootOffset: 0, chordId: 'major' },
+      { rootPc: 5, rootOffset: 5, chordId: 'major' },
+      { rootPc: 7, rootOffset: 7, chordId: 'seventh' },
+    ]
+    const { walk, state, select } = setup({
+      melodyFilter: true,
+      leadMidi: 60,
+      primaryOptions: visible,
+    })
+    state.picked = { rootPc: 6, rootOffset: 6, chordId: 'half-dim' }
+    expect(walk.nudgeRoot(1)).toBe(true)
+    expect(select).toHaveBeenLastCalledWith(visible[2])
+  })
+
   it('Shift+arrow measures jump silently to the next / previous measure', () => {
     const { walk, state, hear } = setup({})
     walk.goTo(walk.moments.value[0]!)
@@ -207,6 +261,20 @@ describe('useChordsWalk', () => {
     expect(walk.stepMeasure(-1)).toBe(true)
     expect(state.playhead).toBe(0)
     expect(hear).not.toHaveBeenCalled()
+  })
+
+  it('Shift+arrow and Alt steps land on the next bar of a held Detected chord', () => {
+    const held = setup({
+      starts: [0],
+      detected: [{ id: 'd1', startTick: 0, endTick: 3840, rootPc: 0, quality: 'major' }],
+    })
+    expect(held.walk.moments.value.map((m) => m.startTick)).toEqual([0, 1920])
+    held.walk.goTo(held.walk.moments.value[0]!)
+    expect(held.walk.stepMeasure(1)).toBe(true)
+    expect(held.state.playhead).toBe(1920)
+    expect(held.walk.stepMoment(1)).toBe(false)
+    expect(held.walk.stepMoment(-1)).toBe(true)
+    expect(held.state.playhead).toBe(0)
   })
 
   it('Q jumps to the next moment without a Sketch chord', () => {
@@ -322,12 +390,6 @@ describe('useChordsWalk — cycling and routing', () => {
     expect(next.chordId).not.toBe('seventh')
     expect(walk.cycleQuality(-1)).toBe(true) // and back again
     expect((select.mock.calls[1]![0] as { chordId: string }).chordId).toBe('seventh')
-  })
-
-  it('advanceAfterApply moves on from where the write landed', () => {
-    const { walk, state } = setup({})
-    walk.advanceAfterApply({ tick: 480, id: null })
-    expect(state.playhead).toBe(960)
   })
 
   it('run() routes each keymap action and reports whether it handled it', () => {

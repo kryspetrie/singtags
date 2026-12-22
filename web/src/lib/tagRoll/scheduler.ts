@@ -45,7 +45,7 @@ import type {
   TagRollTimeSignature,
 } from './types'
 import { TAG_ROLL_DEFAULT_BPM, TAG_ROLL_DEFAULT_TIME_SIGNATURE, TAG_ROLL_PPQ } from './types'
-import { beatsCrossed, subdivisionsCrossed } from './metronomeBeats'
+import { beatsCrossed, metronomeClickAdvanceTicks, subdivisionsCrossed } from './metronomeBeats'
 import { type HarmonySketchSpan } from './harmonySketch'
 import { sketchHearMidis, sketchHearVoicing, optimizeSketchHearPath } from './sketchHearVoicing'
 import type { VoicingPitches } from '../../domain/arranging/chords/chords'
@@ -95,8 +95,6 @@ export function createTagRollScheduler(opts: {
   getSoundEnvelope?: () => TagRollSoundEnvelope
   getTimeSignature?: () => TagRollTimeSignature
   getSwing?: () => TagRollSwing
-  /** When true with swing, click swing-unit subdivisions instead of beats only. */
-  getMetronomeSwing?: () => boolean
   /** When true, fire {@link onMetronomeBeat} for each crossed beat. */
   getMetronomeEnabled?: () => boolean
   onMetronomeBeat?: (hit: { tick: number; downbeat: boolean }) => void
@@ -143,6 +141,7 @@ export function createTagRollScheduler(opts: {
   /** detected span id -> voice keys */
   const detectActive = new Map<string, string[]>()
   const detectScheduled = new Set<string>()
+  const firedMetronome = new Set<number>()
   /** Last sketch/detect stab voicing for VL-aware inversions. */
   let lastSketchVoicing: VoicingPitches | null = null
   let lastDetectVoicing: VoicingPitches | null = null
@@ -256,13 +255,17 @@ export function createTagRollScheduler(opts: {
     if (!opts.getMetronomeEnabled?.() || !opts.onMetronomeBeat) return
     const ts = timeSignature()
     const sw = swing()
-    const useSwingSubs =
-      !!opts.getMetronomeSwing?.() && sw.enabled && sw.amount > 0
+    const useSwingSubs = sw.enabled && sw.amount > 0
     const from = optsPrime?.includeStart ? fromTick - 0.75 : fromTick
     const hits = useSwingSubs
       ? subdivisionsCrossed(from, toTick, swingUnitTicks(sw.unit, ts), ts)
       : beatsCrossed(from, toTick, ts)
-    for (const h of hits) opts.onMetronomeBeat({ tick: h.tick, downbeat: h.downbeat })
+    for (const h of hits) {
+      const key = Math.round(h.tick)
+      if (firedMetronome.has(key)) continue
+      firedMetronome.add(key)
+      opts.onMetronomeBeat({ tick: h.tick, downbeat: h.downbeat })
+    }
   }
 
   function phraseRelease(): number {
@@ -656,7 +659,7 @@ export function createTagRollScheduler(opts: {
 
     playhead = next
     opts.onPlayhead(Math.floor(playhead))
-    fireMetronome(prev, next)
+    fireMetronome(prev, next + metronomeClickAdvanceTicks(bpm))
 
     const naturalEnd = playbackEndTick(opts.getNotes(), opts.getLengthTicks(), {
       sketchSpans: opts.getHarmonySketch?.() ?? null,
@@ -692,6 +695,7 @@ export function createTagRollScheduler(opts: {
     lastPerf = performance.now()
     fermata = null
     passedFermatas.clear()
+    firedMetronome.clear()
     const notes = opts.getNotes()
     for (const e of expressions()) {
       if (e.kind !== 'fermata') continue

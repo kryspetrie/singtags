@@ -27,7 +27,6 @@ const meta = {
     voicing: '5317',
     showEmpty: false,
     rangeFilterOn: false,
-    tagPreset: false,
   },
 } satisfies Meta<typeof TagRollChordsVoicingRow>
 
@@ -38,10 +37,6 @@ export const Default: Story = {}
 
 export const HighTenorTag: Story = {
   args: { register: 'highTenor' },
-}
-
-export const TagPreset: Story = {
-  args: { tagPreset: true },
 }
 
 export const SketchMode: Story = {

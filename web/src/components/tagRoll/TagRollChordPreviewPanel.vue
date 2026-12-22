@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Floating chord-stack preview at the piano-roll playhead.
- * Drag the header; close with ✕, Close, or Esc (editor).
+ * Floating Stack window at the piano-roll playhead.
+ * Drag the header; close with ✕ or Esc (editor).
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { ChordAnalysisSegment } from '../../domain/arranging/chordAnalysisBar'
@@ -64,8 +64,21 @@ function clampPos(x: number, y: number): { x: number; y: number } {
   }
 }
 
-function placeDefaultLeft(): void {
-  pos.value = clampPos(PANEL_MARGIN + 12, 84)
+/** Lower-right of the piano-roll column (`.roll-col`), else lower-right of the viewport. */
+function placeDefaultLowerRight(): void {
+  const el = panelRef.value
+  const w = el?.offsetWidth || PANEL_W
+  const h = el?.offsetHeight || 280
+  const roll = document.querySelector('.tr-ed .roll-col') as HTMLElement | null
+  if (roll) {
+    const r = roll.getBoundingClientRect()
+    pos.value = clampPos(r.right - w - PANEL_MARGIN, r.bottom - h - PANEL_MARGIN)
+  } else {
+    pos.value = clampPos(
+      window.innerWidth - w - PANEL_MARGIN,
+      window.innerHeight - h - PANEL_MARGIN,
+    )
+  }
   positioned.value = true
 }
 
@@ -103,8 +116,10 @@ function onDragPointerUp(e: PointerEvent): void {
 }
 
 function onWinResize(): void {
-  if (!positioned.value) return
-  pos.value = clampPos(pos.value.x, pos.value.y)
+  // Window size change forgets a dragged spot and re-anchors lower-right.
+  positioned.value = false
+  if (!props.open) return
+  void nextTick(() => placeDefaultLowerRight())
 }
 
 async function paintScore(): Promise<void> {
@@ -127,10 +142,11 @@ watch(
   async (open) => {
     if (!open) return
     await nextTick()
-    if (!positioned.value) placeDefaultLeft()
+    if (!positioned.value) placeDefaultLowerRight()
     else pos.value = clampPos(pos.value.x, pos.value.y)
     await paintScore()
   },
+  { immediate: true },
 )
 
 watch(
@@ -142,7 +158,6 @@ watch(
 
 onMounted(() => {
   window.addEventListener('resize', onWinResize)
-  if (props.open) void paintScore()
 })
 
 onUnmounted(() => {
@@ -157,7 +172,7 @@ onUnmounted(() => {
       ref="panelRef"
       class="tr-chord-preview"
       role="complementary"
-      aria-label="Chord preview"
+      aria-label="Stack"
       aria-modal="false"
       :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
     >
@@ -169,27 +184,16 @@ onUnmounted(() => {
         @pointerup="onDragPointerUp"
         @pointercancel="onDragPointerUp"
       >
-        <h2 class="title">Chord preview</h2>
-        <div class="head-actions">
-          <button
-            type="button"
-            class="btn ghost"
-            aria-label="Close"
-            :title="tagRollTip('Close', 'Esc')"
-            @click="emit('close')"
-          >
-            Close
-          </button>
-          <button
-            type="button"
-            class="btn ghost x"
-            :aria-label="tagRollTip('Close', 'Esc')"
-            :title="tagRollTip('Close', 'Esc')"
-            @click="emit('close')"
-          >
-            ✕
-          </button>
-        </div>
+        <h2 class="title">Stack</h2>
+        <button
+          type="button"
+          class="btn ghost x"
+          :aria-label="tagRollTip('Close', 'Esc')"
+          :title="tagRollTip('Close', 'Esc')"
+          @click="emit('close')"
+        >
+          ✕
+        </button>
       </header>
 
       <p class="chord-name">
@@ -244,11 +248,6 @@ onUnmounted(() => {
 }
 .head:active {
   cursor: grabbing;
-}
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
 }
 .title {
   margin: 0;
@@ -323,6 +322,8 @@ onUnmounted(() => {
 .score {
   min-height: 9rem;
   overflow: hidden;
+  background: #fff;
+  border-radius: 6px;
 }
 .score :deep(svg) {
   display: block;

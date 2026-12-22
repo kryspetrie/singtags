@@ -157,6 +157,9 @@ export function migrateLegacyTagStudioLabsKeys(): void {
 }
 
 export const TAG_ROLL_METRONOME_SOUND_KEY = 'singtags.labs.tagRoll.metronomeSound.v1'
+export const TAG_ROLL_METRONOME_SAME_SAMPLE_KEY = 'singtags.labs.tagRoll.metronomeSameSample.v1'
+export const TAG_ROLL_METRONOME_MEASURE_GAIN_KEY = 'singtags.labs.tagRoll.metronomeMeasureGain.v1'
+export const TAG_ROLL_METRONOME_BEAT_GAIN_KEY = 'singtags.labs.tagRoll.metronomeBeatGain.v1'
 export const TAG_ROLL_METRONOME_VOLUME_KEY = 'singtags.labs.tagRoll.metronomeVolume.v1'
 /** Tag Studio mixer Overall Volume fader (0…max; soft-knee above unity). */
 export const TAG_ROLL_OVERALL_VOLUME_KEY = 'singtags.labs.tagRoll.overallVolume.v1'
@@ -170,7 +173,6 @@ export const TAG_ROLL_NOTE_ENTRY_DOCK_COLLAPSED_KEY = 'singtags.labs.tagRoll.not
 export const TAG_ROLL_CHORD_WALK_DOCK_COLLAPSED_KEY = 'singtags.labs.tagRoll.chordWalkDockCollapsed.v1'
 export const TAG_ROLL_COACH_LANE_COLLAPSED_KEY = 'singtags.labs.tagRoll.coachLaneCollapsed.v1'
 export const TAG_ROLL_COACH_GUIDED_STEP_KEY = 'singtags.labs.tagRoll.coachGuidedStep.v1'
-export const TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY = 'singtags.labs.tagRoll.chordWalkAutoAdvance.v1'
 /** Brief hear on arrival while stepping chord moments in the Chords dock (default on). */
 export const TAG_ROLL_CHORD_WALK_HEAR_KEY = 'singtags.labs.tagRoll.chordWalkHear.v1'
 export const TAG_ROLL_VOICING_RANGES_OPEN_KEY = 'singtags.labs.tagRoll.voicingRangesOpen.v1'

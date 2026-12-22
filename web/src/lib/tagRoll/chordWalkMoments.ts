@@ -53,10 +53,59 @@ function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: number): b
   return aStart < bEnd && bStart < aEnd
 }
 
+/** Ranges of [start, end) that locked Sketch does not already own. */
+function uncoveredPieces(
+  start: number,
+  end: number,
+  locked: readonly { startTick: number; endTick: number }[],
+): { startTick: number; endTick: number }[] {
+  let pieces = [{ startTick: start, endTick: end }]
+  for (const s of locked) {
+    const next: { startTick: number; endTick: number }[] = []
+    for (const p of pieces) {
+      if (!overlaps(p.startTick, p.endTick, s.startTick, s.endTick)) {
+        next.push(p)
+        continue
+      }
+      if (p.startTick < s.startTick) next.push({ startTick: p.startTick, endTick: s.startTick })
+      if (s.endTick < p.endTick) next.push({ startTick: s.endTick, endTick: p.endTick })
+    }
+    pieces = next.filter((p) => p.endTick > p.startTick)
+  }
+  return pieces
+}
+
+/** Split moments that cross a bar line so measure / Alt walking can land there. */
+export function splitWalkMomentsAtMeasures(
+  moments: readonly WalkMoment[],
+  measureTicks: number,
+): WalkMoment[] {
+  const mt = Math.round(measureTicks)
+  if (mt <= 0) return [...moments]
+  const out: WalkMoment[] = []
+  for (const m of moments) {
+    let start = m.startTick
+    while (start < m.endTick) {
+      const measureEnd = (Math.floor(start / mt) + 1) * mt
+      const end = Math.min(m.endTick, measureEnd)
+      out.push({
+        ...m,
+        id: start === m.startTick ? m.id : `${m.id}@${start}`,
+        startTick: start,
+        endTick: end,
+      })
+      start = end
+    }
+  }
+  return out
+}
+
 export function listWalkMoments(opts: {
   sketch: readonly WalkSketchSpan[]
   detected: readonly WalkDetectedSpan[]
   melody: readonly WalkMelodyNote[]
+  /** When set, held chords split at each bar line. */
+  measureTicks?: number
 }): WalkMoment[] {
   const out: WalkMoment[] = []
   const locked = opts.sketch.filter((s) => s.locked && s.endTick > s.startTick)
@@ -76,35 +125,33 @@ export function listWalkMoments(opts: {
 
   for (const d of opts.detected) {
     if (d.rootPc == null || d.endTick <= d.startTick) continue
-    // Anything already written to Sketch (even a blank slot) owns that time.
-    if (locked.some((s) => overlaps(d.startTick, d.endTick, s.startTick, s.endTick))) continue
-    out.push({
-      id: d.id,
-      startTick: d.startTick,
-      endTick: d.endTick,
-      kind: 'detected',
-      rootPc: d.rootPc,
-      quality: d.quality,
-    })
+    // Sketch owns its ticks; leftover Detected on a held note stays walkable.
+    for (const piece of uncoveredPieces(d.startTick, d.endTick, locked)) {
+      out.push({
+        id: piece.startTick === d.startTick ? d.id : `${d.id}@${piece.startTick}`,
+        startTick: piece.startTick,
+        endTick: piece.endTick,
+        kind: 'detected',
+        rootPc: d.rootPc,
+        quality: d.quality,
+      })
+    }
   }
 
-  // Melody notes that no moment covers yet each want a chord of their own.
-  // Sweep both lists in time order (O(n log n)) instead of testing every pair.
-  const base = [...out].sort((a, b) => a.startTick - b.startTick)
-  let j = 0
-  let gapEnd = -Infinity
-  for (const n of [...opts.melody].sort((a, b) => a.startTick - b.startTick)) {
-    while (j < base.length && base[j]!.endTick <= n.startTick) j++
-    const inBase = j < base.length && base[j]!.startTick <= n.startTick
-    if (inBase || n.startTick < gapEnd) continue
-    gapEnd = n.startTick + Math.max(1, n.durationTicks)
-    out.push({
-      id: `gap:${n.id}`,
-      startTick: n.startTick,
-      endTick: gapEnd,
-      kind: 'gap',
-      noteId: n.id,
-    })
+  // Uncovered stretches of each melody note still want a chord (incl. the tail
+  // of a hold after Apply wrote only the first bar).
+  const owners = out.map((m) => ({ startTick: m.startTick, endTick: m.endTick }))
+  for (const n of opts.melody) {
+    const noteEnd = n.startTick + Math.max(1, n.durationTicks)
+    for (const piece of uncoveredPieces(n.startTick, noteEnd, owners)) {
+      out.push({
+        id: piece.startTick === n.startTick ? `gap:${n.id}` : `gap:${n.id}@${piece.startTick}`,
+        startTick: piece.startTick,
+        endTick: piece.endTick,
+        kind: 'gap',
+        noteId: n.id,
+      })
+    }
   }
 
   out.sort(
@@ -115,11 +162,14 @@ export function listWalkMoments(opts: {
   )
   // One moment per onset (Sketch beats Detected beats a bare gap).
   const seen = new Set<number>()
-  return out.filter((m) => {
+  const unique = out.filter((m) => {
     if (seen.has(m.startTick)) return false
     seen.add(m.startTick)
     return true
   })
+  return opts.measureTicks != null
+    ? splitWalkMomentsAtMeasures(unique, opts.measureTicks)
+    : unique
 }
 
 export type WalkPosition = {
@@ -137,8 +187,21 @@ export function walkIndex(
   from: { tick: number; id?: string | null },
 ): number {
   if (from.id) {
-    const byId = moments.findIndex((m) => m.id === from.id || m.spanId === from.id)
-    if (byId >= 0) return byId
+    const hits: number[] = []
+    for (let i = 0; i < moments.length; i++) {
+      const m = moments[i]!
+      if (m.id === from.id || m.spanId === from.id) hits.push(i)
+    }
+    if (hits.length === 1) return hits[0]!
+    if (hits.length > 1) {
+      const under = hits.find((i) => {
+        const m = moments[i]!
+        return m.startTick <= from.tick && from.tick < m.endTick
+      })
+      if (under != null) return under
+      const after = hits.find((i) => moments[i]!.startTick >= from.tick)
+      return after ?? hits[hits.length - 1]!
+    }
   }
   for (let i = 0; i < moments.length; i++) {
     const m = moments[i]!

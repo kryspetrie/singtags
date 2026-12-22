@@ -341,15 +341,12 @@ describe('preferences store', () => {
       expect(usePreferencesStore().tagRollChordWalkHear).toBe(false)
     })
 
-    it('auto-advance defaults off; dock collapse defaults expanded; both persist', () => {
+    it('dock collapse defaults expanded and persists', () => {
       const prefs = usePreferencesStore()
-      expect(prefs.tagRollChordWalkAutoAdvance).toBe(false)
       expect(prefs.tagRollChordWalkDockCollapsed).toBe(false)
-      prefs.setTagRollChordWalkAutoAdvance(true)
       prefs.setTagRollChordWalkDockCollapsed(true)
       setActivePinia(createPinia())
       const again = usePreferencesStore()
-      expect(again.tagRollChordWalkAutoAdvance).toBe(true)
       expect(again.tagRollChordWalkDockCollapsed).toBe(true)
     })
 

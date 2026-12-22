@@ -22,6 +22,9 @@ describe('TagRollChordsWalkDock', () => {
     expect(w.text()).toContain('G7 · Detected')
     expect(w.text()).toContain('4 empty')
     expect(w.find('.hints').exists()).toBe(true)
+    expect(w.text()).toContain('A')
+    expect(w.text()).toContain('Lock All')
+    expect(w.text()).not.toContain('⇧←→')
     w.unmount()
   })
 
@@ -31,9 +34,15 @@ describe('TagRollChordsWalkDock', () => {
     const w = mount(TagRollChordsWalkDock, { global: { plugins: [pinia] } })
     const byText = (t: string) => w.findAll('button.k').find((b) => b.text() === t)!
     await byText('Tab').trigger('click')
+    await byText('→').trigger('click')
     await byText('D').trigger('click')
     await byText('Q').trigger('click')
-    expect(w.emitted('action')!.map((a) => a[0])).toEqual(['applyNext', 'ditto', 'nextEmpty'])
+    expect(w.emitted('action')!.map((a) => a[0])).toEqual([
+      'applyNext',
+      'nextMoment',
+      'ditto',
+      'nextEmpty',
+    ])
     w.unmount()
   })
 
@@ -61,6 +70,10 @@ describe('TagRollChordsWalkDock', () => {
     await w.vm.$nextTick()
     const tab = w.findAll('button.k').find((b) => b.text() === 'Tab')!
     expect(tab.classes()).toContain('lit')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await w.vm.$nextTick()
+    const right = w.findAll('button.k').find((b) => b.text() === '→')!
+    expect(right.classes()).toContain('lit')
     w.unmount()
   })
 })

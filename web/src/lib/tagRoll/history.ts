@@ -20,12 +20,18 @@ import type {
   TagRollPartMix,
   TagRollProject,
   TagRollSoundEnvelope,
+  TagRollSoundEnvelopes,
   TagRollSwing,
   TagRollTempoMarker,
   TagRollTimeSignature,
   TagRollTuplet,
 } from './types'
 import { TAG_ROLL_DEFAULT_CLEF_FAMILY, TAG_ROLL_DEFAULT_SOUND_ENVELOPE } from './types'
+import {
+  cloneSoundEnvelopes,
+  normalizeSoundEnvelopes,
+  soundEnvelopeForEngine,
+} from './soundEnvelope'
 import { TAG_ROLL_DEFAULT_SWING } from './swingMap'
 import { syncProjectMix } from './mix'
 import {
@@ -54,11 +60,14 @@ export type TagRollDocumentSnapshot = {
   soundfontId: TagRollProject['soundfontId']
   soundfontPatch: TagRollProject['soundfontPatch']
   blowPitchEnabled: boolean
+  blowPitchMidi: number | null
+  leadInMeasureEnabled: boolean
   metronomeEnabled: boolean
   metronomeSwing: boolean
   swing: TagRollSwing
   midiBakeSwing: boolean
   soundEnvelope: TagRollSoundEnvelope
+  soundEnvelopes?: TagRollSoundEnvelopes
   tonality: number
   tonalityMode: 'major' | 'minor'
   preferFlats: boolean
@@ -93,11 +102,19 @@ export function captureDocumentSnapshot(p: TagRollProject): TagRollDocumentSnaps
     soundfontId: p.soundfontId,
     soundfontPatch: { ...(p.soundfontPatch ?? { bankMSB: 0, bankLSB: 0, program: 0 }) },
     blowPitchEnabled: !!p.blowPitchEnabled,
+    blowPitchMidi:
+      p.blowPitchMidi != null && Number.isFinite(p.blowPitchMidi)
+        ? Math.round(p.blowPitchMidi)
+        : null,
+    leadInMeasureEnabled: !!p.leadInMeasureEnabled,
     metronomeEnabled: !!p.metronomeEnabled,
     metronomeSwing: p.metronomeSwing !== false,
     swing: { ...(p.swing ?? TAG_ROLL_DEFAULT_SWING) },
     midiBakeSwing: p.midiBakeSwing !== false,
     soundEnvelope: { ...p.soundEnvelope },
+    soundEnvelopes: cloneSoundEnvelopes(
+      p.soundEnvelopes ?? normalizeSoundEnvelopes(undefined, p.soundEnvelope),
+    ),
     tonality: p.tonality,
     tonalityMode: p.tonalityMode ?? 'major',
     preferFlats: p.preferFlats,
@@ -140,6 +157,7 @@ export function applyDocumentSnapshot(
   const expressions = snap.expressions?.map((e) => ({ ...e })) ?? []
   const parts = snap.parts.map((x) => ({ ...x }))
   const view = applySheetEngravingToView(p.view, snap.sheetEngraving)
+  const soundEnvelopes = normalizeSoundEnvelopes(snap.soundEnvelopes, snap.soundEnvelope)
   return {
     ...p,
     title: snap.title,
@@ -161,13 +179,23 @@ export function applyDocumentSnapshot(
       ? { ...snap.soundfontPatch }
       : { ...(p.soundfontPatch ?? { bankMSB: 0, bankLSB: 0, program: 0 }) },
     blowPitchEnabled: !!snap.blowPitchEnabled,
+    blowPitchMidi:
+      snap.blowPitchMidi != null && Number.isFinite(snap.blowPitchMidi)
+        ? Math.round(snap.blowPitchMidi)
+        : null,
+    leadInMeasureEnabled: !!snap.leadInMeasureEnabled,
     metronomeEnabled: !!snap.metronomeEnabled,
     metronomeSwing: snap.metronomeSwing !== false,
     swing: snap.swing ? { ...snap.swing } : { ...TAG_ROLL_DEFAULT_SWING },
     midiBakeSwing: snap.midiBakeSwing !== false,
-    soundEnvelope: snap.soundEnvelope
-      ? { ...snap.soundEnvelope }
-      : { ...TAG_ROLL_DEFAULT_SOUND_ENVELOPE },
+    soundEnvelopes,
+    soundEnvelope: {
+      ...soundEnvelopeForEngine(
+        soundEnvelopes,
+        snap.soundEngine,
+        snap.soundEnvelope ?? TAG_ROLL_DEFAULT_SOUND_ENVELOPE,
+      ),
+    },
     tonality: snap.tonality,
     tonalityMode: snap.tonalityMode ?? 'major',
     preferFlats: snap.preferFlats,

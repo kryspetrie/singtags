@@ -42,12 +42,12 @@ type Hint = {
   wide?: boolean
 }
 
-/** Parallel to Note Entry dock: Tab/⇧Tab advance the pass; ←→ family steps. */
+/** Parallel to Note Entry dock: Tab/⇧Tab advance the pass; ←→ walk moments. */
 const HINTS: Hint[] = [
   { id: 'applyNext', keys: 'Tab', what: 'next', action: 'applyNext', wide: true },
   { id: 'prevMoment', keys: '⇧Tab', what: 'back', action: 'prevMoment', wide: true },
-  { id: 'skipPrev', keys: 'Alt+←', what: 'step', action: 'prevMoment', wide: true },
-  { id: 'skipNext', keys: 'Alt+→', what: '', action: 'nextMoment', wide: true },
+  { id: 'skipPrev', keys: '←', what: 'step', action: 'prevMoment', wide: true },
+  { id: 'skipNext', keys: '→', what: '', action: 'nextMoment', wide: true },
   { id: 'measurePrev', keys: '⇧←', what: 'measure', action: 'prevMeasure', wide: true },
   { id: 'measureNext', keys: '⇧→', what: '', action: 'nextMeasure', wide: true },
   { id: 'prevSuggest', keys: '↑', what: 'chord', action: 'prevSuggest' },
@@ -62,7 +62,7 @@ const HINTS: Hint[] = [
   { id: 'nextEmpty', keys: 'Q', what: 'empty', action: 'nextEmpty' },
   { id: 'apply', keys: 'F', what: 'apply', action: 'apply' },
   { id: 'hear', keys: 'H', what: 'hear', action: 'hear' },
-  { id: 'adoptDetected', keys: '⌃↵', what: 'adopt', action: 'adoptDetected', wide: true },
+  { id: 'adoptDetected', keys: 'A', what: 'Lock All', action: 'adoptDetected', wide: true },
 ]
 
 function chipForAction(a: ChordWalkAction, e?: KeyboardEvent): string | null {
@@ -70,7 +70,7 @@ function chipForAction(a: ChordWalkAction, e?: KeyboardEvent): string | null {
     case 'applyNext':
       return 'applyNext'
     case 'prevMoment':
-      return e?.altKey ? 'skipPrev' : 'prevMoment'
+      return e?.key === 'Tab' ? 'prevMoment' : 'skipPrev'
     case 'nextMoment':
       return 'skipNext'
     case 'prevSuggest':
@@ -128,6 +128,7 @@ function onKey(e: KeyboardEvent): void {
     altKey: e.altKey,
     ctrlKey: e.ctrlKey || e.metaKey,
     key: e.key,
+    code: e.code,
   })
   if (!walk) return
   const id = chipForAction(walk, e)
@@ -178,7 +179,7 @@ const hintGroups = computed(() => {
     <div class="head">
       <span
         class="badge"
-        title="Keyboard chord pass — Tab advances (apply + next), like Note Entry; plain ←/→ still move notes"
+        title="Keyboard chord pass — Tab advances (apply + next), like Note Entry; ←/→ walk chord moments"
       >
         <span class="rec" aria-hidden="true" />
         CHORD WALK
@@ -239,14 +240,6 @@ const hintGroups = computed(() => {
           >{{ h.keys }}</button>
         </span>
         <template v-if="g.label">{{ g.label }}</template>
-      </span>
-      <span class="hint">
-        <span class="k static" :class="{ lit: flash === 'measurePrev' || flash === 'measureNext' }">⇧←→</span>
-        measure
-      </span>
-      <span class="hint">
-        <span class="k static">←→</span>
-        notes
       </span>
     </div>
   </div>

@@ -126,6 +126,7 @@ export function identifySoundingStack(opts: {
   preferFlats: boolean
   clefFamily?: TagRollClefFamily
   melodyStaff?: TagRollMidiGroup
+  tonality?: number
 }): { rootPc: number; natureId: string } | null {
   const recovered = recoverChordsSelection({
     notes: opts.notes,
@@ -137,6 +138,7 @@ export function identifySoundingStack(opts: {
     clefFamily: opts.clefFamily,
     melodyStaff: opts.melodyStaff,
     pcName,
+    tonality: opts.tonality,
   })
   if (!recovered || recovered.source !== 'stack') return null
   return { rootPc: recovered.rootPc, natureId: recovered.natureId }

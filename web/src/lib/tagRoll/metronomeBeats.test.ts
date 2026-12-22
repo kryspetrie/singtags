@@ -11,6 +11,8 @@ import {
   beatsCrossed,
   beatsCrossedSigned,
   isOnBeat,
+  metronomeClickAdvanceTicks,
+  METRONOME_CLICK_ADVANCE_SEC,
   subdivisionsCrossed,
 } from './metronomeBeats'
 import { TAG_ROLL_PPQ } from './types'
@@ -21,9 +23,19 @@ describe('metronomeSamples', () => {
     expect(isMetronomeSoundId(DEFAULT_METRONOME_SOUND_ID)).toBe(true)
     expect(isMetronomeSoundId('nope')).toBe(false)
     const pair = metronomeSoundPair('asrx')
-    expect(pair.label).toBe('ASRX')
+    expect(pair.label).toBe('Ensoniq ASR-X')
+    expect(metronomeSoundPair('3000').label).toBe('Akai MPC3000')
+    expect(metronomeSoundPair('sp1200').label).toBe('E-mu SP-1200')
+    expect(metronomeSoundPair('zoom-st').label).toBe('Zoom ST-224')
     expect(metronomeSampleUrl(pair.downFile)).toContain('instruments/metronome/asrx-down.wav')
     expect(metronomeSampleUrl(pair.upFile)).toContain('instruments/metronome/asrx-up.wav')
+  })
+})
+
+describe('metronome click advance', () => {
+  it('is 20ms ahead of the score beat', () => {
+    expect(METRONOME_CLICK_ADVANCE_SEC).toBe(0.02)
+    expect(metronomeClickAdvanceTicks(120)).toBeCloseTo(19.2, 6)
   })
 })
 

@@ -115,7 +115,7 @@ export function useChordsVoicingList(deps: {
       if (!chord || role == null) return []
       return (VOICINGS_BY_CHORD[chord.id] ?? []).filter((v) => voicingFitsLead(v, role))
     }
-    const list = deps.voicing.value ? [deps.voicing.value] : fitting()
+    const list = fitting()
     return VOICING_REGISTERS.map((id) => {
       const current = deps.register.value === id
       const available =

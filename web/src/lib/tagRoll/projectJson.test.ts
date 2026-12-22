@@ -38,6 +38,7 @@ describe('projectJson', () => {
   it('preserves blow pitch, tonality, tempo map, and expressions on round-trip', () => {
     const p = createEmptyTagRollProject({ title: 'Pitch Export' })
     p.blowPitchEnabled = true
+    p.leadInMeasureEnabled = true
     p.pitchPipeSoundId = 'reed'
     p.tonality = 5
     p.bpm = 96
@@ -68,6 +69,7 @@ describe('projectJson', () => {
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
     expect(parsed.project.blowPitchEnabled).toBe(true)
+    expect(parsed.project.leadInMeasureEnabled).toBe(true)
     expect(parsed.project.pitchPipeSoundId).toBe('reed')
     expect(parsed.project.tonality).toBe(5)
     expect(parsed.project.tempoMarkers).toHaveLength(2)

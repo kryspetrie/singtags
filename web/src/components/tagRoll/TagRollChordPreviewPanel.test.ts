@@ -62,14 +62,68 @@ describe('TagRollChordPreviewPanel', () => {
     expect(el!.querySelector('.held')?.textContent).toBe('held')
   })
 
-  it('emits close from Close and the X button', async () => {
+  it('titles the window Stack and closes from the X button only', async () => {
     const { w } = setup()
+    expect(panel()!.querySelector('.title')?.textContent?.trim()).toBe('Stack')
     const buttons = Array.from(panel()!.querySelectorAll('button'))
-    const closeBtn = buttons.find((b) => b.textContent?.trim() === 'Close')!
-    await closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(['✕'])
+    await buttons[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(w.emitted('close')?.length).toBe(1)
-    const xBtn = buttons.find((b) => b.textContent?.trim() === '✕')!
-    await xBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(w.emitted('close')?.length).toBe(2)
+  })
+
+  it('keeps a dragged position across toggle until window resize resets it', async () => {
+    // happy-dom reports 0×0 layout; stub window size so clamp/place have room.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
+    const { w } = setup()
+    await w.vm.$nextTick()
+    await Promise.resolve()
+    const el = panel()!
+    expect(el).toBeTruthy()
+    const firstLeft = Number.parseFloat(el.style.left || '0')
+    expect(el.style.left).toBeTruthy()
+    expect(el.style.top).toBeTruthy()
+
+    const head = el.querySelector('.head') as HTMLElement
+    head.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        button: 0,
+        clientX: firstLeft + 10,
+        clientY: 100,
+        pointerId: 1,
+        bubbles: true,
+      }),
+    )
+    head.dispatchEvent(
+      new PointerEvent('pointermove', {
+        clientX: firstLeft - 80,
+        clientY: 40,
+        pointerId: 1,
+        bubbles: true,
+      }),
+    )
+    head.dispatchEvent(
+      new PointerEvent('pointerup', {
+        clientX: firstLeft - 80,
+        clientY: 40,
+        pointerId: 1,
+        bubbles: true,
+      }),
+    )
+    await w.vm.$nextTick()
+    const draggedLeft = Number.parseFloat(el.style.left || '0')
+    const draggedTop = Number.parseFloat(el.style.top || '0')
+    expect(draggedLeft).toBeLessThan(firstLeft)
+
+    await w.setProps({ open: false })
+    await w.setProps({ open: true })
+    await w.vm.$nextTick()
+    expect(Number.parseFloat(panel()!.style.left || '0')).toBe(draggedLeft)
+    expect(Number.parseFloat(panel()!.style.top || '0')).toBe(draggedTop)
+
+    window.dispatchEvent(new Event('resize'))
+    await w.vm.$nextTick()
+    await Promise.resolve()
+    expect(Number.parseFloat(panel()!.style.left || '0')).not.toBe(draggedLeft)
   })
 })

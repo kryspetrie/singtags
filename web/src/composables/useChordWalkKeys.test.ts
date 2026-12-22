@@ -89,6 +89,12 @@ describe('useChordWalkKeys — Chords dock is the walk surface', () => {
     expect(keys.handle(key('Enter', { ctrlKey: true }), { mod: true })).toBe(true)
     expect(panel.runWalk).toHaveBeenCalledWith('adoptDetected')
   })
+
+  it('adopts Detected with A while the Chords dock is open', () => {
+    const { keys, panel } = setup({ chords: true })
+    expect(keys.handle(key('a'))).toBe(true)
+    expect(panel.runWalk).toHaveBeenCalledWith('adoptDetected')
+  })
 })
 
 describe('useChordWalkKeys — Coach Chords is the walk surface', () => {

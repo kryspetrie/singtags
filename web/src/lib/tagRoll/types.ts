@@ -6,7 +6,7 @@
 import type { PianoSoundEngineId } from '../../audio/pianoSamples'
 import type { TagRollSoundfontId } from '../../audio/soundfonts'
 import type { TagRollSoundfontPatch } from '../../audio/soundfontPresets'
-import type { TagRollSoundEnvelope } from './soundEnvelope'
+import type { TagRollSoundEnvelope, TagRollSoundEnvelopes } from './soundEnvelope'
 import { TAG_ROLL_DEFAULT_SOUND_ENVELOPE } from './soundEnvelope'
 
 export const TAG_ROLL_SCHEMA = 'singtags.tagRoll.project.v1' as const
@@ -564,10 +564,21 @@ export type TagRollProject = {
    */
   soundfontPatch: TagRollSoundfontPatch
   /**
-   * When true, play/export a one-measure centered pitch-pipe tonic immediately
-   * before the first measure that contains notes. Decay finishes before notes.
+   * When true, play/export a one-measure centered pitch-pipe tone immediately
+   * before the first measure that contains notes — only when starting playback
+   * from the beginning. The tone fades in and fades out before notes.
    */
   blowPitchEnabled: boolean
+  /**
+   * Optional MIDI override for blow pitch (pay-the-key range).
+   * `null` uses the song-key tonic.
+   */
+  blowPitchMidi: number | null
+  /**
+   * When true, play one measure of metronome after blow pitch (if any) and
+   * before the song, only when starting playback from the beginning.
+   */
+  leadInMeasureEnabled: boolean
   /** Click the arrangement meter during live playback (downbeat vs other beats). */
   metronomeEnabled: boolean
   /**
@@ -585,8 +596,13 @@ export type TagRollProject = {
    * Ignored when swing is off.
    */
   midiBakeSwing: boolean
-  /** Attack / note-off decay for built-in synth & samples. */
+  /**
+   * Active engine envelope (mirrors `soundEnvelopes[soundEngine]`).
+   * Synth uses attack + decays; samples use decays; SoundFont ignores these.
+   */
   soundEnvelope: TagRollSoundEnvelope
+  /** Per-engine attack / decay / phrase so each instrument keeps its own settings. */
+  soundEnvelopes: TagRollSoundEnvelopes
   /** Pitch-class root (0=C … 11=B) — scale highlight + blow-pitch tonic. */
   tonality: number
   /** Major vs minor feel for scale highlight / engraved key. Default major. */
@@ -617,7 +633,7 @@ export type TagRollProject = {
 }
 
 export { TAG_ROLL_DEFAULT_SOUND_ENVELOPE }
-export type { TagRollSoundEnvelope }
+export type { TagRollSoundEnvelope, TagRollSoundEnvelopes }
 
 /** Default TTBB palette (not shared with learning-track UI today). */
 export const TAG_ROLL_DEFAULT_PARTS: readonly Omit<TagRollPart, 'id'>[] = [

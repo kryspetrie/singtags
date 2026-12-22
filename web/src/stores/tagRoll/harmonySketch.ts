@@ -18,6 +18,7 @@ import {
   splitSketchSpanAt,
   sortSpans,
   upsertSketchSpan,
+  carveInsertSketchSpan,
 } from '../../lib/tagRoll/harmonySketch'
 
 import type { HarmonySketchQuality, HarmonySketchSpan } from '../../lib/tagRoll/types'
@@ -67,26 +68,36 @@ export function createTagRollHarmonySketchActions(deps: StoreDeps) {
     alsoRealize?: {
       melodyNoteId: string
       pitches: { tenor: number; bari: number; bass: number; lead: number }
+      cursorTick?: number
+      durationTicks?: number
     }
+    /** Carve remnants when the write window sits inside a longer Sketch span. */
+    carve?: boolean
   }): string | null {
     const p = current.value
     if (!p) return null
     pushHistory()
-    const sketchNext = upsertSketchSpan(p.harmonySketch ?? [], {
+    const write = {
       id: opts.id,
       startTick: opts.startTick,
       endTick: Math.max(opts.startTick + 1, opts.endTick),
       rootPc: opts.rootPc,
       quality: natureToSketchQuality(opts.quality),
-      source: 'user',
+      source: 'user' as const,
       locked: true,
-    })
+    }
+    const sketchNext = opts.carve
+      ? carveInsertSketchSpan(p.harmonySketch ?? [], write)
+      : upsertSketchSpan(p.harmonySketch ?? [], write)
     let notes = p.notes
     if (opts.alsoRealize) {
       const result = applyHarmony({
         project: { ...p, harmonySketch: sketchNext },
         melodyNoteId: opts.alsoRealize.melodyNoteId,
         pitches: opts.alsoRealize.pitches,
+        cursorTick: opts.alsoRealize.cursorTick ?? opts.startTick,
+        durationTicks:
+          opts.alsoRealize.durationTicks ?? Math.max(1, opts.endTick - opts.startTick),
         idGen: svc().idGen,
       })
       if (result.ok) notes = result.notes

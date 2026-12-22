@@ -111,6 +111,45 @@ describe('createTagRollScheduler', () => {
     sched.dispose()
   })
 
+  it('fires metronome clicks 20ms before the beat and does not repeat them', () => {
+    const clock = installClock()
+    const hits: number[] = []
+    const sched = createTagRollScheduler({
+      getNotes: () => [
+        {
+          id: 'n1',
+          partId: 'p',
+          midi: 60,
+          startTick: 0,
+          durationTicks: TAG_ROLL_PPQ * 4,
+        },
+      ],
+      getBpm: () => 120,
+      getLengthTicks: () => TAG_ROLL_PPQ * 4,
+      getMetronomeEnabled: () => true,
+      onMetronomeBeat: (hit) => hits.push(hit.tick),
+      player: fakePlayer() as never,
+      onPlayhead: () => undefined,
+    })
+
+    sched.play(0)
+    expect(hits).toEqual([0])
+
+    // 120 BPM → 960 ticks/sec. Beat 480 is at 500ms; 20ms early is 480ms.
+    clock.setNow(470)
+    clock.tick()
+    expect(hits).toEqual([0])
+
+    clock.setNow(481)
+    clock.tick()
+    expect(hits).toEqual([0, TAG_ROLL_PPQ])
+
+    clock.setNow(510)
+    clock.tick()
+    expect(hits).toEqual([0, TAG_ROLL_PPQ])
+    sched.dispose()
+  })
+
   it('stop can reset playhead to zero', () => {
     vi.stubGlobal('requestAnimationFrame', () => 1)
     vi.stubGlobal('cancelAnimationFrame', () => undefined)

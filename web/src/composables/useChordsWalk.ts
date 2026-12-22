@@ -47,7 +47,7 @@ export interface ChordsWalkHost {
   picked: () => { rootPc: number; rootOffset: number; chordId: string | null }
   tonality: () => number
   hasApplyTarget: () => boolean
-  /** Write the picked chord (no auto-advance — the walk moves itself). */
+  /** Write the picked chord. Tab then steps; F / Apply stay on this moment. */
   commit: () => void
   select: (opt: HarmonizeChordOption) => void
   primaryOptions: () => readonly HarmonizeChordOption[]
@@ -64,7 +64,12 @@ export interface ChordsWalkHost {
 
 export function formatWalkDockStatus(
   pos: { index: number; total: number; current: WalkMoment | null; empty: number },
-  opts: { measureTicks: number; preferFlats: boolean },
+  opts: {
+    measureTicks: number
+    preferFlats: boolean
+    /** Realized TTBB identity at this moment, when the notes already name a chord. */
+    sounding?: { label: string } | null
+  },
 ): { status: string; chordLabel: string; empty: number } {
   const cur = pos.current
   const measure =
@@ -77,9 +82,17 @@ export function formatWalkDockStatus(
       : cur
         ? `Chord ${pos.index + 1} / ${pos.total}${measure != null ? ` · m.${measure}` : ''}`
         : `${pos.total} chord moments`
-  const kind =
-    !cur ? '' : cur.kind === 'sketch' ? 'Sketch' : cur.kind === 'detected' ? 'Detected' : 'No chord'
-  const chordLabel = cur ? `${walkMomentLabel(cur, opts.preferFlats)} · ${kind}` : ''
+  const kind = opts.sounding
+    ? 'Stack'
+    : !cur
+      ? ''
+      : cur.kind === 'sketch'
+        ? 'Sketch'
+        : cur.kind === 'detected'
+          ? 'Detected'
+          : 'No chord'
+  const name = opts.sounding?.label ?? (cur ? walkMomentLabel(cur, opts.preferFlats) : '')
+  const chordLabel = cur ? `${name} · ${kind}` : ''
   return { status, chordLabel, empty: pos.empty }
 }
 
@@ -118,6 +131,7 @@ export function useChordsWalk(host: ChordsWalkHost) {
       sketch: authoritativeSketch(p.harmonySketch ?? []),
       detected: host.detected(),
       melody: host.melodyNotes(),
+      measureTicks: measureTicks(p.timeSignature, p.ppq || TAG_ROLL_PPQ),
     })
   })
 
@@ -220,12 +234,6 @@ export function useChordsWalk(host: ChordsWalkHost) {
     if (next) goTo(next)
   }
 
-  /** Auto-advance after Apply: move on from wherever the write landed. */
-  function advanceAfterApply(from: { tick: number; id: string | null }): void {
-    const next = stepWalkMoment(moments.value, from, 1)
-    if (next) goTo(next)
-  }
-
   /** Shift+←/→: jump to the first moment of the previous / next measure. */
   function stepMeasure(dir: -1 | 1): boolean {
     const p = store.current
@@ -259,9 +267,14 @@ export function useChordsWalk(host: ChordsWalkHost) {
     return true
   }
 
-  /** ↑ / ↓ without Coach: cycle the dock's (melody-filtered) chord list. */
+  /** Visible catalog: primary rows, plus More/Chromatic only while that section is open. */
+  function visibleOptions(): readonly HarmonizeChordOption[] {
+    return host.primaryOptions()
+  }
+
+  /** ↑ / ↓ without Coach: cycle the dock's visible chord list. */
   function cycleChord(dir: -1 | 1): boolean {
-    const list = host.primaryOptions()
+    const list = visibleOptions()
     if (!list.length) return false
     const key = host.selectedKey()
     let idx = key ? list.findIndex((o) => optionKey(o) === key) : -1
@@ -271,19 +284,77 @@ export function useChordsWalk(host: ChordsWalkHost) {
     return true
   }
 
-  /** + / -: transpose the picked chord a semitone, keeping its quality. */
+  function qualityFitsLead(rootPc: number, chordId: string, lead: number | null): boolean {
+    if (!host.melodyFilter() || lead == null) return true
+    const chord = BARBERSHOP_CHORDS.find((c) => c.id === chordId)
+    return !!chord && leadRoleInChord(chord, rootPc, lead) != null
+  }
+
+  function rootHasMelodyChord(rootPc: number, lead: number | null): boolean {
+    if (!host.melodyFilter() || lead == null) return true
+    return BARBERSHOP_CHORDS.some((c) => leadRoleInChord(c, ((rootPc % 12) + 12) % 12, lead) != null)
+  }
+
+  function pickOnRoot(rootPc: number, preferId: string): HarmonizeChordOption | null {
+    const list = visibleOptions().filter((o) => o.rootPc === ((rootPc % 12) + 12) % 12)
+    if (!list.length) return null
+    return list.find((o) => o.chordId === preferId) ?? list[0]!
+  }
+
+  /** + / -: next visible root; keep quality when that chip is on the list. */
   function nudgeRoot(dir: -1 | 1): boolean {
     const cur = host.picked()
     if (!cur.chordId) return false
-    host.select(optionFor(cur.rootPc + dir, cur.chordId, host.tonality()))
-    host.hear()
-    return true
+    const visibleRoots = [...new Set(visibleOptions().map((o) => o.rootPc))].sort((a, b) => a - b)
+    if (visibleRoots.length) {
+      const here = ((cur.rootPc % 12) + 12) % 12
+      let idx = visibleRoots.indexOf(here)
+      let root: number
+      if (idx < 0) {
+        // Current root is Chromatic / hidden: step onto the neighbouring visible root.
+        root =
+          dir > 0
+            ? (visibleRoots.find((r) => r > here) ?? visibleRoots[0]!)
+            : ([...visibleRoots].reverse().find((r) => r < here) ?? visibleRoots[visibleRoots.length - 1]!)
+      } else {
+        root = visibleRoots[(idx + dir + visibleRoots.length) % visibleRoots.length]!
+      }
+      const opt = pickOnRoot(root, cur.chordId)
+      if (!opt) return false
+      host.select(opt)
+      host.hear()
+      return true
+    }
+    const lead = host.leadMidi()
+    let root = ((cur.rootPc % 12) + 12) % 12
+    for (let i = 0; i < 12; i++) {
+      root = (((root + dir) % 12) + 12) % 12
+      if (!rootHasMelodyChord(root, lead)) continue
+      const chordId = qualityFitsLead(root, cur.chordId, lead)
+        ? cur.chordId
+        : BARBERSHOP_CHORDS.find((c) => qualityFitsLead(root, c.id, lead))?.id
+      if (!chordId) continue
+      host.select(optionFor(root, chordId, host.tonality()))
+      host.hear()
+      return true
+    }
+    return false
   }
 
-  /** ; / ': previous / next quality on the same root (lead-compatible when the filter is on). */
+  /** ; / ': previous / next quality on the same root, limited to visible chips. */
   function cycleQuality(dir: -1 | 1): boolean {
     const cur = host.picked()
     if (!cur.chordId) return false
+    const visible = visibleOptions().filter((o) => o.rootPc === ((cur.rootPc % 12) + 12) % 12)
+    if (visible.length) {
+      const ids = visible.map((o) => o.chordId)
+      let idx = ids.indexOf(cur.chordId)
+      if (idx < 0) idx = dir > 0 ? -1 : 0
+      if (ids.length < 2 && idx >= 0) return false
+      host.select(visible[(idx + dir + visible.length) % visible.length]!)
+      host.hear()
+      return true
+    }
     const lead = host.leadMidi()
     const ids = BARBERSHOP_CHORDS.filter(
       (c) =>
@@ -355,7 +426,6 @@ export function useChordsWalk(host: ChordsWalkHost) {
     sketchFingerprint,
     stepMoment,
     applyAndNext,
-    advanceAfterApply,
     stepMeasure,
     nextGap,
     cycleChord,

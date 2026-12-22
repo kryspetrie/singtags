@@ -5,7 +5,7 @@
       "id": "2026-12-14-tag-studio-chords-walk",
       "kind": "feature",
       "title": "Tag Studio: walk a piece chord by chord",
-      "body": "In the Chords dock, Tab applies the chord and moves to the next moment (Detected guesses and bare melody included); Shift+Tab goes back; Alt+\u2190/\u2192 skip without writing (plain \u2190/\u2192 still move notes). \u2191/\u2193 cycle chords, +/\u2212 move the root, ;/' change quality, D repeats the previous chord, Q finds the next empty spot.",
+      "body": "In the Chords dock, Tab applies the chord and moves to the next moment (Detected guesses and bare melody included); Shift+Tab goes back; \u2190/\u2192 walk moments without writing; Shift+\u2190/\u2192 jump a measure. \u2191/\u2193 cycle chords, ;/' change quality, [ ] change inversion, +/\u2212 move among roots that contain the melody, D repeats the previous chord, Q finds the next empty spot.",
       "publishedAt": "2026-12-14",
       "href": "/tag-studio"
     },

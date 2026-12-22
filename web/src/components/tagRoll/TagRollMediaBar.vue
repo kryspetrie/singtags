@@ -6,17 +6,15 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { isPartAudible, sheetPartVisibilityMixPatch } from '../../lib/tagRoll/mix'
 import { displayHotkeyForPart } from '../../lib/tagRoll/partHotkeys'
 import { tagRollTip, tipByShortcutId } from '../../lib/tagRoll/shortcuts'
-import { harmonyStripHowTo } from '../../lib/tagRoll/harmonyHowTo'
-import { usePreferencesStore } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
-import InfoTips from '../InfoTips.vue'
-import HarmonyHowToSections from './HarmonyHowToSections.vue'
+import TagRollMediaStageCluster from './TagRollMediaStageCluster.vue'
 import TagRollMediaUtilStack from './TagRollMediaUtilStack.vue'
+import TagRollMediaZoom from './TagRollMediaZoom.vue'
 
 const props = defineProps<{
   playing: boolean
   mixerOpen?: boolean
-  previewOpen?: boolean
+  rolesOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -28,15 +26,12 @@ const emit = defineEmits<{
   stop: []
   hearStack: []
   mixer: []
-  preview: []
+  openRoles: []
   nudgeTime: [delta: number]
   nudgePitch: [delta: number]
 }>()
 
 const store = useTagRollStore()
-const prefs = usePreferencesStore()
-const betaFeatures = computed(() => !!prefs.tagRollBetaFeaturesEnabled)
-const stripHowTo = computed(() => harmonyStripHowTo(betaFeatures.value))
 
 /** Mobile: collapse to a single transport row; expand for mixer / lanes / zoom. */
 const MEDIA_COLLAPSE_MQ = '(max-width: 900px)'
@@ -198,110 +193,24 @@ watch(
     aria-label="Transport and sound"
   >
     <div class="side left">
-      <TagRollMediaUtilStack
+      <TagRollMediaStageCluster
+        v-if="showLaneToggles"
         :mixer-open="mixerOpen"
-        :preview-open="previewOpen"
+        :roles-open="rolesOpen"
         @mixer="emit('mixer')"
-        @preview="emit('preview')"
+        @open-roles="emit('openRoles')"
+      />
+      <TagRollMediaUtilStack
+        v-else
+        :mixer-open="mixerOpen"
+        @mixer="emit('mixer')"
       />
 
-      <div class="zoom" role="group" aria-label="Zoom">
-        <div class="zoom-axis" role="group" aria-label="Horizontal zoom">
-          <button
-            type="button"
-            class="zoom-btn"
-            aria-label="Zoom in time"
-            :title="tagRollTip('Wider cells (time)')"
-            @click="emit('nudgeTime', 4)"
-          >
-            +
-          </button>
-          <span class="zoom-lbl" title="Time zoom">W</span>
-          <button
-            type="button"
-            class="zoom-btn"
-            aria-label="Zoom out time"
-            :title="tagRollTip('Narrower cells (time)')"
-            @click="emit('nudgeTime', -2)"
-          >
-            −
-          </button>
-        </div>
-        <div
-          v-if="showPitchZoom"
-          class="zoom-axis"
-          role="group"
-          aria-label="Vertical zoom"
-        >
-          <button
-            type="button"
-            class="zoom-btn"
-            aria-label="Zoom in pitch"
-            :title="tagRollTip('Taller cells (pitch)')"
-            @click="emit('nudgePitch', 1)"
-          >
-            +
-          </button>
-          <span class="zoom-lbl" title="Pitch zoom">H</span>
-          <button
-            type="button"
-            class="zoom-btn"
-            aria-label="Zoom out pitch"
-            :title="tagRollTip('Shorter cells (pitch)')"
-            @click="emit('nudgePitch', -1)"
-          >
-            −
-          </button>
-        </div>
-      </div>
-
-      <div
-        v-if="showLaneToggles"
-        class="lane-toggles"
-        role="group"
-        aria-label="Bottom lanes"
-      >
-        <div class="lane-grid">
-          <div class="lane-col">
-            <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollLyricsLaneCollapsed }"
-              :aria-pressed="!prefs.tagRollLyricsLaneCollapsed"
-              :title="tipByShortcutId('mode-lyrics', 'Show Lyrics lane')"
-              @click="prefs.toggleTagRollLane('lyrics')">Lyrics</button>
-            <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollChordsLaneCollapsed }"
-              :aria-pressed="!prefs.tagRollChordsLaneCollapsed"
-              :title="tagRollTip('Show Sketch lane — optional harmony map')"
-              @click="prefs.toggleTagRollLane('chords')">Sketch</button>
-          </div>
-          <div class="lane-col">
-            <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollDetectedLaneCollapsed }"
-              :aria-pressed="!prefs.tagRollDetectedLaneCollapsed"
-              :title="tagRollTip('Show Detected chords lane')"
-              @click="prefs.toggleTagRollLane('detected')">Detected</button>
-            <button type="button" class="lane-tog" :class="{ on: !prefs.tagRollExpressionLaneCollapsed }"
-              :aria-pressed="!prefs.tagRollExpressionLaneCollapsed"
-              :title="tagRollTip('Show Mods lane (tempo, fermata, ramps)')"
-              @click="prefs.toggleTagRollLane('mods')">Mods</button>
-          </div>
-          <div class="lane-col">
-            <button
-              v-if="betaFeatures"
-              type="button"
-              class="lane-tog"
-              :class="{ on: !prefs.tagRollCoachLaneCollapsed }"
-              :aria-pressed="!prefs.tagRollCoachLaneCollapsed"
-              :title="tagRollTip('Show Coach lane')"
-              @click="prefs.toggleTagRollLane('coach')"
-            >Coach</button>
-            <InfoTips
-              class="lane-howto"
-              label="How to use bottom lanes"
-              :title="betaFeatures ? 'Sketch, Detected, Mods, Coach, and Lyrics' : 'Sketch, Detected, Mods, and Lyrics'"
-            >
-              <HarmonyHowToSections :sections="stripHowTo" />
-            </InfoTips>
-          </div>
-        </div>
-      </div>
+      <TagRollMediaZoom
+        :show-pitch-zoom="showPitchZoom"
+        @nudge-time="emit('nudgeTime', $event)"
+        @nudge-pitch="emit('nudgePitch', $event)"
+      />
     </div>
 
     <div class="transport" role="group" aria-label="Transport">
@@ -309,8 +218,8 @@ watch(
         type="button"
         class="tr-btn media-toggle"
         :aria-expanded="mediaExpanded"
-        :title="mediaExpanded ? 'Hide mixer and lanes' : 'Show mixer and lanes'"
-        :aria-label="mediaExpanded ? 'Hide mixer and lanes' : 'Show mixer and lanes'"
+        :title="mediaExpanded ? 'Hide sound and lanes' : 'Show sound and lanes'"
+        :aria-label="mediaExpanded ? 'Hide sound and lanes' : 'Show sound and lanes'"
         @click="mediaExpanded = !mediaExpanded"
       >
         {{ mediaExpanded ? '▾' : '▴' }}
@@ -487,9 +396,7 @@ watch(
 .side.left {
   grid-area: left;
   justify-content: flex-start;
-  /* Lane toggles sit beside Mixer/Sound/W/H; wrap under only when the cluster is tight. */
-  flex-wrap: wrap;
-  row-gap: 0.35rem;
+  flex-wrap: nowrap;
 }
 .side.right {
   grid-area: right;
@@ -506,84 +413,6 @@ watch(
   /* Keep the control cluster intact — wrap the whole bar row, not individual buttons. */
   flex-shrink: 0;
 }
-.lane-toggles {
-  display: inline-flex;
-  align-items: stretch;
-  min-width: 0;
-  padding-left: 0.45rem;
-  border-left: 1px solid var(--border);
-}
-.zoom {
-  display: inline-flex;
-  align-items: stretch;
-  gap: 0.25rem;
-  padding-left: 0.45rem;
-  border-left: 1px solid var(--border);
-}
-.zoom-axis {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.05rem;
-  padding: 0.1rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg, var(--surface)) 55%, var(--surface));
-}
-.zoom-lbl {
-  min-width: 0.9rem;
-  text-align: center;
-  font-size: 0.58rem;
-  font-weight: 750;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  user-select: none;
-  line-height: 1;
-}
-.zoom-btn {
-  min-width: 1.45rem;
-  min-height: 1.35rem;
-  padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-}
-.zoom-btn:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.lane-grid { display: inline-flex; align-items: stretch; gap: 0.28rem; }
-.lane-col { display: inline-flex; flex-direction: column; gap: 0.2rem; }
-.lane-tog {
-  display: inline-flex; align-items: center; justify-content: center;
-  flex: 1 1 auto; min-height: 1.55rem; min-width: 3.6rem; padding: 0.1rem 0.4rem;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
-  color: var(--muted); font: inherit; font-size: 0.7rem; font-weight: 700;
-  letter-spacing: 0.02em; cursor: pointer; white-space: nowrap;
-}
-.lane-tog:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-}
-.lane-tog.on {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-}
-/* Match the lane toggles: same min width, shape and height, even when the
-   Coach button above is hidden (the column then holds only this button). */
-.lane-howto { flex: 1 1 auto; display: flex; align-items: stretch; min-width: 3.6rem; }
-.lane-howto :deep(.info-tips-btn) {
-  width: 100%; min-height: 1.55rem; height: auto; font-size: 0.82rem;
-  border-radius: 8px;
-}
-
 .parts {
   display: inline-flex;
   align-items: center;

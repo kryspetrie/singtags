@@ -3,7 +3,7 @@
  * Chords dock — "Inversion / register" section: register buttons (Closed, Spread, Low bass,
  * Low pair, High tenor) plus the TTBB role-stack inversion chips. Hold any chip to hear it.
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import type { RegisterOption } from '../../composables/useChordsVoicingList'
 import type { VoicingRegister } from '../../lib/tagRoll/harmonizer/chords'
 import { tagRollTip } from '../../lib/tagRoll/shortcuts'
@@ -24,8 +24,6 @@ const props = defineProps<{
   /** Chord picked, Stack mode, but nothing fits. */
   showEmpty: boolean
   rangeFilterOn: boolean
-  /** The Tag range preset is active — the octave (tag) registers are always shown. */
-  tagPreset: boolean
 }>()
 
 const emit = defineEmits<{
@@ -34,30 +32,9 @@ const emit = defineEmits<{
   stopHear: []
 }>()
 
-/** Octave registers for tags that go way up or down — tucked behind "More" unless needed. */
-const TAG_REGISTERS: readonly VoicingRegister[] = ['lowBass', 'lowPair', 'highTenor']
-const expanded = ref(false)
-
-const tagShown = (r: RegisterOption): boolean =>
-  props.tagPreset || expanded.value || props.register === r.id
-
-/** Only registers that sound different (and fit Ranges) are listed; tag ones start collapsed. */
+/** Only registers that sound different (and fit Ranges) are listed. */
 const visibleRegisters = computed(() =>
-  props.registerOptions.filter((r) => {
-    if (r.id === 'closed') return true
-    if (!r.available) return false
-    return TAG_REGISTERS.includes(r.id) ? tagShown(r) : true
-  }),
-)
-
-const hiddenTagCount = computed(
-  () =>
-    props.registerOptions.filter(
-      (r) => TAG_REGISTERS.includes(r.id) && r.available && !tagShown(r),
-    ).length,
-)
-const canToggleMore = computed(
-  () => !props.tagPreset && (expanded.value || hiddenTagCount.value > 0),
+  props.registerOptions.filter((r) => r.id === 'closed' || r.available || props.register === r.id),
 )
 
 const holdEvents = {
@@ -88,17 +65,6 @@ const holdEvents = {
         v-on="holdEvents"
       >
         {{ r.label }}
-      </button>
-      <button
-        v-if="canToggleMore"
-        type="button"
-        class="btn sm ghost"
-        :aria-expanded="expanded"
-        :disabled="!stackMode"
-        title="Tag registers — Low bass, Low pair, High tenor (for tags that go way up or down)"
-        @click="expanded = !expanded"
-      >
-        {{ expanded ? 'Less' : 'More' }}
       </button>
     </div>
     <div class="grid voicing-grid">
@@ -182,11 +148,6 @@ const holdEvents = {
   font-weight: 650;
   font-size: 0.85rem;
   cursor: pointer;
-}
-.btn.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
 }
 .btn:disabled {
   opacity: 0.45;

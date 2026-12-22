@@ -90,9 +90,14 @@ import { downloadMusicXml } from '../application/tagRoll/downloadMusicXml'
 import { downloadAudio } from '../application/tagRoll/downloadAudio'
 import { downloadTagRollProjectJson, readTagRollProjectJsonFile } from '../lib/tagRoll/projectJson'
 import { readTagRollMusicXmlFile } from '../lib/tagRoll/musicxmlImport'
-import { planBlowPitch, shouldBlowPitchOnPlay } from '../lib/tagRoll/blowPitch'
+import { shouldBlowPitchOnPlay } from '../lib/tagRoll/blowPitch'
+import {
+  runBlowPitchIntro as playBlowPitchIntro,
+  runLeadInMeasure,
+  shouldLeadInOnPlay,
+  songStartTickAfterIntro,
+} from '../lib/tagRoll/playbackIntro'
 import { bpmAtTick, ticksToSecondsAtBpm } from '../lib/tagRoll/tempoMap'
-import { beatsCrossedSigned } from '../lib/tagRoll/metronomeBeats'
 import { saveTagRollToLibrary } from '../lib/tagRoll/saveToLibrary'
 import { getTagStudioServices } from '../composition/tagStudio'
 import {
@@ -213,16 +218,7 @@ const editorHeaderRef = ref<{ cancelTitleEdit: () => void } | null>(null)
 const importJsonInput = ref<HTMLInputElement | null>(null)
 const importMusicXmlInput = ref<HTMLInputElement | null>(null)
 const importJsonBusy = ref(false)
-const {
-  partsOpen,
-  marksOpen,
-  mixerOpen,
-  chordPreviewOpen,
-  toggleMarks,
-  toggleParts,
-  onToggleMixer,
-  onToggleChordPreview,
-} = useTagRollChromePanels()
+const { partsOpen, marksOpen, mixerOpen, chordPreviewOpen, toggleMarks, toggleParts, onToggleMixer, onToggleChordPreview } = useTagRollChromePanels(() => { if (harmonizeOpen.value) onHarmonizeClose(); coachOpen.value = false; keyChangeOpen.value = false; tweaksOpen.value = false; sheetFormatOpen.value = false })
 const harmonizeOpen = ref(false)
 const keyChangeOpen = ref(false)
 const tweaksOpen = ref(false)
@@ -441,9 +437,7 @@ function onLaneChordEdit(variant: 'declared' | 'detected', target: ChordAnalysis
     onHarmonizeClose()
     return
   }
-  coachOpen.value = false
-  keyChangeOpen.value = false
-  tweaksOpen.value = false
+  coachOpen.value = false; keyChangeOpen.value = false; tweaksOpen.value = false; mixerOpen.value = false
   if (sheetLayoutEdit.value) exitSheetLayoutEdit()
   else sheetFormatOpen.value = false
   store.assignNoteRolesActive = false
@@ -483,8 +477,7 @@ function confirmClearSketchAfterRealize(): void {
 
 watch(coachOpen, (on) => {
   if (on) {
-    clearLaneChordSession()
-    releaseInspectRange()
+    clearLaneChordSession(); releaseInspectRange(); mixerOpen.value = false
   } else if (harmonyPreview.value?.source === 'coach') harmonyPreview.value = null
 })
 
@@ -611,6 +604,8 @@ function ensureBlowPitchPlayer(): PitchTonePlayer {
 function ensureMetronome(): MetronomeClicker {
   if (!metronome) metronome = new MetronomeClicker(prefs.tagRollMetronomeSound)
   metronome.setSoundId(prefs.tagRollMetronomeSound)
+  metronome.setSameSample(prefs.tagRollMetronomeSameSample)
+  metronome.setAccentGains(prefs.tagRollMetronomeMeasureGain, prefs.tagRollMetronomeBeatGain)
   // Metronome stays off the normalize peak; Overall Volume still scales the clicks.
   metronome.setGain(applyOverallMixGain(mixVolumeToGain(prefs.tagRollMetronomeVolume), prefs.tagRollOverallVolume))
   metronome.setEnabled(!!project.value?.metronomeEnabled)
@@ -664,7 +659,6 @@ function rebuildScheduler(): void {
       store.current?.timeSignature ?? { numerator: 4, denominator: 4 },
     getSwing: () => store.current?.swing ?? { enabled: false, unit: 'eighth', style: 'triplet', amount: 0 },
     getMetronomeEnabled: () => metronomeClicksAudible(),
-    getMetronomeSwing: () => store.current?.metronomeSwing !== false,
     getHarmonySketch: () =>
       sketchSpansForAudition(store.current?.harmonySketch ?? [], harmonyPreview.value),
     getDetectedSpans: () =>
@@ -957,62 +951,54 @@ function snapPlayheadToGrid(): void {
 
 const playbackOriginTick = ref(0)
 
+function introRuntime() {
+  return {
+    gen: () => blowPitchGen,
+    setRaf: (id: number) => {
+      blowPitchRaf = id
+    },
+  }
+}
+
 async function runBlowPitchIntro(): Promise<boolean> {
   const p = project.value
   if (!p) return false
-  const plan = planBlowPitch(p)
-  if (!plan) return false
-  const gen = ++blowPitchGen
-  const tone = ensureBlowPitchPlayer()
-  const clicker = ensureMetronome()
-  void clicker.ensureLoaded(prefs.tagRollMetronomeSound)
-  const voiceKey = 'blow-pitch'
-  await tone.noteOn(plan.noteName, 0, { voiceKey, pan: 0, gain: 1 })
-  if (gen !== blowPitchGen) {
-    tone.noteOff(voiceKey, false)
-    return false
-  }
-  const t0 = performance.now()
-  let released = false
-  let prevVirtual = plan.pitchStartTick
-  // Opening downbeat of the pitch measure.
-  if (metronomeClicksAudible()) void clicker.click(true)
-  return new Promise((resolve) => {
-    const tick = () => {
-      if (gen !== blowPitchGen) {
-        tone.noteOff(voiceKey, false)
-        resolve(false)
-        return
-      }
-      const elapsed = (performance.now() - t0) / 1000
-      const frac = Math.min(1, elapsed / plan.measureSec)
-      const virtual = plan.pitchStartTick + frac * plan.measureTicks
-      if (metronomeClicksAudible()) {
-        for (const h of beatsCrossedSigned(prevVirtual, virtual, p.timeSignature, p.ppq)) {
-          void clicker.click(h.downbeat)
-        }
-      }
-      prevVirtual = virtual
-      if (plan.pitchStartTick >= 0) {
-        store.setPlayheadTick(
-          Math.min(plan.contentStartTick, Math.round(virtual)),
-          { snap: false },
-        )
-      }
-      if (!released && elapsed >= plan.holdSec) {
-        released = true
-        tone.noteOff(voiceKey, plan.releaseSec)
-      }
-      if (elapsed >= plan.measureSec) {
-        blowPitchRaf = 0
-        store.setPlayheadTick(plan.contentStartTick, { snap: false })
-        resolve(true)
-        return
-      }
-      blowPitchRaf = requestAnimationFrame(tick)
-    }
-    blowPitchRaf = requestAnimationFrame(tick)
+  blowPitchGen += 1
+  return playBlowPitchIntro({
+    project: p,
+    tone: ensureBlowPitchPlayer(),
+    runtime: introRuntime(),
+    onPlayhead: (tick) => store.setPlayheadTick(tick, { snap: false }),
   })
+}
+
+async function runLeadInIntro(): Promise<boolean> {
+  const p = project.value
+  if (!p) return false
+  const clicker = ensureMetronome()
+  // Lead-in clicks even when in-song metronome is off, unless the mixer strip is muted.
+  const audible = isMetronomeAudible(syncProjectMix(p.parts, p.mix))
+  clicker.setEnabled(audible)
+  blowPitchGen += 1
+  const gen = blowPitchGen
+  try {
+    try {
+      await clicker.ensureLoaded()
+    } catch {
+      /* missing samples — keep the measure, skip clicks */
+    }
+    if (gen !== blowPitchGen || !store.transportPlaying) return false
+    return await runLeadInMeasure({
+      project: p,
+      runtime: introRuntime(),
+      click: (downbeat) => {
+        void clicker.click(downbeat)
+      },
+      clicksAudible: audible,
+    })
+  } finally {
+    clicker.setEnabled(!!project.value?.metronomeEnabled)
+  }
 }
 
 /** If every sounding strip is muted, unmute TTBB (and Sketch when it has locked spans). */
@@ -1049,16 +1035,21 @@ async function onPlay(): Promise<void> {
   } catch (err) {
     console.error('[TagRoll] sound warmUp failed', err)
   }
-  void ensureMetronome().ensureLoaded(prefs.tagRollMetronomeSound)
+  void ensureMetronome().ensureLoaded()
   rebuildScheduler()
   const from = bounds?.fromTick ?? playbackOriginTick.value
   const p = project.value
   store.transportPlaying = true
-  if (!bounds && p && shouldBlowPitchOnPlay(p, from)) {
-    const ok = await runBlowPitchIntro()
-    if (!ok || !store.transportPlaying) return
-    // Skip double metronome click after blow-pitch measure when clicker is on.
-    scheduler?.play(planBlowPitch(p)?.contentStartTick ?? from, { metronomePrime: false })
+  if (!bounds && p && from <= 0 && (shouldBlowPitchOnPlay(p, from) || shouldLeadInOnPlay(p, from))) {
+    if (shouldBlowPitchOnPlay(p, from)) {
+      const ok = await runBlowPitchIntro()
+      if (!ok || !store.transportPlaying) return
+    }
+    if (shouldLeadInOnPlay(p, from)) {
+      const ok = await runLeadInIntro()
+      if (!ok || !store.transportPlaying) return
+    }
+    scheduler?.play(songStartTickAfterIntro(p))
     return
   }
   scheduler?.play(from, bounds ? { untilTick: bounds.untilTick } : undefined)
@@ -1876,7 +1867,7 @@ function onHarmonyCommitAt(payload: {
         { select: 'none' },
       )
       laneChordSession.value = { variant: 'declared', segId: id! }
-      coachOpen.value = false
+      coachOpen.value = false; mixerOpen.value = false
       harmonizeOpen.value = true
       void nextTick(() => harmonizeRef.value?.forceSketchApplyMode?.())
     })
@@ -2185,9 +2176,7 @@ function toggleHarmonize(): void {
   if (harmonizeOpen.value) onHarmonizeClose()
   else {
     clearLaneChordSession()
-    coachOpen.value = false
-    keyChangeOpen.value = false
-    tweaksOpen.value = false
+    coachOpen.value = false; keyChangeOpen.value = false; tweaksOpen.value = false; mixerOpen.value = false
     store.assignNoteRolesActive = false
     if (sheetLayoutEdit.value) exitSheetLayoutEdit()
     harmonizeOpen.value = true
@@ -2201,7 +2190,7 @@ function toggleKeyChange(): void {
     clearLaneChordSession()
     coachOpen.value = false
     if (harmonizeOpen.value) onHarmonizeClose()
-    tweaksOpen.value = false
+    tweaksOpen.value = false; mixerOpen.value = false
     store.assignNoteRolesActive = false
     keyChangeOpen.value = true
   }
@@ -2215,7 +2204,7 @@ function toggleTweaks(): void {
     coachOpen.value = false
     if (harmonizeOpen.value) onHarmonizeClose()
     keyChangeOpen.value = false
-    sheetFormatOpen.value = false
+    sheetFormatOpen.value = false; mixerOpen.value = false
     store.assignNoteRolesActive = false
     tweaksOpen.value = true
   }
@@ -2238,7 +2227,7 @@ async function enterSheetLayoutEdit(): Promise<void> {
   keyChangeOpen.value = false
   tweaksOpen.value = false
   marksOpen.value = false
-  partsOpen.value = false
+  partsOpen.value = false; mixerOpen.value = false
   sheetPrintOpen.value = false
   store.assignNoteRolesActive = false
   sheetFormatOpen.value = true
@@ -2359,7 +2348,7 @@ function toggleRoles(): void {
   coachOpen.value = false
   marksOpen.value = false
   keyChangeOpen.value = false
-  tweaksOpen.value = false
+  tweaksOpen.value = false; mixerOpen.value = false
   if (harmonizeOpen.value) onHarmonizeClose()
   store.assignNoteRolesActive = true
   // Show role chrome only — melody stripes stay off until Marks toggles them.
@@ -2588,13 +2577,12 @@ const { onKeyDown } = useTagRollEditorKeys({
       :harmonize-open="harmonizeOpen"
       :key-change-open="keyChangeOpen"
       :tweaks-open="tweaksOpen"
-      :roles-open="store.assignNoteRolesActive"
+      :stack-open="chordPreviewOpen"
       :marks-open="marksOpen"
       :parts-open="partsOpen"
       :coach-open="coachOpen"
       :sheet-format-open="sheetFormatOpen"
       :arranging-enabled="arrangingEnabled"
-      :voicing-ranges-open="prefs.tagRollVoicingRangesOpen"
       @export-midi="onExportMidi"
       @export-music-xml="onExportMusicXml"
       @export-audio="onExportAudio"
@@ -2605,11 +2593,10 @@ const { onKeyDown } = useTagRollEditorKeys({
       @open-harmonize="toggleHarmonize"
       @open-key-change="toggleKeyChange"
       @open-tweaks="toggleTweaks"
-      @open-roles="toggleRoles"
+      @open-stack="onToggleChordPreview"
       @open-marks="toggleMarks"
       @open-parts="toggleParts"
       @open-coach="openCoachFromToolbar"
-      @toggle-voicing-ranges="prefs.toggleTagRollVoicingRangesOpen()"
       @open-sheet-format="toggleSheetFormat"
       @open-sheet-print="openSheetPrint"
       @export-sheet-png="onExportSheetPng"
@@ -2832,10 +2819,12 @@ const { onKeyDown } = useTagRollEditorKeys({
             @close="onHarmonizeClose"
           />
           <TagRollMediaBar
-            :playing="store.transportPlaying" :mixer-open="mixerOpen" :preview-open="chordPreviewOpen"
+            :playing="store.transportPlaying" :mixer-open="mixerOpen"
+            :roles-open="store.assignNoteRolesActive"
             @beginning="onReturnToZero" @prev-measure="onPrevMeasure" @next-measure="onNextMeasure"
             @return-origin="onReturnToOrigin" @play-pause="onPlayPause" @stop="onStop"
-            @hear-stack="onHearStack" @mixer="onToggleMixer" @preview="onToggleChordPreview"
+            @hear-stack="onHearStack" @mixer="onToggleMixer"
+            @open-roles="toggleRoles"
             @nudge-time="onNudgeCellW" @nudge-pitch="(d) => store.nudgeCellH(d)"
           />
         </div>
@@ -2894,17 +2883,13 @@ const { onKeyDown } = useTagRollEditorKeys({
             @auto-fix="(idxs) => sheetViewportRef?.runAutoFixOverlaps?.(idxs)"
           />
         </aside>
+        <TagRollMixerPanel :open="mixerOpen" @close="mixerOpen = false" />
       </div>
     </div>
 
     <TagRollPartsPanel v-if="project.view.mode !== 'view'" :open="partsOpen" @close="partsOpen = false" />
     <TagRollViewFiltersPanel :open="marksOpen" @close="marksOpen = false" />
-    <TagRollMixerPanel :open="mixerOpen" @close="mixerOpen = false" />
-    <TagRollChordPreviewPanel
-      :open="chordPreviewOpen"
-      :detect-segments="chordDetectSegments"
-      @close="chordPreviewOpen = false"
-    />
+    <TagRollChordPreviewPanel :open="chordPreviewOpen" :detect-segments="chordDetectSegments" @close="chordPreviewOpen = false" />
     <TagRollShortcutsOverlay :open="shortcutsOpen" @close="shortcutsOpen = false" />
     <SelectionBar
       :count="tupletSelectionBarOpen ? 1 : 0"
@@ -3084,7 +3069,7 @@ const { onKeyDown } = useTagRollEditorKeys({
   min-height: 0;
 }
 .stage.dock-popout :deep(.coach-shell),
-.stage.dock-popout :deep(.tr-hz),
+.stage.dock-popout :deep(.tr-stage-dock),
 .stage.dock-popout :deep(.chord-edit-dock),
 .stage.dock-popout :deep(.keychange-dock) {
   width: 100% !important;
@@ -3118,7 +3103,7 @@ const { onKeyDown } = useTagRollEditorKeys({
   display: flex; flex-direction: column; align-self: stretch; min-height: 0; overflow: hidden;
 }
 .stage-main > :deep(.coach-shell),
-.stage-main > :deep(.tr-hz),
+.stage-main > :deep(.tr-stage-dock),
 .stage-main > :deep(.chord-edit-dock) {
   align-self: stretch;
   height: auto;

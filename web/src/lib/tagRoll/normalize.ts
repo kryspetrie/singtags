@@ -14,7 +14,12 @@ import {
 import { migratePartHotkey, normalizePartHotkey } from './partHotkeys'
 import { syncProjectMix } from './mix'
 import { allocatePrefixedId, newTagRollProjectId } from './ids'
-import { normalizeSoundEnvelope } from './soundEnvelope'
+import {
+  defaultSoundEnvelopes,
+  normalizeSoundEnvelopes,
+  soundEnvelopeForEngine,
+  TAG_ROLL_DEFAULT_SOUND_ENVELOPE,
+} from './soundEnvelope'
 import { TAG_ROLL_DEFAULT_SWING, normalizeSwing } from './swingMap'
 import {
   TAG_ROLL_DEFAULT_BPM,
@@ -22,7 +27,6 @@ import {
   TAG_ROLL_DEFAULT_LENGTH_TICKS,
   TAG_ROLL_DEFAULT_PARTS,
   TAG_ROLL_DEFAULT_SNAP_TICKS,
-  TAG_ROLL_DEFAULT_SOUND_ENVELOPE,
   TAG_ROLL_DEFAULT_TIME_SIGNATURE,
   TAG_ROLL_DEFAULT_VIEW,
   TAG_ROLL_MIDI_MAX,
@@ -201,10 +205,13 @@ export function createEmptyTagRollProject(opts?: { title?: string }): TagRollPro
     soundfontId: TAG_ROLL_DEFAULT_SOUNDFONT_ID,
     soundfontPatch: { ...TAG_ROLL_DEFAULT_SOUNDFONT_PATCH },
     blowPitchEnabled: false,
+    blowPitchMidi: null,
+    leadInMeasureEnabled: false,
     metronomeEnabled: false,
     metronomeSwing: true,
     swing: { ...TAG_ROLL_DEFAULT_SWING },
     midiBakeSwing: true,
+    soundEnvelopes: defaultSoundEnvelopes(),
     soundEnvelope: { ...TAG_ROLL_DEFAULT_SOUND_ENVELOPE },
     tonality: 0,
     tonalityMode: 'major',
@@ -247,6 +254,7 @@ export function normalizeTagRollProject(raw: unknown): TagRollProject | null {
   )
 
   const soundEngine = isPianoSoundEngineId(o.soundEngine) ? o.soundEngine : 'synth'
+  const soundEnvelopes = normalizeSoundEnvelopes(o.soundEnvelopes, o.soundEnvelope)
   const pitchPipeSoundId =
     typeof o.pitchPipeSoundId === 'string' && o.pitchPipeSoundId.trim()
       ? o.pitchPipeSoundId.trim().slice(0, 64)
@@ -313,11 +321,20 @@ export function normalizeTagRollProject(raw: unknown): TagRollProject | null {
     soundfontId,
     soundfontPatch,
     blowPitchEnabled: Boolean(o.blowPitchEnabled),
+    blowPitchMidi: (() => {
+      const raw = (o as { blowPitchMidi?: unknown }).blowPitchMidi
+      if (typeof raw !== 'number' || !Number.isFinite(raw)) return null
+      const midi = Math.round(raw)
+      // Pay-the-key range (E3=52 … E4=64); anything else is treated as key tonic.
+      return midi >= 52 && midi <= 64 ? midi : null
+    })(),
+    leadInMeasureEnabled: Boolean(o.leadInMeasureEnabled),
     metronomeEnabled: Boolean(o.metronomeEnabled),
     metronomeSwing: o.metronomeSwing === false ? false : true,
     swing: normalizeSwing(o.swing),
     midiBakeSwing: o.midiBakeSwing === false ? false : true,
-    soundEnvelope: normalizeSoundEnvelope(o.soundEnvelope),
+    soundEnvelopes,
+    soundEnvelope: { ...soundEnvelopeForEngine(soundEnvelopes, soundEngine) },
     tonality,
     tonalityMode,
     preferFlats,

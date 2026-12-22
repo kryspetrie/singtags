@@ -135,6 +135,8 @@ export function applyHarmonyToNotes(opts: {
   pitches: HarmonyPitches
   /** Insert tick (defaults to melody start — the stack under the cursor). */
   cursorTick?: number
+  /** Stack length (defaults to the melody note — pass a walk/measure slice). */
+  durationTicks?: number
   /**
    * When true, skip parts that already have a note covering the insert tick
    * (preserve sung sparse pitches; only fill empty roles).
@@ -146,7 +148,7 @@ export function applyHarmonyToNotes(opts: {
   const { melody, pitches, idGen } = opts
   const melodyPartId = melody.partId
   const insertTick = Math.max(0, opts.cursorTick ?? melody.startTick)
-  const durationTicks = melody.durationTicks
+  const durationTicks = Math.max(1, opts.durationTicks ?? melody.durationTicks)
   const roleMidi: Record<string, number> = {
     Tenor: pitches.tenor,
     Lead: pitches.lead,

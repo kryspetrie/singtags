@@ -96,7 +96,6 @@ describe('appStateBackup', () => {
     for (const key of [
       'singtags.labs.tagRoll.chordWalkHear.v1',
       'singtags.labs.tagRoll.chordWalkDockCollapsed.v1',
-      'singtags.labs.tagRoll.chordWalkAutoAdvance.v1',
       'singtags.labs.tagRoll.voicingRangeFilter.v1',
     ]) {
       expect(APP_STATE_LOCAL_KEYS).toContain(key)

@@ -53,13 +53,23 @@ describe('matchChordWalkKey', () => {
   describe('Chords panel keys', () => {
     const panel = { ...base, chordsPanel: true }
 
-    it('keeps plain arrows for note nav; Alt+arrows skip moments; Shift+arrows jump measures', () => {
-      expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft' })).toBeNull()
-      expect(matchChordWalkKey({ ...panel, key: 'ArrowRight' })).toBeNull()
+    it('plain and Alt arrows step moments; Shift+arrows jump measures', () => {
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft' })).toBe('prevMoment')
+      expect(matchChordWalkKey({ ...panel, key: 'ArrowRight' })).toBe('nextMoment')
+      expect(
+        matchChordWalkKey({ ...panel, key: 'Unidentified', code: 'ArrowLeft' }),
+      ).toBe('prevMoment')
       expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft', altKey: true })).toBe('prevMoment')
       expect(matchChordWalkKey({ ...panel, key: 'ArrowRight', altKey: true })).toBe('nextMoment')
+      expect(
+        matchChordWalkKey({ ...panel, key: 'Unidentified', code: 'ArrowRight', altKey: true }),
+      ).toBe('nextMoment')
       expect(matchChordWalkKey({ ...panel, key: 'ArrowLeft', shiftKey: true })).toBe('prevMeasure')
       expect(matchChordWalkKey({ ...panel, key: 'ArrowRight', shiftKey: true })).toBe('nextMeasure')
+      // Shift+arrows stay measures even when Alt is also held.
+      expect(
+        matchChordWalkKey({ ...panel, key: 'ArrowRight', altKey: true, shiftKey: true }),
+      ).toBeNull()
       // Never steals Shift+Up/Down (note nudge stays with the editor).
       expect(matchChordWalkKey({ ...panel, key: 'ArrowUp', shiftKey: true })).toBeNull()
       // Never steals dotted duration (`>`).
@@ -76,6 +86,8 @@ describe('matchChordWalkKey', () => {
       expect(matchChordWalkKey({ ...panel, key: 'd' })).toBe('ditto')
       expect(matchChordWalkKey({ ...panel, key: 'D' })).toBe('ditto')
       expect(matchChordWalkKey({ ...panel, key: 'Enter', ctrlKey: true })).toBe('adoptDetected')
+      expect(matchChordWalkKey({ ...panel, key: 'a' })).toBe('adoptDetected')
+      expect(matchChordWalkKey({ ...panel, key: 'A' })).toBe('adoptDetected')
     })
 
     it('is Chords-panel only and respects guards', () => {
@@ -86,6 +98,7 @@ describe('matchChordWalkKey', () => {
       expect(matchChordWalkKey({ ...base, key: 'Enter', ctrlKey: true })).toBeNull()
       expect(matchChordWalkKey({ ...panel, key: 'ArrowRight', altKey: true, typingTarget: true })).toBeNull()
       expect(matchChordWalkKey({ ...panel, key: 'd', rolesAssignActive: true })).toBeNull()
+      expect(matchChordWalkKey({ ...panel, key: 'a', rolesAssignActive: true })).toBeNull()
       expect(matchChordWalkKey({ ...panel, key: 'd', metaKey: true })).toBeNull()
       expect(matchChordWalkKey({ ...panel, key: 'z', ctrlKey: true })).toBeNull()
     })

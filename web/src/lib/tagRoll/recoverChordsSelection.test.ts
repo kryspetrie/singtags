@@ -95,6 +95,76 @@ describe('recoverChordsSelection', () => {
     expect(recovered?.source).toBe('stack')
   })
 
+  it('starts from the sounding stack when Sketch names a different chord', () => {
+    const chord = BARBERSHOP_CHORDS.find((c) => c.id === 'major')!
+    const leadMidi = 64
+    const placed = placeVoicingConcert({
+      chord,
+      rootPc: 0,
+      leadMidi,
+      voicing: '1531',
+      clefFamily: 'ttbb',
+      melodyStaff: 'upper',
+    })!
+    const recovered = recoverChordsSelection({
+      notes: [
+        note('t', placed.tenor, 'n1'),
+        note('l', placed.lead, 'n2'),
+        note('b', placed.bari, 'n3'),
+        note('s', placed.bass, 'n4'),
+      ],
+      parts,
+      sketch: [
+        {
+          id: 'sk1',
+          startTick: 0,
+          endTick: 480,
+          rootPc: 5,
+          quality: 'major',
+          source: 'user',
+          locked: true,
+        },
+      ],
+      tick: 0,
+      leadMidi,
+      preferFlats: false,
+      pcName,
+    })
+    expect(recovered?.source).toBe('stack')
+    expect(recovered?.rootPc).toBe(0)
+    expect(recovered?.natureId).toBe('major')
+  })
+
+  it('names a hand-entered stack that is not a catalogue voicing', () => {
+    const recovered = recoverChordsSelection({
+      notes: [
+        note('t', 67, 'n1'),
+        note('l', 64, 'n2'),
+        note('b', 52, 'n3'),
+        note('s', 48, 'n4'),
+      ],
+      parts,
+      sketch: [
+        {
+          id: 'sk1',
+          startTick: 0,
+          endTick: 480,
+          rootPc: 5,
+          quality: 'major',
+          source: 'user',
+          locked: true,
+        },
+      ],
+      tick: 0,
+      leadMidi: 64,
+      preferFlats: false,
+      pcName,
+    })
+    expect(recovered?.source).toBe('stack')
+    expect(recovered?.rootPc).toBe(0)
+    expect(recovered?.natureId).toBe('major')
+  })
+
   it('returns null when neither sketch nor stack is valid', () => {
     const recovered = recoverChordsSelection({
       notes: [note('l', 60, 'n2')],

@@ -1078,12 +1078,6 @@ export function useArrangingCoachDock(
     pushToRoll()
     declareSketchFromCandidate(c)
     syncCoachChordPreview()
-    if (prefs.tagRollChordWalkAutoAdvance) {
-      // After Apply: next empty, else next moment.
-      const before = selectedMomentId.value
-      stepNextGap()
-      if (selectedMomentId.value === before) stepMoment(1)
-    }
   }
 
   function applyBest(): void {

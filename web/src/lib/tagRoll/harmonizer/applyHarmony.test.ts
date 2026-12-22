@@ -162,6 +162,30 @@ describe('applyHarmonyToNotes', () => {
     expect(bariNotes[2]!.id).not.toBe('b1')
   })
 
+  it('honors an explicit slice duration under a held melody', () => {
+    const melody = {
+      id: 'm1',
+      partId: 'lead',
+      midi: 60,
+      startTick: 0,
+      durationTicks: TAG_ROLL_PPQ * 4,
+    }
+    const next = applyHarmonyToNotes({
+      notes: [melody],
+      parts,
+      melody,
+      pitches,
+      cursorTick: TAG_ROLL_PPQ * 2,
+      durationTicks: TAG_ROLL_PPQ * 2,
+      idGen: idGen(),
+    })
+    expect(next.find((n) => n.partId === 'bari')).toMatchObject({
+      midi: 57,
+      startTick: TAG_ROLL_PPQ * 2,
+      durationTicks: TAG_ROLL_PPQ * 2,
+    })
+  })
+
   it('honors an explicit cursorTick for placement', () => {
     const melody = {
       id: 'm1',

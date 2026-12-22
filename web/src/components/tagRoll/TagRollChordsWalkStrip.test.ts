@@ -23,7 +23,6 @@ function mountStrip(props: Record<string, unknown> = {}) {
       preferFlats: false,
       measureTicks: M,
       hear: true,
-      autoAdvance: false,
       ...props,
     },
   })
@@ -36,6 +35,13 @@ describe('TagRollChordsWalkStrip', () => {
     expect(w.find('.now').text()).toContain('m.7')
     expect(w.find('.now').text()).toContain('G7')
     expect(w.find('.now').text()).toContain('Sketch')
+  })
+
+  it('shows the sounding stack when notes already name a chord', () => {
+    const w = mountStrip({ soundingLabel: 'C' })
+    expect(w.find('.now').text()).toContain('C')
+    expect(w.find('.now').text()).toContain('Stack')
+    expect(w.find('.now').text()).not.toContain('G7')
   })
 
   it('labels Detected and no-chord moments', () => {
@@ -86,18 +92,17 @@ describe('TagRollChordsWalkStrip', () => {
     expect(done.find('button.empty').attributes('disabled')).toBeDefined()
   })
 
-  it('Hear and Auto-advance are switches that emit their new value', async () => {
-    const w = mountStrip({ hear: true, autoAdvance: false })
-    const [hear, auto] = w.findAll('[role="switch"]')
-    expect(hear!.attributes('aria-label')).toBe('Hear as I walk')
-    expect(hear!.attributes('aria-checked')).toBe('true')
-    expect(auto!.attributes('aria-checked')).toBe('false')
-    await hear!.trigger('click')
-    await auto!.trigger('click')
+  it('Hear is a switch that emits its new value', async () => {
+    const w = mountStrip({ hear: true })
+    const switches = w.findAll('[role="switch"]')
+    expect(switches).toHaveLength(1)
+    const hear = switches[0]!
+    expect(hear.attributes('aria-label')).toBe('Hear as I walk')
+    expect(hear.attributes('aria-checked')).toBe('true')
+    await hear.trigger('click')
     expect(w.emitted('update:hear')![0]).toEqual([false])
-    expect(w.emitted('update:autoAdvance')![0]).toEqual([true])
-    expect(w.findAll('.opt')[0]!.classes()).toContain('on')
-    expect(w.findAll('.opt')[1]!.classes()).not.toContain('on')
+    expect(w.find('.opt')!.classes()).toContain('on')
+    expect(w.text()).not.toContain('Auto-advance')
   })
 
   it('contains no raw checkboxes', () => {

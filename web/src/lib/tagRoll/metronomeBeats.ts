@@ -5,6 +5,14 @@ import { beatTicks, measureTicks } from './tempoMap'
 import type { TagRollTimeSignature } from './types'
 import { TAG_ROLL_PPQ } from './types'
 
+/** Start clicks this far ahead of the score beat so they land with the notes. */
+export const METRONOME_CLICK_ADVANCE_SEC = 0.02
+
+/** Tick lookahead that equals {@link METRONOME_CLICK_ADVANCE_SEC} at `bpm`. */
+export function metronomeClickAdvanceTicks(bpm: number, ppq = TAG_ROLL_PPQ): number {
+  return (Math.max(1, bpm) / 60) * ppq * METRONOME_CLICK_ADVANCE_SEC
+}
+
 export type MetronomeBeatHit = {
   /** Absolute tick of the beat. */
   tick: number

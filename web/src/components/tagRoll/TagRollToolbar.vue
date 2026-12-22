@@ -41,13 +41,12 @@ const props = defineProps<{
   harmonizeOpen?: boolean
   keyChangeOpen?: boolean
   tweaksOpen?: boolean
-  rolesOpen?: boolean
+  stackOpen?: boolean
   marksOpen?: boolean
   partsOpen?: boolean
   coachOpen?: boolean
   sheetFormatOpen?: boolean
   arrangingEnabled?: boolean
-  voicingRangesOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -61,11 +60,10 @@ const emit = defineEmits<{
   openHarmonize: []
   openKeyChange: []
   openTweaks: []
-  openRoles: []
+  openStack: []
   openMarks: []
   openParts: []
   openCoach: []
-  toggleVoicingRanges: []
   openSheetFormat: []
   openSheetPrint: []
   exportSheetPng: []
@@ -119,7 +117,7 @@ const pageZoomPct = computed(() => {
 const harmonizeOpen = computed(() => !!props.harmonizeOpen)
 const keyChangeOpen = computed(() => !!props.keyChangeOpen)
 const tweaksOpen = computed(() => !!props.tweaksOpen)
-const rolesOpen = computed(() => !!props.rolesOpen)
+const stackOpen = computed(() => !!props.stackOpen)
 const marksOpen = computed(() => !!props.marksOpen)
 const partsOpen = computed(() => !!props.partsOpen)
 const coachOpen = computed(() => !!props.coachOpen)
@@ -729,6 +727,18 @@ function modeTip(id: TagRollEditorMode, label: string): string {
       </button>
 
       <button
+        v-if="!isSheet"
+        type="button"
+        class="btn sm"
+        :class="{ on: stackOpen }"
+        :aria-expanded="stackOpen"
+        :title="tagRollTip('Show the sounding stack at the playhead', 'Stack')"
+        @click="emit('openStack')"
+      >
+        Stack
+      </button>
+
+      <button
         v-if="!isView && betaFeatures"
         type="button"
         class="btn sm"
@@ -738,18 +748,6 @@ function modeTip(id: TagRollEditorMode, label: string): string {
         @click="emit('openKeyChange')"
       >
         Key change
-      </button>
-
-      <button
-        v-if="!isView"
-        type="button"
-        class="btn sm"
-        :class="{ on: rolesOpen }"
-        :aria-expanded="rolesOpen"
-        :title="tagRollTip('Melody — Lead until a handoff to another part', 'Melody')"
-        @click="emit('openRoles')"
-      >
-        Melody
       </button>
 
       <button
@@ -774,18 +772,6 @@ function modeTip(id: TagRollEditorMode, label: string): string {
         @click="emit('openCoach')"
       >
         Coach
-      </button>
-
-      <button
-        v-if="!isSheet"
-        type="button"
-        class="btn sm"
-        :class="{ on: voicingRangesOpen }"
-        :aria-pressed="!!voicingRangesOpen"
-        :title="tagRollTip('Show ensemble Ranges strip beside the piano — presets via ⚙ on the strip')"
-        @click="emit('toggleVoicingRanges')"
-      >
-        Ranges
       </button>
 
       <button

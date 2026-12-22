@@ -82,10 +82,6 @@ const preferFlats = computed(() => tagStore.current?.preferFlats ?? false)
 const inversionIdx = ref(0)
 const exploreWalkSeed = ref(0)
 const tastePresets = PATH_OPTIMIZE_TASTE_PRESETS
-const autoAdvance = computed({
-  get: () => prefs.tagRollChordWalkAutoAdvance,
-  set: (on: boolean) => prefs.setTagRollChordWalkAutoAdvance(on),
-})
 
 const presetChips: readonly { id: VoicingPresetId; label: string; title?: string }[] = [
   ...VOICING_PRESET_CHIPS,
@@ -591,34 +587,29 @@ onUnmounted(() => {
       </template>
 
       <details
+        v-if="showPassControls"
         class="adv"
         :open="showAdvanced"
         @toggle="showAdvanced = ($event.target as HTMLDetailsElement).open"
       >
         <summary>Advanced</summary>
-        <template v-if="showPassControls">
-          <label class="field">
-            Passes (overlapping windows, up to {{ PATH_OPTIMIZE_MAX_PASSES }})
-            <input
-              v-model.number="maxPasses"
-              type="number"
-              min="1"
-              :max="PATH_OPTIMIZE_MAX_PASSES"
-              step="1"
-              :disabled="!!busy"
-            />
-          </label>
-          <label
-            class="toggle"
-            title="When on, each stage stops once pass-to-pass score gain is tiny."
-          >
-            <input v-model="stopEarly" type="checkbox" :disabled="!!busy" />
-            Stop early on diminishing gains
-          </label>
-        </template>
-        <label class="toggle">
-          <input v-model="autoAdvance" type="checkbox" :disabled="!!busy" />
-          Chord Walk: auto-advance after Apply
+        <label class="field">
+          Passes (overlapping windows, up to {{ PATH_OPTIMIZE_MAX_PASSES }})
+          <input
+            v-model.number="maxPasses"
+            type="number"
+            min="1"
+            :max="PATH_OPTIMIZE_MAX_PASSES"
+            step="1"
+            :disabled="!!busy"
+          />
+        </label>
+        <label
+          class="toggle"
+          title="When on, each stage stops once pass-to-pass score gain is tiny."
+        >
+          <input v-model="stopEarly" type="checkbox" :disabled="!!busy" />
+          Stop early on diminishing gains
         </label>
       </details>
     </div>

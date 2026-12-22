@@ -204,7 +204,7 @@ export function useTagRollEditorKeys(host: TagRollEditorKeysHost) {
       return
     }
 
-    // Chords dock: Ctrl+Enter adopts every Detected chord in scope into Sketch.
+    // Chords dock: A / Ctrl+Enter is Lock All — Detected chords in scope into Sketch.
     if (mod && key === 'Enter' && !readOnly && host.chordWalk.handle(e, { mod: true })) return
 
     if (mod) return
@@ -300,8 +300,18 @@ export function useTagRollEditorKeys(host: TagRollEditorKeysHost) {
       return
     }
 
-    // Chord Walk keys (↑↓ [ ] W F H Q everywhere; Tab, ←→, +/-, </>, D in the Chords dock).
+    // Chord Walk keys (↑↓ [ ] W F H Q everywhere; Tab, ←→ moments, ⇧←→ measure, ;/' quality, +/-, D in the Chords dock).
     if (host.chordWalk.handle(e)) return
+
+    // Alt+←/→ belongs to Chord Walk; never fall through to note nudge / nav.
+    if (
+      e.altKey &&
+      host.chordWalk.chordWalkActive.value &&
+      (key === 'ArrowLeft' || key === 'ArrowRight' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')
+    ) {
+      e.preventDefault()
+      return
+    }
 
     if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
       e.preventDefault()
@@ -325,8 +335,8 @@ export function useTagRollEditorKeys(host: TagRollEditorKeysHost) {
         else host.nudgeSelectedNotes(-1, 0)
         return
       }
-      // Same-part note nav (including while Coach/Harmonize are open). Selection syncs
-      // the edit chord; playhead-only moves below do not.
+      // Same-part note nav (Coach/Harmonize without the Chords dock). Selection syncs
+      // the edit chord; playhead-only moves below do not. Chords dock owns ←/→ for moments.
       if (hasSel && host.navigateSelectedNote(key)) {
         host.ensureSelectedNoteInView()
         return

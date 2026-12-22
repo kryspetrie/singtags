@@ -25,7 +25,11 @@ import {
   overlapWindow,
   shouldDecayOnNoteEnd,
 } from './portamento'
-import { releaseSecForNoteEnd, TAG_ROLL_DEFAULT_SOUND_ENVELOPE } from './soundEnvelope'
+import {
+  releaseSecForNoteEnd,
+  soundEnvelopeForEngine,
+  TAG_ROLL_DEFAULT_SOUND_ENVELOPE,
+} from './soundEnvelope'
 import { TAG_ROLL_DEFAULT_SWING, wallSecondsAtScoreTick } from './swingMap'
 import { secondsAtTick } from './tempoMap'
 import type { TagRollNote, TagRollProject } from './types'
@@ -266,7 +270,11 @@ export async function renderNotes(
   overall.gain.value = 0.22
   overall.connect(offline.destination)
 
-  const env = project.soundEnvelope ?? TAG_ROLL_DEFAULT_SOUND_ENVELOPE
+  const env = soundEnvelopeForEngine(
+    project.soundEnvelopes,
+    project.soundEngine,
+    project.soundEnvelope ?? TAG_ROLL_DEFAULT_SOUND_ENVELOPE,
+  )
   const byPart = new Map<string, TagRollNote[]>()
   for (const n of notes) {
     const list = byPart.get(n.partId) ?? []
@@ -351,6 +359,7 @@ export function buildPartLeftBuffer(
   const right = new Float32Array(length)
   for (let i = 0; i < solo.length; i++) left[i]! = solo[i]!
   for (let i = 0; i < length; i++) right[i]! = accomp[i]!
+  // Linked stereo peak: one gain for both channels so pan is preserved.
   const peak = Math.max(peakOf(left), peakOf(right), 1e-9)
   const headroom = peak > 0.99 ? 0.99 / peak : 1
   if (headroom !== 1) {
@@ -385,6 +394,7 @@ export function buildMixBuffer(
       right[i]! += s * r
     }
   }
+  // Linked stereo peak: one gain for both channels so pan is preserved.
   const peak = Math.max(peakOf(left), peakOf(right), 1e-9)
   const headroom = peak > 0.99 ? 0.99 / peak : 1
   if (headroom !== 1) {

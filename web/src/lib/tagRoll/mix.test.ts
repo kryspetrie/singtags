@@ -11,6 +11,7 @@ import {
   isSketchAudible,
   mixAudiblePeakVolume,
   mixForPart,
+  mixGainOptsFromPrefs,
   mixRelativeVolume,
   mixVolumeToGain,
   partMixGain,
@@ -309,6 +310,12 @@ describe('tagRoll mix', () => {
       expect(sketchMixGain(sk, { normalize: true, overall: 0.5 })).toBeCloseTo(
         TAG_ROLL_CHORD_VOICE_PAD * 0.5,
       )
+    })
+
+    it('prefs always normalize strip ratios, even if a saved Normalize flag is off', () => {
+      expect(
+        mixGainOptsFromPrefs({ tagRollMixNormalize: false, tagRollOverallVolume: 0.8 }),
+      ).toEqual({ normalize: true, overall: 0.8 })
     })
   })
 })

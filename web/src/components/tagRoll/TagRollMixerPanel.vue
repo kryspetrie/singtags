@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * Per-part mute/solo, volume, and pan — floating / draggable like Harmonize.
- * Sketch, Detected, and (when enabled) Metronome use the same M/S controls.
- * Pan only when a row is expanded (not metronome).
+ * Sound Settings dock: Mix, Metronome, and Instrument tabs.
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { midiToNote, noteToMidi } from '../../audio/pianoSamples'
+import { PAY_KEY_MAX_NOTE, PAY_KEY_MIN_NOTE } from '../../audio/pitchPlayer'
+import { tonicMidiForPitchClass } from '../../lib/tagRoll/blowPitch'
 import {
   mixAudiblePeakVolume,
   syncProjectMix,
@@ -20,15 +21,23 @@ import {
   usePreferencesStore,
 } from '../../stores/preferences'
 import { useTagRollStore } from '../../stores/tagRoll'
+import InfoTips from '../InfoTips.vue'
 import UiSwitch from '../UiSwitch.vue'
+import TagRollMetronomeClickDetails from './TagRollMetronomeClickDetails.vue'
+import TagRollSoundEngineDetails from './TagRollSoundEngineDetails.vue'
+import TagRollSoundSwingSection from './TagRollSoundSwingSection.vue'
+import TagRollStageDock from './TagRollStageDock.vue'
 
-const props = defineProps<{
-  open: boolean
-}>()
+defineProps<{ open: boolean }>()
+const emit = defineEmits<{ close: [] }>()
 
-const emit = defineEmits<{
-  close: []
-}>()
+export type SoundSettingsTab = 'mix' | 'metronome' | 'instrument'
+const TABS: { id: SoundSettingsTab; label: string }[] = [
+  { id: 'mix', label: 'Mix' },
+  { id: 'metronome', label: 'Metronome' },
+  { id: 'instrument', label: 'Instrument' },
+]
+const tab = ref<SoundSettingsTab>('mix')
 
 const store = useTagRollStore()
 const prefs = usePreferencesStore()
@@ -39,9 +48,16 @@ type MixRow = {
   name: string
   color: string
   mix: { volume: number; pan: number; mute: boolean; solo: boolean }
-  /** Metronome has volume + M/S but no pan expand. */
   metronome: boolean
 }
+
+const blowPitchChoices = computed(() => {
+  const min = noteToMidi(PAY_KEY_MIN_NOTE)
+  const max = noteToMidi(PAY_KEY_MAX_NOTE)
+  const out: { midi: number; label: string }[] = []
+  for (let m = min; m <= max; m++) out.push({ midi: m, label: midiToNote(m) })
+  return out
+})
 
 const rows = computed((): MixRow[] => {
   const p = project.value
@@ -49,13 +65,7 @@ const rows = computed((): MixRow[] => {
   const mix = syncProjectMix(p.parts, p.mix)
   const out: MixRow[] = p.parts.map((part) => {
     const m = mix.find((x) => x.partId === part.id)!
-    return {
-      id: part.id,
-      name: part.name,
-      color: part.color,
-      mix: m,
-      metronome: false,
-    }
+    return { id: part.id, name: part.name, color: part.color, mix: m, metronome: false }
   })
   const sketchMix = mix.find((x) => x.partId === TAG_ROLL_SKETCH_MIX_ID)
   if (sketchMix) {
@@ -77,145 +87,35 @@ const rows = computed((): MixRow[] => {
       metronome: false,
     })
   }
-  if (p.metronomeEnabled) {
-    const metroMix = mix.find((x) => x.partId === TAG_ROLL_METRONOME_MIX_ID)
-    if (metroMix) {
-      out.push({
-        id: TAG_ROLL_METRONOME_MIX_ID,
-        name: 'Metronome',
-        color: '#887f72',
-        mix: {
-          ...metroMix,
-          // Volume lives in prefs so it persists across projects.
-          volume: prefs.tagRollMetronomeVolume,
-        },
-        metronome: true,
-      })
-    }
+  const metroMix = mix.find((x) => x.partId === TAG_ROLL_METRONOME_MIX_ID)
+  if (metroMix) {
+    out.push({
+      id: TAG_ROLL_METRONOME_MIX_ID,
+      name: 'Metronome',
+      color: '#887f72',
+      mix: { ...metroMix, volume: prefs.tagRollMetronomeVolume },
+      metronome: true,
+    })
   }
   return out
 })
 
-/** Row ids with pan revealed. */
 const expanded = ref<Record<string, boolean>>({})
-
-const panelRef = ref<HTMLElement | null>(null)
-const pos = ref({ x: 0, y: 0 })
-const positioned = ref(false)
-let drag:
-  | {
-      pointerId: number
-      startX: number
-      startY: number
-      origX: number
-      origY: number
-    }
-  | null = null
-
-const PANEL_W = 300
-const PANEL_MARGIN = 12
-
-function clampPos(x: number, y: number): { x: number; y: number } {
-  const el = panelRef.value
-  const w = el?.offsetWidth || PANEL_W
-  const h = el?.offsetHeight || 280
-  const maxX = Math.max(PANEL_MARGIN, window.innerWidth - w - PANEL_MARGIN)
-  const maxY = Math.max(
-    PANEL_MARGIN,
-    window.innerHeight - Math.min(h, window.innerHeight - PANEL_MARGIN * 2) - PANEL_MARGIN,
-  )
-  return {
-    x: Math.min(maxX, Math.max(PANEL_MARGIN, x)),
-    y: Math.min(maxY, Math.max(PANEL_MARGIN, y)),
-  }
-}
-
-function placeDefaultRight(): void {
-  const el = panelRef.value
-  const w = el?.offsetWidth || PANEL_W
-  pos.value = clampPos(window.innerWidth - w - PANEL_MARGIN, 72)
-  positioned.value = true
-}
-
-function onDragPointerDown(e: PointerEvent): void {
-  if (e.button !== 0) return
-  const t = e.target as HTMLElement | null
-  if (t?.closest('button, a, input, select, textarea, label')) return
-  drag = {
-    pointerId: e.pointerId,
-    startX: e.clientX,
-    startY: e.clientY,
-    origX: pos.value.x,
-    origY: pos.value.y,
-  }
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  e.preventDefault()
-}
-
-function onDragPointerMove(e: PointerEvent): void {
-  if (!drag || e.pointerId !== drag.pointerId) return
-  pos.value = clampPos(
-    drag.origX + (e.clientX - drag.startX),
-    drag.origY + (e.clientY - drag.startY),
-  )
-}
-
-function onDragPointerUp(e: PointerEvent): void {
-  if (!drag || e.pointerId !== drag.pointerId) return
-  drag = null
-  try {
-    ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
-  } catch {
-    /* already released */
-  }
-}
-
-function onWinResize(): void {
-  if (!positioned.value) return
-  pos.value = clampPos(pos.value.x, pos.value.y)
-}
-
-watch(
-  () => props.open,
-  async (open) => {
-    if (!open) return
-    await nextTick()
-    if (!positioned.value) placeDefaultRight()
-    else pos.value = clampPos(pos.value.x, pos.value.y)
-  },
-)
-
-onMounted(() => {
-  window.addEventListener('resize', onWinResize)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('resize', onWinResize)
-})
-
 function isExpanded(id: string): boolean {
   return !!expanded.value[id]
 }
-
 function toggleExpanded(id: string): void {
   expanded.value = { ...expanded.value, [id]: !expanded.value[id] }
-  void nextTick(() => {
-    if (positioned.value) pos.value = clampPos(pos.value.x, pos.value.y)
-  })
 }
 
 function onMute(partId: string, mute: boolean): void {
-  // Muting a soloed strip must drop solo, or the solo bus stays armed with nothing audible.
   if (mute) store.patchPartMix(partId, { mute: true, solo: false })
   else store.patchPartMix(partId, { mute: false })
 }
-
 function onSolo(partId: string, solo: boolean): void {
-  // Solo implies audible — Sketch/Detected often start muted, so solo alone was silence.
   if (solo) store.patchPartMix(partId, { solo: true, mute: false })
   else store.patchPartMix(partId, { solo: false })
 }
-
 function onVolume(partId: string, e: Event): void {
   const v = Number((e.target as HTMLInputElement).value)
   if (!Number.isFinite(v)) return
@@ -225,150 +125,154 @@ function onVolume(partId: string, e: Event): void {
   }
   store.patchPartMix(partId, { volume: v }, { history: false })
 }
-
 function onOverallVolume(e: Event): void {
   const v = Number((e.target as HTMLInputElement).value)
-  if (!Number.isFinite(v)) return
-  prefs.setTagRollOverallVolume(v)
+  if (Number.isFinite(v)) prefs.setTagRollOverallVolume(v)
 }
-
-/** Effective % after Normalize (for the readout hint under each strip). */
 function normalizedPct(volume: number): number | null {
-  if (!prefs.tagRollMixNormalize) return null
   const p = project.value
   if (!p) return null
   const peak = mixAudiblePeakVolume(syncProjectMix(p.parts, p.mix))
   if (!(peak > 0)) return null
   return Math.round((volume / peak) * 100)
 }
-
 function onPan(partId: string, e: Event): void {
   const v = Number((e.target as HTMLInputElement).value)
-  if (!Number.isFinite(v)) return
-  store.patchPartMix(partId, { pan: v }, { history: false })
+  if (Number.isFinite(v)) store.patchPartMix(partId, { pan: v }, { history: false })
 }
-
 function panLabel(pan: number): string {
   if (Math.abs(pan) < 0.05) return 'C'
   if (pan < 0) return `L${Math.round(Math.abs(pan) * 100)}`
   return `R${Math.round(pan * 100)}`
 }
+const overridePitchOn = computed(
+  () => project.value?.blowPitchMidi != null && Number.isFinite(project.value.blowPitchMidi),
+)
+
+function onOverridePitch(on: boolean): void {
+  if (!on) {
+    store.setBlowPitchMidi(null)
+    return
+  }
+  const p = project.value
+  if (!p) return
+  store.setBlowPitchMidi(tonicMidiForPitchClass(p.tonality))
+}
+
+function onBlowPitchMidi(e: Event): void {
+  const n = Number((e.target as HTMLSelectElement).value)
+  if (Number.isFinite(n)) store.setBlowPitchMidi(n)
+}
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      v-if="open && project"
-      ref="panelRef"
-      class="tr-mix"
-      role="complementary"
-      aria-label="Mixer"
-      aria-modal="false"
-      :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
-    >
-      <header
-        class="head"
-        title="Drag to move"
-        @pointerdown="onDragPointerDown"
-        @pointermove="onDragPointerMove"
-        @pointerup="onDragPointerUp"
-        @pointercancel="onDragPointerUp"
+  <TagRollStageDock
+    v-if="open && project"
+    class="tr-mix"
+    label="Sound"
+    title="Sound"
+    @close="emit('close')"
+  >
+    <template #actions>
+      <button
+        v-if="tab === 'mix'"
+        type="button"
+        class="btn ghost sm"
+        :title="tagRollTip('Clear all part solos')"
+        @click="store.clearMixSolos()"
       >
-        <h2 class="title">Mixer</h2>
-        <div class="head-actions">
-          <button
-            type="button"
-            class="btn ghost sm"
-            :title="tagRollTip('Clear all part solos')"
-            @click="store.clearMixSolos()"
-          >
-            Clear solos
-          </button>
-          <button
-            type="button"
-            class="btn ghost"
-            :aria-label="tagRollTip('Close', 'Esc')"
-            :title="tagRollTip('Close', 'Esc')"
-            @click="emit('close')"
-          >
-            ✕
-          </button>
-        </div>
-      </header>
+        Clear solos
+      </button>
+    </template>
 
-      <p class="hint">
-        Expand a row for pan. Mute / solo on parts, Sketch, and Detected; Metronome has mute only.
-        Past 100% is soft overdrive (compressed, not a hard clip).
-      </p>
+    <div class="tabs" role="tablist" aria-label="Sound">
+      <button
+        v-for="t in TABS"
+        :key="t.id"
+        type="button"
+        role="tab"
+        class="tab"
+        :class="{ on: tab === t.id }"
+        :aria-selected="tab === t.id"
+        @click="tab = t.id"
+      >
+        {{ t.label }}
+      </button>
+    </div>
 
-      <div class="overall" aria-label="Overall mix">
+    <div v-if="tab === 'mix'" class="pane mix-pane" role="tabpanel" aria-label="Mix">
+    <p class="hint">Expand a part for pan. Strip levels always normalize so the loudest part sits at 100% of Main Mix.</p>
+
+    <div class="overall" aria-label="Main Mix">
+      <label class="slider vol overall-vol" :title="tagRollTip('Main Mix volume')">
+        <span class="lbl">Main Mix</span>
+        <input
+          type="range"
+          min="0"
+          :max="TAG_ROLL_OVERALL_VOLUME_MAX"
+          step="0.01"
+          :value="prefs.tagRollOverallVolume"
+          aria-label="Main Mix volume"
+          @input="onOverallVolume"
+        />
+        <span class="val" :class="{ od: prefs.tagRollOverallVolume > 1 }">
+          {{ Math.round(prefs.tagRollOverallVolume * 100) }}%{{
+            prefs.tagRollOverallVolume > 1 ? ' OD' : ''
+          }}
+        </span>
+      </label>
+    </div>
+
+    <ul class="list" role="list">
+      <li
+        v-for="row in rows"
+        :key="row.id"
+        class="row"
+        :class="{
+          expanded: !row.metronome && isExpanded(row.id),
+          soloed: row.mix.solo,
+          'metro-row': row.metronome,
+          'metro-off': row.metronome && !project.metronomeEnabled,
+        }"
+      >
+        <button
+          v-if="!row.metronome"
+          type="button"
+          class="expand"
+          :aria-expanded="isExpanded(row.id)"
+          :aria-label="isExpanded(row.id) ? `Collapse ${row.name}` : `Expand ${row.name} for pan`"
+          :title="isExpanded(row.id) ? 'Hide pan' : 'Show pan'"
+          @click="toggleExpanded(row.id)"
+        >
+          {{ isExpanded(row.id) ? '▾' : '▸' }}
+        </button>
+        <span v-else class="expand-spacer" aria-hidden="true" />
+        <span
+          class="swatch"
+          :class="{ 'metro-swatch': row.metronome }"
+          :style="row.metronome ? undefined : { background: row.color }"
+          aria-hidden="true"
+        />
+        <span class="name">{{ row.name }}</span>
+
         <div
-          class="opt"
-          :class="{ on: prefs.tagRollMixNormalize }"
-          title="Keep strip fader ratios, but scale so the loudest audible part/Sketch/Detected strip hits 100% before Overall Volume"
+          class="ms-tog"
+          role="group"
+          :aria-label="row.metronome ? `${row.name} on or off` : `${row.name} mute and solo`"
         >
-          <span>Normalize</span>
-          <UiSwitch
-            :model-value="prefs.tagRollMixNormalize"
-            aria-label="Normalize mix to 100%"
-            @update:model-value="prefs.setTagRollMixNormalize($event)"
-          />
-        </div>
-        <label class="slider vol overall-vol" :title="tagRollTip('Overall volume')">
-          <span class="lbl">Overall Volume</span>
-          <input
-            type="range"
-            min="0"
-            :max="TAG_ROLL_OVERALL_VOLUME_MAX"
-            step="0.01"
-            :value="prefs.tagRollOverallVolume"
-            aria-label="Overall volume"
-            @input="onOverallVolume"
-          />
-          <span class="val" :class="{ od: prefs.tagRollOverallVolume > 1 }">
-            {{ Math.round(prefs.tagRollOverallVolume * 100) }}%{{
-              prefs.tagRollOverallVolume > 1 ? ' OD' : ''
-            }}
-          </span>
-        </label>
-      </div>
-
-      <ul class="list" role="list">
-        <li
-          v-for="row in rows"
-          :key="row.id"
-          class="row"
-          :class="{
-            expanded: !row.metronome && isExpanded(row.id),
-            soloed: row.mix.solo,
-            'metro-row': row.metronome,
-          }"
-        >
-          <button
-            v-if="!row.metronome"
-            type="button"
-            class="expand"
-            :aria-expanded="isExpanded(row.id)"
-            :aria-label="isExpanded(row.id) ? `Collapse ${row.name}` : `Expand ${row.name} for pan`"
-            :title="isExpanded(row.id) ? 'Hide pan' : 'Show pan'"
-            @click="toggleExpanded(row.id)"
-          >
-            {{ isExpanded(row.id) ? '▾' : '▸' }}
-          </button>
-          <span v-else class="expand-spacer" aria-hidden="true" />
-          <span
-            class="swatch"
-            :class="{ 'metro-swatch': row.metronome }"
-            :style="row.metronome ? undefined : { background: row.color }"
-            aria-hidden="true"
-          />
-          <span class="name">{{ row.name }}</span>
-
-          <div
-            class="ms-tog"
-            role="group"
-            :aria-label="row.metronome ? `${row.name} mute` : `${row.name} mute and solo`"
-          >
+          <template v-if="row.metronome">
+            <button
+              type="button"
+              class="ms-btn power"
+              :class="{ on: project.metronomeEnabled }"
+              :aria-pressed="project.metronomeEnabled"
+              :title="tagRollTip('Metronome on during playback')"
+              @click="store.setMetronomeEnabled(!project.metronomeEnabled)"
+            >
+              {{ project.metronomeEnabled ? 'On' : 'Off' }}
+            </button>
+          </template>
+          <template v-else>
             <button
               type="button"
               class="ms-btn mute"
@@ -380,7 +284,6 @@ function panLabel(pan: number): string {
               M
             </button>
             <button
-              v-if="!row.metronome"
               type="button"
               class="ms-btn solo"
               :class="{ on: row.mix.solo }"
@@ -390,100 +293,172 @@ function panLabel(pan: number): string {
             >
               S
             </button>
-          </div>
+          </template>
+        </div>
 
-          <label class="slider vol" :title="tagRollTip(`${row.name} volume`)">
-            <span class="lbl">Vol</span>
-            <input
-              type="range"
-              min="0"
-              :max="row.metronome ? TAG_ROLL_METRONOME_VOLUME_MAX : TAG_ROLL_VOLUME_MAX"
-              step="0.01"
-              :value="row.mix.volume"
-              :aria-label="`${row.name} volume`"
-              @input="onVolume(row.id, $event)"
-            />
-            <span
-              class="val"
-              :class="{ od: row.mix.volume > 1 }"
-              :title="
-                !row.metronome && normalizedPct(row.mix.volume) != null
-                  ? `Plays at ${normalizedPct(row.mix.volume)}% after Normalize`
-                  : undefined
-              "
-            >
-              {{ Math.round(row.mix.volume * 100) }}%{{ row.mix.volume > 1 ? ' OD' : '' }}
-            </span>
-          </label>
-          <label
-            v-if="!row.metronome && isExpanded(row.id)"
-            class="slider pan"
-            :title="tagRollTip(`${row.name} pan`)"
+        <label class="slider vol" :title="tagRollTip(`${row.name} volume`)">
+          <span class="lbl">Vol</span>
+          <input
+            type="range"
+            min="0"
+            :max="row.metronome ? TAG_ROLL_METRONOME_VOLUME_MAX : TAG_ROLL_VOLUME_MAX"
+            step="0.01"
+            :value="row.mix.volume"
+            :aria-label="`${row.name} volume`"
+            @input="onVolume(row.id, $event)"
+          />
+          <span
+            class="val"
+            :class="{ od: row.mix.volume > 1 }"
+            :title="
+              !row.metronome && normalizedPct(row.mix.volume) != null
+                ? `Plays at ${normalizedPct(row.mix.volume)}% of Main Mix`
+                : undefined
+            "
           >
-            <span class="lbl">Pan</span>
-            <input
-              type="range"
-              min="-1"
-              max="1"
-              step="0.05"
-              :value="row.mix.pan"
-              :aria-label="`${row.name} pan`"
-              @input="onPan(row.id, $event)"
-            />
-            <span class="val">{{ panLabel(row.mix.pan) }}</span>
-          </label>
-        </li>
-      </ul>
+            {{ Math.round(row.mix.volume * 100) }}%{{ row.mix.volume > 1 ? ' OD' : '' }}
+          </span>
+        </label>
+        <label
+          v-if="!row.metronome && isExpanded(row.id)"
+          class="slider pan"
+          :title="tagRollTip(`${row.name} pan`)"
+        >
+          <span class="lbl">Pan</span>
+          <input
+            type="range"
+            min="-1"
+            max="1"
+            step="0.05"
+            :value="row.mix.pan"
+            :aria-label="`${row.name} pan`"
+            @input="onPan(row.id, $event)"
+          />
+          <span class="val">{{ panLabel(row.mix.pan) }}</span>
+        </label>
+      </li>
+    </ul>
+
+    <section class="blow" aria-label="Blow pitch">
+      <div class="field blow-head">
+        <span class="lbl">Blow pitch</span>
+        <UiSwitch
+          :model-value="project.blowPitchEnabled"
+          aria-label="Blow pitch"
+          @update:model-value="store.setBlowPitchEnabled($event)"
+        />
+        <InfoTips
+          label="About blow pitch"
+          title="Blow pitch"
+        >
+          <p class="tip-copy">
+            Blow pitch sounds one measure of pitch-pipe tone before the first notes.
+            The tone fades in and fades out across that measure.
+            It applies only when you start playback from the beginning of the piece.
+            The metronome stays silent during the pitch.
+          </p>
+        </InfoTips>
+      </div>
+      <div class="field blow-head">
+        <span class="lbl">Lead-in</span>
+        <UiSwitch
+          :model-value="project.leadInMeasureEnabled"
+          aria-label="Lead-in measure"
+          @update:model-value="store.setLeadInMeasureEnabled($event)"
+        />
+        <InfoTips
+          label="About lead-in measure"
+          title="Lead-in measure"
+        >
+          <p class="tip-copy">
+            Lead-in plays one measure of metronome after blow pitch, then the song.
+            It applies only when you start playback from the beginning. Mute the
+            mixer metronome strip to silence those clicks.
+          </p>
+        </InfoTips>
+      </div>
+      <template v-if="project.blowPitchEnabled">
+        <div class="field">
+          <span class="lbl">Override Pitch</span>
+          <UiSwitch
+            :model-value="overridePitchOn"
+            aria-label="Override Pitch"
+            @update:model-value="onOverridePitch"
+          />
+        </div>
+        <label
+          v-if="overridePitchOn"
+          class="field"
+          :title="tagRollTip('Pitch to blow instead of the song-key tonic')"
+        >
+          <span class="lbl">Pitch Override</span>
+          <select
+            class="sel"
+            :value="project.blowPitchMidi ?? ''"
+            aria-label="Pitch Override"
+            @change="onBlowPitchMidi"
+          >
+            <option v-for="o in blowPitchChoices" :key="o.midi" :value="o.midi">
+              {{ o.label }}
+            </option>
+          </select>
+        </label>
+      </template>
+    </section>
     </div>
-  </Teleport>
+
+    <div v-else-if="tab === 'metronome'" class="pane" role="tabpanel" aria-label="Metronome">
+      <h3 class="sec-title">Metronome Settings</h3>
+      <TagRollSoundSwingSection />
+      <TagRollMetronomeClickDetails />
+    </div>
+    <div v-else class="pane" role="tabpanel" aria-label="Instrument">
+      <h3 class="sec-title">Instrument Settings</h3>
+      <TagRollSoundEngineDetails />
+    </div>
+  </TagRollStageDock>
 </template>
 
 <style scoped>
-.tr-mix {
-  position: fixed;
-  z-index: 220;
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 55%, transparent);
+}
+.tab {
+  min-height: 1.85rem;
+  padding: 0.2rem 0.25rem;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tab + .tab {
+  border-left: 1px solid var(--border);
+}
+.tab.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+.pane {
   display: grid;
   gap: 0.4rem;
-  width: min(18.5rem, calc(100vw - 1.5rem));
-  max-height: calc(100dvh - 1.5rem);
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 0.55rem 0.65rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
-  box-shadow:
-    0 12px 40px color-mix(in srgb, #000 18%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent);
-  color: var(--text);
-  pointer-events: auto;
-  scrollbar-gutter: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  align-content: start;
 }
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-  margin: -0.1rem -0.1rem 0;
-  padding: 0.1rem;
-  border-radius: 8px;
-}
-.head:active {
-  cursor: grabbing;
-}
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-.title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  pointer-events: none;
+.mix-pane {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  overflow: auto;
+  align-content: stretch;
+  padding-bottom: 3.6rem;
 }
 .hint {
   margin: 0;
@@ -499,22 +474,15 @@ function panLabel(pan: number): string {
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg, var(--surface)) 55%, transparent);
 }
-.overall .opt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: var(--muted);
-}
-.overall .opt.on {
-  color: var(--text);
-}
 .overall-vol .lbl {
   width: auto;
-  min-width: 2.6rem;
+  min-width: 3.6rem;
   white-space: nowrap;
+}
+.sec-title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 750;
 }
 .list {
   list-style: none;
@@ -523,6 +491,8 @@ function panLabel(pan: number): string {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  min-height: 0;
+  overflow: auto;
 }
 .row {
   display: grid;
@@ -547,8 +517,8 @@ function panLabel(pan: number): string {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
 }
-.metro-row {
-  margin-top: 0.1rem;
+.metro-off {
+  opacity: 0.72;
 }
 .expand {
   grid-area: expand;
@@ -564,12 +534,7 @@ function panLabel(pan: number): string {
   color: var(--muted);
   font: inherit;
   font-size: 0.7rem;
-  line-height: 1;
   cursor: pointer;
-}
-.expand:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--border) 35%, transparent);
 }
 .expand-spacer {
   grid-area: expand;
@@ -607,15 +572,12 @@ function panLabel(pan: number): string {
   min-width: 1.55rem;
   padding: 0.12rem 0.35rem;
   border: none;
-  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
   cursor: pointer;
-  line-height: 1.2;
 }
 .ms-btn + .ms-btn {
   border-left: 1px solid var(--border);
@@ -624,13 +586,13 @@ function panLabel(pan: number): string {
   background: color-mix(in srgb, var(--muted) 28%, var(--surface));
   color: var(--text);
 }
-.ms-btn.solo.on {
+.ms-btn.solo.on,
+.ms-btn.power.on {
   background: color-mix(in srgb, var(--accent) 28%, var(--surface));
   color: var(--accent);
 }
-.ms-btn:hover:not(.on) {
-  color: var(--text);
-  background: color-mix(in srgb, var(--border) 30%, transparent);
+.ms-btn.power {
+  min-width: 2.1rem;
 }
 .slider.vol {
   grid-area: vol;
@@ -658,7 +620,6 @@ function panLabel(pan: number): string {
   font-size: 0.62rem;
   color: var(--muted);
   min-width: 2.2rem;
-  width: auto;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -666,6 +627,52 @@ function panLabel(pan: number): string {
 .val.od {
   color: var(--accent);
   font-weight: 700;
+}
+.blow {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 55%, transparent);
+}
+.blow .field {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.blow-head {
+  justify-content: flex-start;
+}
+.blow .lbl {
+  width: auto;
+  min-width: 6.4rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.blow .sel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2.7rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg, var(--surface));
+  color: var(--text);
+  font: inherit;
+}
+.tip-copy {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.chk {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent);
 }
 .btn {
   border: 1px solid var(--border);

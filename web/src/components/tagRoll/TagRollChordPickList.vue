@@ -3,7 +3,8 @@
  * Shared chord catalog for Harmonize + Sketch/Detected popover.
  * Groups by root (all C qualities on one row) to favor width over vertical scroll.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { chordPickMoreOpen } from '../../composables/chordPickMoreOpen'
 import {
   optionKey,
   optionKeyFromRootPc,
@@ -74,29 +75,17 @@ const emit = defineEmits<{
 }>()
 
 const showMore = ref(false)
+watch(showMore, (on) => {
+  chordPickMoreOpen.value = on
+}, { immediate: true })
+onUnmounted(() => {
+  chordPickMoreOpen.value = false
+})
 /** Melody filter: collapse “does not contain” so the list actually looks filtered. */
 watch(
   () => props.disableNonMelody,
   (on) => {
     if (on) showMore.value = false
-  },
-  { immediate: true },
-)
-/** Keep a marked chromatic chord (often a tritone sub) visible without hunting More. */
-watch(
-  () =>
-    [
-      (props.marks ?? []).map((m) => `${m.rootPc}:${m.natureId}:${m.kind}`).join('|'),
-      props.more.map((o) => optionKey(o)).join('|'),
-    ] as const,
-  () => {
-    const marks = props.marks
-    if (!marks?.length) return
-    if (
-      props.more.some((o) => marksForOption(marks, o.rootPc, o.chordId).length > 0)
-    ) {
-      showMore.value = true
-    }
   },
   { immediate: true },
 )
@@ -198,6 +187,18 @@ const primaryGroups = computed(() =>
 const moreGroups = computed(() =>
   groupByRoot(props.sectionByLead ? otherOpts.value : rank(props.more)),
 )
+
+/** Marked / selected Chromatic chips stay visible while that section is collapsed. */
+const pinnedMoreGroups = computed(() => {
+  if (showMore.value) return []
+  const marks = props.marks ?? []
+  const pinned = (props.sectionByLead ? otherOpts.value : rank(props.more)).filter(
+    (o) =>
+      optionKey(o) === props.selectedKey ||
+      marksForOption(marks, o.rootPc, o.chordId).length > 0,
+  )
+  return groupByRoot(pinned)
+})
 
 const moreCount = computed(() =>
   moreGroups.value.reduce((n, g) => n + g.options.length, 0),
@@ -398,6 +399,53 @@ function titleOf(o: HarmonizeChordOption): string {
 
       <p v-if="!primaryGroups.length && !moreGroups.length" class="empty">{{ emptyPrimaryText }}</p>
       <p v-else-if="!sectionByLead && !primaryGroups.length" class="empty">{{ emptyPrimaryText }}</p>
+
+      <div
+        v-for="g in pinnedMoreGroups"
+        :key="`pin-${g.rootPc}`"
+        class="root-row"
+      >
+        <span class="root-gutter" :title="`${g.nameLabel} · ${g.romanLabel}`">
+          {{ labelMode === 'roman' ? g.romanLabel : g.nameLabel }}
+        </span>
+        <div class="root-chips">
+          <button
+            v-for="o in g.options"
+            :key="`pin-${optionKey(o)}`"
+            type="button"
+            class="chord"
+            role="option"
+            :class="{
+              on: selectedKey === optionKey(o),
+              locked: isLockedOut(o),
+              'suggest-best': suggestRank(o) === 0,
+              'suggest-alt': suggestRank(o) === 1 || suggestRank(o) === 2,
+              'suggest-cadence': !!hintFor(o)?.cadence,
+              ...markClass(o),
+            }"
+            :aria-selected="selectedKey === optionKey(o)"
+            :aria-disabled="isLockedOut(o)"
+            :disabled="isLockedOut(o)"
+            :title="titleOf(o)"
+            @click="onClick(o)"
+            @pointerdown="onPointerDown(o, $event)"
+            @pointerup="onPointerUp"
+            @pointercancel="onPointerUp"
+            @lostpointercapture="onPointerUp"
+          >
+            <span class="cn">{{ chipLabel(o) }}</span>
+            <span v-if="chipSecondary(o)" class="cr">{{ chipSecondary(o) }}</span>
+            <span v-if="optionMarks(o).length" class="marks" aria-hidden="true">
+              <span
+                v-for="m in optionMarks(o)"
+                :key="m.kind"
+                class="mk"
+                :class="`mark-${m.kind}`"
+              >{{ CHORD_WALK_MARK_SHORT[m.kind] }}</span>
+            </span>
+          </button>
+        </div>
+      </div>
 
       <button
         v-if="moreCount"

@@ -68,6 +68,43 @@ describe('listWalkMoments', () => {
     })
     expect(m.map((x) => x.id)).toEqual(['s1'])
   })
+
+  it('keeps Detected leftovers after a Sketch slice on a held span', () => {
+    const m = listWalkMoments({
+      sketch: [sk('s1', 0, 1920)],
+      detected: [det('d1', 0, 3840)],
+      melody: [note('n1', 0, 3840)],
+    })
+    expect(m.map((x) => [x.id, x.startTick, x.endTick, x.kind])).toEqual([
+      ['s1', 0, 1920, 'sketch'],
+      ['d1@1920', 1920, 3840, 'detected'],
+    ])
+  })
+
+  it('keeps a gap on the uncovered tail of a held note after a Sketch slice', () => {
+    const m = listWalkMoments({
+      sketch: [sk('s1', 0, 1920)],
+      detected: [],
+      melody: [note('n1', 0, 3840)],
+    })
+    expect(m.map((x) => [x.id, x.startTick, x.endTick, x.kind])).toEqual([
+      ['s1', 0, 1920, 'sketch'],
+      ['gap:n1@1920', 1920, 3840, 'gap'],
+    ])
+  })
+
+  it('splits a held chord at each bar line when measureTicks is set', () => {
+    const m = listWalkMoments({
+      sketch: [],
+      detected: [{ ...det('d1', 0, 3840), rootPc: 0, quality: 'major' }],
+      melody: [note('n1', 0, 3840)],
+      measureTicks: 1920,
+    })
+    expect(m.map((x) => [x.id, x.startTick, x.endTick])).toEqual([
+      ['d1', 0, 1920],
+      ['d1@1920', 1920, 3840],
+    ])
+  })
 })
 
 describe('walking', () => {
@@ -87,6 +124,13 @@ describe('walking', () => {
 
   it('prefers the id over the tick and stops at both ends (no wrap)', () => {
     expect(stepWalkMoment(moments, { tick: 0, id: 's2' }, -1)?.id).toBe('d1')
+    const held = listWalkMoments({
+      sketch: [sk('hold', 0, 3840)],
+      detected: [],
+      melody: [note('n1', 0, 3840)],
+      measureTicks: 1920,
+    })
+    expect(walkPosition(held, { tick: 1920, id: 'hold' }).current?.startTick).toBe(1920)
     expect(stepWalkMoment(moments, { tick: 0 }, -1)).toBeNull()
     expect(stepWalkMoment(moments, { tick: 1440 }, 1)).toBeNull()
   })

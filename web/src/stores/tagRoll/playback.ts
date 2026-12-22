@@ -6,7 +6,12 @@ import { ensureLengthForTick, snapTick } from '../../lib/tagRoll/snap'
 
 import { clampSoundfontPatchToBank } from '../../audio/soundfontPresets'
 
-import { normalizeSoundEnvelope } from '../../lib/tagRoll/soundEnvelope'
+import {
+  cloneSoundEnvelopes,
+  defaultSoundEnvelopes,
+  normalizeSoundEnvelope,
+  soundEnvelopeForEngine,
+} from '../../lib/tagRoll/soundEnvelope'
 
 import { measureTicks, upsertRampEndMarker } from '../../lib/tagRoll/tempoMap'
 
@@ -476,7 +481,13 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
   }
 
   function setSoundEngine(soundEngine: TagRollProject['soundEngine']): void {
-    patchProject({ soundEngine })
+    const p = current.value
+    const envelopes = cloneSoundEnvelopes(p?.soundEnvelopes ?? defaultSoundEnvelopes())
+    patchProject({
+      soundEngine,
+      soundEnvelopes: envelopes,
+      soundEnvelope: { ...soundEnvelopeForEngine(envelopes, soundEngine) },
+    })
   }
 
   function setPitchPipeSoundId(pitchPipeSoundId: string): void {
@@ -509,6 +520,18 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
     patchProject({ blowPitchEnabled: !!blowPitchEnabled })
   }
 
+  function setLeadInMeasureEnabled(leadInMeasureEnabled: boolean): void {
+    patchProject({ leadInMeasureEnabled: !!leadInMeasureEnabled })
+  }
+
+  function setBlowPitchMidi(blowPitchMidi: number | null): void {
+    if (blowPitchMidi == null || !Number.isFinite(blowPitchMidi)) {
+      patchProject({ blowPitchMidi: null })
+      return
+    }
+    patchProject({ blowPitchMidi: Math.round(blowPitchMidi) })
+  }
+
   function setMetronomeEnabled(metronomeEnabled: boolean): void {
     patchProject({ metronomeEnabled: !!metronomeEnabled })
   }
@@ -525,7 +548,7 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
       ...prev,
       ...patch,
       unit: patch.unit === 'sixteenth' ? 'sixteenth' as const : patch.unit === 'eighth' ? 'eighth' as const : prev.unit,
-      style: patch.style === 'ratio' ? 'ratio' as const : patch.style === 'triplet' ? 'triplet' as const : prev.style,
+      style: 'triplet' as const,
       amount:
         patch.amount != null && Number.isFinite(patch.amount)
           ? Math.min(1, Math.max(0, Number(patch.amount)))
@@ -655,13 +678,15 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
   function setSoundEnvelope(patch: Partial<TagRollProject['soundEnvelope']>): void {
     const p = current.value
     if (!p) return
-    patchProject({
-      soundEnvelope: normalizeSoundEnvelope({
-        attackSec: patch.attackSec ?? p.soundEnvelope.attackSec,
-        decaySec: patch.decaySec ?? p.soundEnvelope.decaySec,
-        phraseDecaySec: patch.phraseDecaySec ?? p.soundEnvelope.phraseDecaySec,
-      }),
+    const soundEnvelope = normalizeSoundEnvelope({
+      attackSec: patch.attackSec ?? p.soundEnvelope.attackSec,
+      decaySec: patch.decaySec ?? p.soundEnvelope.decaySec,
+      phraseDecaySec: patch.phraseDecaySec ?? p.soundEnvelope.phraseDecaySec,
     })
+    const soundEnvelopes = cloneSoundEnvelopes(p.soundEnvelopes ?? defaultSoundEnvelopes())
+    const engine = p.soundEngine as TagRollProject['soundEngine']
+    soundEnvelopes[engine] = { ...soundEnvelope }
+    patchProject({ soundEnvelope, soundEnvelopes })
   }
 
   const actions = {
@@ -694,6 +719,8 @@ export function createTagRollPlaybackActions(deps: StoreDeps) {
     setSoundfontId,
     setSoundfontPatch,
     setBlowPitchEnabled,
+    setLeadInMeasureEnabled,
+    setBlowPitchMidi,
     setMetronomeEnabled,
     setMetronomeSwing,
     setSwing,

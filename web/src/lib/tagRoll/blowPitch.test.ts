@@ -3,6 +3,8 @@ import { FakeAudioBuffer } from '../../audio/audioBufferFactory'
 import { stubOfflineAudioContext } from './bounceWebAudioMock'
 import { createEmptyTagRollProject } from './normalize'
 import {
+  BLOW_PITCH_FADE_IN_SEC,
+  BLOW_PITCH_FADE_OUT_SEC,
   planBlowPitch,
   prependAudioBuffer,
   renderBlowPitchBufferAsync,
@@ -53,9 +55,26 @@ describe('blowPitch', () => {
     expect(plan!.midi).toBe(58) // Bb3
     expect(plan!.holdSec + plan!.releaseSec).toBeLessThanOrEqual(plan!.measureSec + 1e-6)
     expect(plan!.holdSec).toBeLessThan(plan!.measureSec)
+    expect(plan!.attackSec).toBeGreaterThanOrEqual(BLOW_PITCH_FADE_IN_SEC)
+    expect(plan!.releaseSec).toBeGreaterThanOrEqual(BLOW_PITCH_FADE_OUT_SEC)
+    expect(plan!.attackSec).toBeLessThan(plan!.holdSec)
     expect(shouldBlowPitchOnPlay(p, 0)).toBe(true)
-    expect(shouldBlowPitchOnPlay(p, plan!.contentStartTick)).toBe(true)
+    expect(shouldBlowPitchOnPlay(p, plan!.contentStartTick)).toBe(false)
     expect(shouldBlowPitchOnPlay(p, plan!.contentStartTick + 1)).toBe(false)
+  })
+
+  it('honors an explicit blowPitchMidi override', () => {
+    const p = createEmptyTagRollProject()
+    p.blowPitchEnabled = true
+    p.tonality = 0
+    p.blowPitchMidi = 55 // G3
+    p.bpm = 120
+    p.tempoMarkers = [{ id: 't0', tick: 0, bpm: 120 }]
+    const lead = p.parts[0]!
+    p.notes = [
+      { id: 'n1', partId: lead.id, midi: 60, startTick: 0, durationTicks: TAG_ROLL_PPQ },
+    ]
+    expect(planBlowPitch(p)!.midi).toBe(55)
   })
 
   it('uses a pre-roll when notes start in measure 1', () => {
@@ -120,5 +139,50 @@ describe('blowPitch', () => {
     expect(buf.length).toBe(Math.ceil(plan.measureSec * sr))
     expect(buf.getChannelData(0)[0]).toBeCloseTo(0.33)
     expect(buf.getChannelData(1)[0]).toBeCloseTo(0.33)
+  })
+
+  it('schedules a fade in from silence and a fade out to silence', async () => {
+    stubOfflineAudioContext(0.2)
+    const ramps: Array<{ to: number; at: number }> = []
+    const starts: number[] = []
+    const Orig = globalThis.OfflineAudioContext
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      vi.fn(function OfflineAudioContext(
+        this: InstanceType<typeof Orig>,
+        channels: number,
+        length: number,
+        sampleRate: number,
+      ) {
+        const ctx = new Orig(channels, length, sampleRate)
+        const createGain = ctx.createGain.bind(ctx)
+        ctx.createGain = () => {
+          const node = createGain()
+          const setValueAtTime = node.gain.setValueAtTime.bind(node.gain)
+          const linearRampToValueAtTime = node.gain.linearRampToValueAtTime.bind(node.gain)
+          node.gain.setValueAtTime = (value: number, at: number) => {
+            starts.push(value)
+            return setValueAtTime(value, at)
+          }
+          node.gain.linearRampToValueAtTime = (value: number, at: number) => {
+            ramps.push({ to: value, at })
+            return linearRampToValueAtTime(value, at)
+          }
+          return node
+        }
+        return ctx
+      }),
+    )
+    const p = createEmptyTagRollProject()
+    p.blowPitchEnabled = true
+    p.bpm = 120
+    p.tempoMarkers = [{ id: 't0', tick: 0, bpm: 120 }]
+    const lead = p.parts[0]!
+    p.notes = [{ id: 'n1', partId: lead.id, midi: 60, startTick: 0, durationTicks: TAG_ROLL_PPQ }]
+    const plan = planBlowPitch(p)!
+    await renderBlowPitchBufferAsync(plan, 8000)
+    expect(starts.some((v) => v === 0)).toBe(true)
+    expect(ramps.some((r) => r.to > 0 && r.at >= plan.attackSec - 1e-6)).toBe(true)
+    expect(ramps.some((r) => r.to === 0 && r.at >= plan.holdSec)).toBe(true)
   })
 })

@@ -37,9 +37,9 @@ export const HARMONIZE_PANEL_HOWTO: readonly HarmonyHowToSection[] = [
     body:
       'Walk the whole piece without the mouse. The strip shows where you are among chord moments (Sketch chords, Detected guesses and bare melody notes). The chord list marks the sounding stack (St), Sketch (Sk), Detected (Det), and a tritone substitute (Tri) when Lead allows the swap.',
     steps: [
-      'Same bones as Note Entry: Tab advances (here: apply + next), Shift+Tab goes back, Shift+←/→ jump a measure. Alt+←/→ step moments without writing — plain ←/→ still move notes.',
-      "↑/↓ cycle the chord list (like Entry ↑/↓ for the current item), + / − nudge the root, ; / ' change quality, D repeats the previous chord.",
-      'Q finds the next empty Sketch moment, F/Enter applies here, H hears, Ctrl+Enter adopts every Detected chord in scope. On Sketch chords write depth stays Sketch; on Detected or empty spots Stack stays available.',
+      'Same bones as Note Entry: Tab advances (here: apply + next), Shift+Tab goes back, ←/→ (or Alt+←/→) step moments without writing, Shift+←/→ jump a measure.',
+      "↑/↓ cycle the chord list (like Entry ↑/↓ for the current item), ; / ' change quality, [ / ] change inversion, + / − move among roots that contain the melody, D repeats the previous chord.",
+      'Q finds the next empty Sketch moment, F/Enter applies here, H hears, A is Lock All (every Detected chord in scope into Sketch). On Sketch chords write depth stays Sketch; on Detected or empty spots Stack stays available.',
     ],
   },
   {

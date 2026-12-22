@@ -5,9 +5,9 @@ WAV pairs used by Tag Studio’s metronome (downbeat vs other beats).
 
 Files are named `{id}-down.wav` / `{id}-up.wav`:
 
-- `3000` — 3000
-- `asrx` — ASRX
-- `sp1200` — SP-1200
-- `zoom-st` — Zoom ST
+- `3000` — Akai MPC3000
+- `asrx` — Ensoniq ASR-X
+- `sp1200` — E-mu SP-1200
+- `zoom-st` — Zoom ST-224
 
 Keep this NOTICE with redistributions.

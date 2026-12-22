@@ -23,8 +23,8 @@ const props = defineProps<{
   measureTicks: number
   /** Brief hear when the walk lands on a moment. */
   hear: boolean
-  /** Apply (button / F / Enter) also moves to the next moment. */
-  autoAdvance: boolean
+  /** Realized stack label at the current moment, when notes already name a chord. */
+  soundingLabel?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -32,7 +32,6 @@ const emit = defineEmits<{
   jump: [moment: WalkMoment]
   nextEmpty: []
   'update:hear': [on: boolean]
-  'update:autoAdvance': [on: boolean]
 }>()
 
 function measureOf(m: WalkMoment): number {
@@ -45,11 +44,17 @@ function chipLabel(m: WalkMoment | null): string {
 }
 
 const kindLabel = computed(() => {
+  if (props.soundingLabel) return 'Stack'
   const m = props.current
   if (!m) return ''
   if (m.kind === 'sketch') return 'Sketch'
   if (m.kind === 'detected') return 'Detected'
   return 'No chord'
+})
+
+const currentChordLabel = computed(() => {
+  if (props.soundingLabel) return props.soundingLabel
+  return props.current ? walkMomentLabel(props.current, props.preferFlats) : ''
 })
 
 const positionText = computed(() => {
@@ -70,7 +75,7 @@ const positionText = computed(() => {
         prev
           ? tagRollTip(
               `Previous moment — ${chipLabel(prev)}`,
-              'Shift+Tab / Alt+←',
+              '← / Shift+Tab',
             )
           : 'Start of the piece'
       "
@@ -82,8 +87,8 @@ const positionText = computed(() => {
     <div class="body">
       <div class="here" aria-live="polite">
         <strong class="pos">{{ positionText }}</strong>
-        <span v-if="current" class="now" :class="current.kind">
-          m.{{ measureOf(current) }} {{ walkMomentLabel(current, preferFlats) }}
+        <span v-if="current" class="now" :class="soundingLabel ? 'stack' : current.kind">
+          m.{{ measureOf(current) }} {{ currentChordLabel }}
           <span class="kind">· {{ kindLabel }}</span>
         </span>
       </div>
@@ -107,18 +112,6 @@ const positionText = computed(() => {
               :model-value="hear"
               aria-label="Hear as I walk"
               @update:model-value="emit('update:hear', $event)"
-            />
-          </div>
-          <div
-            class="opt"
-            :class="{ on: autoAdvance }"
-            title="After Apply, move on to the next chord moment automatically"
-          >
-            <span>Auto-advance</span>
-            <UiSwitch
-              :model-value="autoAdvance"
-              aria-label="Auto-advance after Apply"
-              @update:model-value="emit('update:autoAdvance', $event)"
             />
           </div>
         </div>
@@ -214,7 +207,8 @@ const positionText = computed(() => {
   text-overflow: ellipsis;
   max-width: 100%;
 }
-.now.sketch {
+.now.sketch,
+.now.stack {
   color: var(--accent);
 }
 .kind {

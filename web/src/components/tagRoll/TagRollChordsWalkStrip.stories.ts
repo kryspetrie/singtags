@@ -24,7 +24,6 @@ const meta = {
     preferFlats: false,
     measureTicks: 1920,
     hear: true,
-    autoAdvance: false,
   },
 } satisfies Meta<typeof TagRollChordsWalkStrip>
 

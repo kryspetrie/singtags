@@ -11,6 +11,8 @@ import {
   type VoicingRegister,
 } from './harmonizer/chords'
 import { VOICING_REGISTERS } from '../../domain/arranging/chords/register'
+import { identifyNatureFromMidi } from '../../domain/arranging/chordNatureIdentify'
+import { DEFAULT_CONTEST_PROFILE, type TonalityMode } from '../../domain/arranging/types'
 import { isBlankSketchQuality, natureToSketchQuality, sketchSpanAtTick } from './harmonySketch'
 import { hearStackNotesAtTick } from './notesAtTick'
 import type { HarmonySketchQuality, HarmonySketchSpan, TagRollClefFamily, TagRollMidiGroup, TagRollNote, TagRollPart } from './types'
@@ -106,7 +108,8 @@ export function matchConcertStackVoicing(opts: {
 }
 
 /**
- * Prefer a full TTBB stack match; else a locked Sketch span; else null (no valid chord).
+ * Prefer a realized TTBB stack; else a locked Sketch span; else null.
+ * Sounding notes win when they disagree with Sketch.
  */
 export function recoverChordsSelection(opts: {
   notes: readonly TagRollNote[]
@@ -118,6 +121,8 @@ export function recoverChordsSelection(opts: {
   clefFamily?: TagRollClefFamily
   melodyStaff?: TagRollMidiGroup
   pcName: (pc: number, flats: boolean) => string
+  tonality?: number
+  mode?: TonalityMode
 }): RecoveredChordsSelection | null {
   const stackMidi = stackMidiAtTick(opts)
   const span = sketchSpanAtTick(opts.sketch, opts.tick)
@@ -126,36 +131,8 @@ export function recoverChordsSelection(opts: {
     span?.locked && !isBlankSketchQuality(span.quality) ? span : null
 
   if (stackMidi) {
-    // Prefer sketch identity when locked; still recover voicing from sounding notes.
-    if (locked) {
-      const natureId = BARBERSHOP_CHORDS.some((c) => c.id === locked.quality)
-        ? locked.quality
-        : locked.quality === 'dim'
-          ? 'dim'
-          : locked.quality === 'ninth'
-            ? 'ninth'
-            : 'major'
-      const matched = matchConcertStackVoicing({
-        midi: stackMidi,
-        rootPc: locked.rootPc,
-        natureId,
-        clefFamily: opts.clefFamily,
-        melodyStaff: opts.melodyStaff,
-      })
-      const chord = BARBERSHOP_CHORDS.find((c) => c.id === natureId)
-      return {
-        rootPc: locked.rootPc,
-        natureId,
-        quality: natureToSketchQuality(natureId),
-        voicing: matched?.voicing ?? null,
-        spread: matched?.spread ?? false,
-        register: matched?.register ?? 'closed',
-        label: `${opts.pcName(locked.rootPc, opts.preferFlats)}${chord?.notation || ''}`,
-        source: matched ? 'stack' : 'sketch',
-      }
-    }
-
-    // No sketch — try to identify nature by best concert catalogue match.
+    // Identify from the sounding notes first. Sketch is only a fallback when
+    // the stack does not match a catalogue chord.
     let best: {
       natureId: string
       rootPc: number
@@ -196,6 +173,36 @@ export function recoverChordsSelection(opts: {
         spread: best.spread,
         register: best.register,
         label: `${opts.pcName(best.rootPc, opts.preferFlats)}${chord?.notation || ''}`,
+        source: 'stack',
+      }
+    }
+
+    // Catalogue placement missed (hand-entered / imported MIDI). Still name the
+    // sounding stack so the dock starts from the notes, not a disagreeing Sketch.
+    const identified = identifyNatureFromMidi({
+      midi: stackMidi,
+      profile: DEFAULT_CONTEST_PROFILE,
+      tonality: opts.tonality ?? 0,
+      mode: opts.mode ?? 'major',
+    })
+    if (identified) {
+      const natureId = identified.natureId
+      const chord = BARBERSHOP_CHORDS.find((c) => c.id === natureId)
+      const matched = matchConcertStackVoicing({
+        midi: stackMidi,
+        rootPc: identified.rootPc,
+        natureId,
+        clefFamily: opts.clefFamily,
+        melodyStaff: opts.melodyStaff,
+      })
+      return {
+        rootPc: identified.rootPc,
+        natureId,
+        quality: natureToSketchQuality(natureId),
+        voicing: matched?.voicing ?? identified.voicing ?? null,
+        spread: matched?.spread ?? false,
+        register: matched?.register ?? 'closed',
+        label: `${opts.pcName(identified.rootPc, opts.preferFlats)}${chord?.notation || ''}`,
         source: 'stack',
       }
     }

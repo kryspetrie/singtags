@@ -44,7 +44,6 @@ import {
   TAG_ROLL_CELL_H_KEY,
   TAG_ROLL_CELL_W_KEY,
   TAG_ROLL_CHORDS_LANE_COLLAPSED_KEY,
-  TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY,
   TAG_ROLL_CHORD_WALK_HEAR_KEY,
   TAG_ROLL_COACH_GUIDED_STEP_KEY,
   TAG_ROLL_COACH_LANE_COLLAPSED_KEY,
@@ -57,6 +56,9 @@ import {
   TAG_ROLL_OVERALL_VOLUME_KEY,
   TAG_ROLL_OVERALL_VOLUME_MAX,
   TAG_ROLL_METRONOME_SOUND_KEY,
+  TAG_ROLL_METRONOME_SAME_SAMPLE_KEY,
+  TAG_ROLL_METRONOME_MEASURE_GAIN_KEY,
+  TAG_ROLL_METRONOME_BEAT_GAIN_KEY,
   TAG_ROLL_METRONOME_VOLUME_KEY,
   TAG_ROLL_METRONOME_VOLUME_MAX,
   TAG_ROLL_MIX_NORMALIZE_KEY,
@@ -80,7 +82,6 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   const tagRollBetaFeaturesEnabled = deps.tagRollBetaFeaturesEnabled
   const tagRollCellH = deps.tagRollCellH
   const tagRollCellW = deps.tagRollCellW
-  const tagRollChordWalkAutoAdvance = deps.tagRollChordWalkAutoAdvance
   const tagRollChordWalkHear = deps.tagRollChordWalkHear
   const tagRollChordsLaneCollapsed = deps.tagRollChordsLaneCollapsed
   const tagRollCoachGuidedStep = deps.tagRollCoachGuidedStep
@@ -92,6 +93,9 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   const tagRollExpressionLaneCollapsed = deps.tagRollExpressionLaneCollapsed
   const tagRollLyricsLaneCollapsed = deps.tagRollLyricsLaneCollapsed
   const tagRollMetronomeSound = deps.tagRollMetronomeSound
+  const tagRollMetronomeSameSample = deps.tagRollMetronomeSameSample
+  const tagRollMetronomeMeasureGain = deps.tagRollMetronomeMeasureGain
+  const tagRollMetronomeBeatGain = deps.tagRollMetronomeBeatGain
   const tagRollMetronomeVolume = deps.tagRollMetronomeVolume
   const tagRollOverallVolume = deps.tagRollOverallVolume
   const tagRollMixNormalize = deps.tagRollMixNormalize
@@ -115,6 +119,27 @@ export function createTagRollChromeActions(deps: StoreDeps) {
   /** Tag Studio metronome click sample pair (persists across projects). */
   function setTagRollMetronomeSound(id: string): void {
     tagRollMetronomeSound.value = isMetronomeSoundId(id) ? id : DEFAULT_METRONOME_SOUND_ID
+  }
+
+  /** Use the measure click sample on every beat. */
+  function setTagRollMetronomeSameSample(on: boolean): void {
+    tagRollMetronomeSameSample.value = !!on
+  }
+
+  function clampClickGain(v: number): number {
+    return Math.min(1, Math.max(0, v))
+  }
+
+  /** Relative volume of the measure downbeat click (0–1). */
+  function setTagRollMetronomeMeasureGain(v: number): void {
+    if (!Number.isFinite(v)) return
+    tagRollMetronomeMeasureGain.value = clampClickGain(v)
+  }
+
+  /** Relative volume of non-downbeat clicks (0–1). */
+  function setTagRollMetronomeBeatGain(v: number): void {
+    if (!Number.isFinite(v)) return
+    tagRollMetronomeBeatGain.value = clampClickGain(v)
   }
 
   /** Tag Studio metronome click volume (0–2, persists across projects). */
@@ -179,11 +204,6 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     const id = String(step || 'home')
     tagRollCoachGuidedStep.value = id
     localStorage.setItem(TAG_ROLL_COACH_GUIDED_STEP_KEY, id)
-  }
-
-  function setTagRollChordWalkAutoAdvance(on: boolean): void {
-    tagRollChordWalkAutoAdvance.value = !!on
-    localStorage.setItem(TAG_ROLL_CHORD_WALK_AUTO_ADVANCE_KEY, on ? '1' : '0')
   }
 
   function setTagRollChordWalkHear(on: boolean): void {
@@ -465,6 +485,9 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     setTagRollBetaFeaturesEnabled,
     setTagRollCellSize,
     setTagRollMetronomeSound,
+    setTagRollMetronomeSameSample,
+    setTagRollMetronomeMeasureGain,
+    setTagRollMetronomeBeatGain,
     setTagRollMetronomeVolume,
     setTagRollOverallVolume,
     setTagRollMixNormalize,
@@ -475,7 +498,6 @@ export function createTagRollChromeActions(deps: StoreDeps) {
     setTagRollNoteEntryDockCollapsed,
     setTagRollChordWalkDockCollapsed,
     setTagRollCoachGuidedStep,
-    setTagRollChordWalkAutoAdvance,
     setTagRollChordWalkHear,
     setTagRollVoicingRangesOpen,
     toggleTagRollVoicingRangesOpen,
@@ -551,6 +573,42 @@ export function createTagRollChromeActions(deps: StoreDeps) {
       (v) => {
         try {
           localStorage.setItem(TAG_ROLL_METRONOME_SOUND_KEY, v)
+        } catch {
+          /* ignore */
+        }
+      },
+      { flush: 'sync' },
+    )
+
+    watch(
+      tagRollMetronomeSameSample,
+      (v) => {
+        try {
+          localStorage.setItem(TAG_ROLL_METRONOME_SAME_SAMPLE_KEY, v ? '1' : '0')
+        } catch {
+          /* ignore */
+        }
+      },
+      { flush: 'sync' },
+    )
+
+    watch(
+      tagRollMetronomeMeasureGain,
+      (v) => {
+        try {
+          localStorage.setItem(TAG_ROLL_METRONOME_MEASURE_GAIN_KEY, String(v))
+        } catch {
+          /* ignore */
+        }
+      },
+      { flush: 'sync' },
+    )
+
+    watch(
+      tagRollMetronomeBeatGain,
+      (v) => {
+        try {
+          localStorage.setItem(TAG_ROLL_METRONOME_BEAT_GAIN_KEY, String(v))
         } catch {
           /* ignore */
         }
